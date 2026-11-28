@@ -2,8 +2,9 @@
 
 Usage and recovery:
 [../skills/autonomous-development/COPILOT.md](../skills/autonomous-development/COPILOT.md).
-This provider remains experimental until the full publication lifecycle is
-qualified. It does not replace Claude as the default.
+This provider remains experimental. The publication path has native evidence,
+including recovery; broader host and review-quality qualification is incomplete.
+It does not replace Claude as the default.
 
 ## Boundary
 
@@ -54,6 +55,27 @@ Private native qualification established:
   collected it through Python. The deliberately unavailable remote was reported
   as blocked, not success. The workflow itself completed, demonstrating why
   native completion is not development acceptance.
+- A real noninteractive publication trial completed implementation, eleven
+  task-category reviews, eleven fresh PR-category reviews, commit/push, draft PR,
+  initial/final wiki audits and ready status. The PR remains open and unmerged:
+  https://github.com/ioncache/copilot-development-e2e-20261128/pull/1.
+  Readback confirmed matching commits, audit JSON digest, PR-body links, one
+  index row and preserved wiki Home content.
+- That corrected trial used eleven assignments and 38 distinct native workers
+  across eighteen batches. One reviewer report required preserved-report
+  recovery. A PR owner reused stale pre-commit task evidence; acceptance rejected
+  it, and a counted continuation completed the separate PR review without
+  resetting limits. This was not an intervention-free run. The earlier failed
+  trial and its ledger remain unchanged.
+- The original missing-check failure was accepted by corrected code using
+  genuine, snapshot-bound supplemental verification, without rewriting its
+  completed ledger. The corrected native PR report also supplied the new receipt.
+  Wiki preflight verified an authenticated dry-run before publication.
+
+The observed reviewer-envelope and late owner-rejection cases now have offline
+regressions for deterministic normalization and same-worker acceptance previews.
+Those changes were not substituted into the completed trial's pinned executor;
+their live-host behavior still needs a new authorized trial.
 
 The tested APIs were `defineWorkflow`, `joinSession`, `ctx.agent`, `ctx.step`,
 `ctx.pause`, and the session's start/wait/detail/pause/resume/cancel operations.
@@ -62,7 +84,10 @@ prompt/options, including label. Wait cancellation is not worker cancellation.
 Account/extension permissions were scoped to the disposable test.
 
 Qualification is not full issue acceptance. Remote-cache loading, interactive
-entry, full noninteractive execution, hook/question interleaving, and a complete
-approved task through review/fix, PR/audit/follow-up publication and ready
-verification still require native evidence. No test PR, wiki page or issue was published.
+entry, hook/question interleaving, fix/validation cycles and follow-up issue
+publication still require native evidence. Several PR reviewers did not read
+the approved input snapshots; the PR owner omitted a separate adjudicator
+because no candidates were reported. Structural acceptance does not establish
+review completeness or instruction compliance. The trial published a PR and
+wiki audits, but no issue, and does not qualify an intervention-free lifecycle.
 Native credit settlement beyond a workflow boundary is not an aggregate budget.

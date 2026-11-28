@@ -83,6 +83,26 @@ def launch_jobs(spec):
             for index, job in enumerate(spec["jobs"], 1)]
 
 
+def candidate_instructions(job):
+    if job["role"] == "reviewer":
+        return ("Use the purpose-specific reviewer fields below, not a development summary/evidence/data report. "
+                "The frozen packet defines the review identity; the development assignment ID is not the "
+                "reviewer's assignment ID.\n")
+    if job["role"] in ("adjudicator", "validator", "fixer"):
+        return "Submit the complete purpose-specific leaf report, not a development report wrapper.\n"
+    if job["role"] == "review-owner":
+        return ("For dispatch, submit outcome dispatch, result_file empty, and the frozen requests. "
+                "For completion, submit outcome, empty requests, and report containing the development "
+                "candidate (outcome, summary, evidence, data; optional worker and model_report). "
+                "The helper supplies the final report path and identities. "
+                "Check and submit before exiting: enabled review prechecking runs acceptance checks while "
+                "you can still correct the report or return permitted dispatch requests. "
+                "A different task/PR assignment needs its own review, not relabeled prior evidence.\n")
+    return ("The helper supplies development assignment and artifact identities. Candidate fields: "
+            "outcome, summary, evidence, data; optional worker and model_report. "
+            "Use the Development report contract below for allowed outcomes and role-specific data.\n")
+
+
 def worker_prompt(spec, job, number):
     helper = str(Path(spec["pluginRoot"]) / "scripts/development_handoff.py")
     boundary = [spec["store"], "--batch", spec["batch"], "--job", str(number)]
@@ -115,20 +135,15 @@ def worker_prompt(spec, job, number):
         f"Check arguments: {json.dumps(commands['Check'])}\n"
         "Then validate it using:\n"
         f"Finish arguments: {json.dumps(commands['Finish'])}\n"
-        "For a development report, the helper can supply assignment and artifact identity fields from a candidate.\n"
         f"Write the candidate to {json.dumps(candidate)}, inside the private run store, then run:\n"
         f"Submit arguments: {json.dumps(commands['Submit'])}\n"
-        "Candidate fields: outcome, summary, evidence, data; optional worker and model_report.\n"
-        "Use the exact Development report contract below for allowed outcomes and this role's data fields.\n"
+        + candidate_instructions(job) +
         "Before submission, check the candidate without spending corrections:\n"
         f"Candidate check arguments: {json.dumps(commands['Candidate check'])}\n"
-        "Review leaves keep their purpose-specific full report contract; owners write their dispatch/final request.\n"
         "Reviewers must close their caller/read worklist before claiming complete. Missing whole-file or boundary\n"
         "reads are unfinished work: perform those reads in this assignment, update the evidence and precheck again.\n"
         "If a required source is unavailable, preserve the omission and report partial; never fabricate read records.\n"
         "After submission the receipt is immutable; new substantive reads cannot replace its collected report.\n"
-        "For owner completion, submit outcome, empty requests, and report containing the development candidate; "
-        "the helper supplies the final report path and identities.\n"
         "If validation fails, use its exact errors to correct only the report from existing evidence, within "
         "the reported correction allowance. Never rerun implementation, commits or publication to repair JSON.\n"
         "Do not fabricate observations to satisfy validation. Preserve earlier evidence and failed candidates.\n"

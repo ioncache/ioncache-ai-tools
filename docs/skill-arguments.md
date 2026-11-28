@@ -288,6 +288,8 @@ On a fresh installation, all settings below are enabled except
 | `--autonomous-development:report-contract=STATE` | Unchanged | Add the generated per-role JSON report contract to worker prompts; disabling it does not relax report validation. |
 | `--autonomous-development:report-correction=STATE` | Unchanged | Permit two report-correction attempts in the assigned worker after initial validation fails. |
 | `--autonomous-development:report-recovery=STATE` | Unchanged | Permit one evidence-based recovery submission for an exhausted job without repeating its work or resetting limits. |
+| `--autonomous-development:review-precheck=STATE` | Unchanged | Preview review acceptance before the owner exits; final collection still checks freshness and evidence. |
+| `--autonomous-development:review-report-envelope=STATE` | Unchanged | Supply missing reviewer routing metadata and normalize supported wrappers without changing analysis or accepting conflicting identities. |
 
 ### Review setting flags
 

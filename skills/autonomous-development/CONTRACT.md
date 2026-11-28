@@ -113,6 +113,14 @@ Every task and PR has at least one check:
 Commands come from the consuming project, not this example. Record semantic
 acceptance evidence when a command alone cannot establish the outcome. Required
 checks cannot be replaced by `not_applicable` in the final review handback.
+Preserve each declared check name in the review ledger. A final development
+report may instead supply `data.acceptance_checks` with the full reviewed
+`snapshot` digest and a `checks` list. Each entry contains the exact approved
+`name`, `command`, and `cwd`, a `result` of `passed`, and nonempty execution
+`evidence`. The receipt must cover every required check exactly once on that
+unchanged snapshot. It supplements, never rewrites, the review ledger and uses
+the existing bounded report-correction protocol. Legacy reports with complete
+named ledger checks remain valid without this field.
 
 ### Planning records
 
@@ -261,12 +269,21 @@ IDs. The generated prompt names the candidate file as the result file plus
 `.candidate.json`, inside the private store. Candidates stay private. The script supplies development identities,
 validates full reports and pins submitted bytes. The collector reads these files
 and existing controller evidence, not the workflow's reported outcome.
+Reviewer candidates may omit routing identities under
+`autonomous-development-review-report-envelope`; the helper binds them to the
+frozen packet without supplying analysis or observations. Supported wrappers and
+the narrowly verified development-assignment alias are normalized with original
+bytes retained. Conflicting identities are still rejected. See RECOVERY.md.
 Relative candidate paths resolve from the private store; paths outside it and
 symlinks are still refused. `check-report STORE --batch B --job N --candidate FILE`
 checks the same candidate shape and role contract read-only, without accepting
 work or spending corrections. Use `--report FILE` instead for the assigned full
 report before `finish`; owner completion also checks its referenced development
-report. Neither precheck writes report archives. Generated development prompts name exact outcomes
+report. Neither precheck writes report archives.
+Enabled `autonomous-development-review-precheck`
+also previews owner review acceptance before submission returns, so the same
+worker can correct or dispatch within its remaining allowance. It never accepts
+work early or replaces collection's freshness checks. Generated development prompts name exact outcomes
 and required role data from the validator's definitions. The independent
 `autonomous-development-report-contract` opt-out removes that added text only.
 Malformed candidates and controller-rejected report content share two corrections

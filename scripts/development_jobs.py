@@ -74,7 +74,54 @@ def report_contract(assignment, role):
         "the absolute private report-assessment/merge JSON path used by the final check. "
         "For blocked/waiting, report existing evidence and the limitation; data may be {}. "
         "waiting is for preparation prerequisites, not a completed assignment. "
-        "Passing this schema is not acceptance; collection still checks effects and retained evidence.\n")
+        "Passing this schema is not acceptance; collection still checks effects and retained evidence.\n" +
+        (review_check_contract(assignment) if role == "review" else ""))
+
+
+def review_check_contract(assignment):
+    target = assignment.get("task_plan") or assignment.get("pr_plan") or {}
+    checks = [{key: check[key] for key in ("name", "command", "cwd")}
+              for check in target.get("checks", [])]
+    return (
+        "Before completing review, run every required acceptance check and retain its exact name, "
+        "command and cwd: " + json.dumps(checks) + ". "
+        "Do not replace a check name with command text or omit syntax/build checks. "
+        "Record these in the ledger before advance, or supply data.acceptance_checks as "
+        '{"snapshot": "<full reviewed snapshot digest>", "checks": '
+        '[{"name": "...", "command": "...", "cwd": "...", "result": "passed", "evidence": "..."}]}. '
+        "This optional receipt must cover every required check on the same unchanged snapshot. "
+        "It can correct missing/misnamed ledger checks without changing completed history or repeating "
+        "reviewers. Run missing verification when authorized; never invent a pass. "
+        "Failed or unavailable checks remain incomplete. Check the report before submitting.\n")
+
+
+def acceptance_checks(value, required, *, snapshot=None):
+    plan.fields(value, "snapshot checks")
+    plan.require(isinstance(value["snapshot"], str) and len(value["snapshot"]) == 64 and
+                 all(char in "0123456789abcdef" for char in value["snapshot"]),
+                 "acceptance_checks.snapshot must be the full reviewed snapshot digest")
+    plan.require(snapshot is None or value["snapshot"] == snapshot,
+                 "acceptance_checks snapshot differs from the completed review; verify the current snapshot")
+    plan.require(isinstance(value["checks"], list), "acceptance_checks.checks must be a list")
+    expected = {item["name"]: item for item in required}
+    plan.require(len(expected) == len(required),
+                 "Supplemental acceptance checks require unambiguous approved check names")
+    observed = {}
+    for check in value["checks"]:
+        plan.fields(check, "name command cwd result evidence")
+        for name in ("name", "command", "cwd", "result", "evidence"):
+            plan.text(check[name])
+        name = check["name"]
+        plan.require(name in expected and name not in observed,
+                     "acceptance_checks must contain each required name exactly once")
+        plan.require(all(check[key] == expected[name][key] for key in ("command", "cwd")),
+                     f"acceptance_checks for {name!r} must use the approved command and cwd")
+        plan.require(check["result"] == "passed",
+                     f"Required acceptance check {name!r} did not pass; retain its failure and report incomplete")
+        observed[name] = check
+    plan.require(observed.keys() == expected.keys(),
+                 "acceptance_checks must include every required check; run missing verification, not reviewers")
+    return copy.deepcopy(value)
 
 
 def validate_data(assignment, role, data):
@@ -98,6 +145,10 @@ def validate_data(assignment, role, data):
         if not valid:
             errors.append(f"data.{name} must be {kind}; got {value!r}")
     plan.require(not errors, "; ".join(errors))
+    if role == "review" and "acceptance_checks" in data:
+        target = assignment.get("task_plan") or assignment.get("pr_plan")
+        plan.require(target is not None, "Review acceptance requires its approved task or PR checks")
+        acceptance_checks(data["acceptance_checks"], target["checks"])
 
 
 def report_fields(value, required, optional, label):
@@ -371,7 +422,14 @@ def instructions(assignment, request, executor):
             f"Use {executor}/scripts/review_work.py with the coordinator-written packet at "
             f"{request['result_file']}.packet.json; never inspect sibling jobs. "
             "Use --input - for checkpoint/report JSON on stdin. Complete the native check-report "
-            "before finish/submit; no continuation after immutable collection is implied.\nFrozen packet: " +
+            "before finish/submit; no continuation after immutable collection is implied.\n" +
+            ("For a reviewer candidate, keep outcome, coverage, selection, limitations and candidates. "
+             "The helper supplies missing assignment, review_type, snapshot, instruction_set, packet_identity "
+             "and run_id from this packet, plus worker null and specialist origin. "
+             "Never invent worker observations; supplied conflicting identities remain errors. "
+             "Full purpose-specific reports remain supported.\n"
+             if assignment.get("review_report_envelope_enabled", False) else "") +
+            "Frozen packet: " +
             json.dumps(request["packet"]))
     if role in LEAVES:
         return ("Perform only this purpose-specific assignment. Do not launch agents or write the review ledger. "
@@ -399,6 +457,10 @@ def instructions(assignment, request, executor):
         return (
             f"Act only as the flat review/fix owner in {references}. Do not edit project code or launch agents. "
             "Read original reports and preserve the existing ledger, attempts, snapshots and allowances. "
+            "Task and PR reviews are distinct assignments. A completed task review does not complete "
+            "the later PR review: committing changes HEAD/index and therefore the snapshot, even when "
+            "file contents match. Initialize the PR assignment's own ledger and frozen full phase; "
+            "never relabel task reports as current PR coverage. "
             "Revalidate unsubmitted reviewer files with finish on their original batch/job before counting "
             "them. A reconciled batch permits this validation, never another launch. "
             "Prepare and persist frozen phase plans before requesting leaves. Each reviewer needs its exact "
@@ -406,7 +468,7 @@ def instructions(assignment, request, executor):
             "Each fixer request also names writing_plan with the saved phase's absolute path and identity; "
             "the generator supplies its writing standards, not additional finding authority. "
             "Write outcome dispatch with requests, or complete/blocked with the final development report path. "
-            "Never repeat completed passes or started reservations. Assess isolation claims through the "
+            "Never repeat completed passes or started reservations within this assignment. Assess isolation claims through the "
             "adjudicator; ambient instructions and evidence-only reads are not contamination. "
             "A not_started reference is not a report. Reuse an unchanged unstarted reservation, not its budget. "
             "Missing native observations remain unknown. The following development contract applies only "
@@ -448,9 +510,9 @@ def job(assignment, request, executor):
 def preflight_capabilities(data, audit=False):
     """Validates a completed preflight's capability records and returns them normalized.
 
-    Each capability is a ``{"status", "evidence"}`` record. ``deferred`` names the
-    later assignment that establishes it; only ``missing`` (an observed denial or
-    absence) and unverified artifact access block. A legacy ``true`` is ``verified``.
+    Each capability is a ``{"status", "evidence"}`` record. Artifact identities
+    and enabled wiki publication need verified evidence; other checkable
+    capabilities permit read-only availability. A legacy ``true`` is ``verified``.
     """
     names = CAPABILITIES + (("audit_publication",) if audit else ())
     records = {}
@@ -474,6 +536,10 @@ def preflight_capabilities(data, audit=False):
                     "authentication, repository permissions and remote reachability")
         plan.require(name not in records or records[name]["status"] in ("verified", "available"),
                      f"Check {name} with read-only evidence, such as {evidence}, instead of deferring it")
+    plan.require(not audit or records["audit_publication"]["status"] == "verified",
+                 "Verify audit_publication with an initialized wiki and an authenticated dry-run push. "
+                 "Readability alone is insufficient; an observed native denial is missing, not available. "
+                 "Use an authorized alternative or report blocked with the exact denial.")
     return records
 
 
@@ -543,8 +609,46 @@ def validate(assignment, job, report):
 
 
 def candidate_report(assignment, job, candidate):
+    if job["role"] == "reviewer" and assignment.get("review_report_envelope_enabled", False):
+        return reviewer_candidate(assignment, job, candidate)
     if job["role"] in LEAVES or job["role"] == "review-owner":
         return candidate
     report_fields(candidate, {"outcome", "summary", "evidence", "data"}, {"worker", "model_report"}, "Candidate")
     return {"assignment": assignment["id"], "worker": None,
             "artifacts": {item["id"]: item["sha256"] for item in assignment["artifacts"]}, **candidate}
+
+
+def reviewer_candidate(assignment, job, candidate):
+    plan.require(isinstance(candidate, dict), "Reviewer candidate must be an object")
+    report = copy.deepcopy(candidate)
+    if "data" in report:
+        report_fields(report, {"outcome", "data"}, {"summary", "evidence", "worker", "model_report"},
+                      "Reviewer envelope")
+        envelope, report = report, report["data"]
+        plan.require(isinstance(report, dict), "Reviewer envelope data must be an object")
+        for name in ("outcome", "worker"):
+            if name in envelope:
+                plan.require(name not in report or report[name] == envelope[name],
+                             f"Reviewer envelope contradicts {name}; preserve the original evidence")
+                report[name] = envelope[name]
+        retained = {key: value for key, value in envelope.items() if key not in ("data", "outcome", "worker")}
+        if retained:
+            plan.require("report_envelope" not in report, "Ambiguous nested reviewer envelope")
+            report["report_envelope"] = retained
+    packet = job["packet"]
+    identities = {key: packet[key] for key in ("assignment", "review_type", "snapshot")}
+    identities.update(instruction_set=packet["instruction_set"]["identity"], packet_identity=packet["identity"])
+    normalized, _ = assignments.repair_result({"packet": packet, "result": report})
+    if report.get("assignment") == assignment["id"] and report["assignment"] != identities["assignment"]:
+        plan.require(all(normalized.get(key) == value for key, value in identities.items() if key != "assignment"),
+                     "Development assignment alias needs matching packet, snapshot and instruction identities")
+        report["assignment"] = identities["assignment"]
+        normalized["assignment"] = identities["assignment"]
+    for key, value in identities.items():
+        plan.require(key not in normalized or normalized[key] == value, f"Result {key} mismatch")
+        report.setdefault(key, value)
+    if "run_id" in packet:
+        report.setdefault("run_id", packet["run_id"])
+    report.setdefault("worker", None)
+    report.setdefault("origin", "specialist")
+    return report

@@ -344,6 +344,13 @@ It does not repeat the worker, reset counters or bypass acceptance.
 The read-only `check-report` precheck remains available without spending attempts.
 See [../skills/autonomous-development/RECOVERY.md](../skills/autonomous-development/RECOVERY.md).
 
+`autonomous-development-review-report-envelope` supplies missing reviewer
+routing metadata from the frozen packet and normalizes supported wrappers.
+It preserves analysis and original bytes; conflicting identities remain errors.
+`autonomous-development-review-precheck` previews review acceptance before the
+owner's submission returns, allowing same-worker recovery within existing limits.
+Disabling either leaves final validation mandatory and other recovery independent.
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON

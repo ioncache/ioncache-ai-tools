@@ -596,6 +596,15 @@ def candidate_reports(assignment, job, candidate):
     return report, development
 
 
+def preview_review(state, development, settings):
+    feature = "autonomous-development-review-precheck"
+    if (development is None or development["outcome"] != "complete" or
+            feature not in settings.catalog or feature in settings.disabled):
+        return
+    with run.complete(copy.deepcopy(state), development, settings):
+        pass
+
+
 def check_report(folder, args):
     state = run.load(folder)
     catalog = plugin_config.defaults()
@@ -617,9 +626,17 @@ def check_report(folder, args):
     candidate, repair = report_json.decode(
         read_bytes(candidate_path(folder, args.candidate)),
         recover=assignment.get("report_json_recovery_enabled", False))
-    report, _ = candidate_reports(assignment, job, candidate)
+    report, development = candidate_reports(assignment, job, candidate)
     if job["role"] == "review-owner" and report["outcome"] == "dispatch":
         require_launchable(folder, record, assignment, report["requests"])
+    if job["role"] == "review-owner" and report["outcome"] == "complete":
+        if development is None:
+            path = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
+            development, _ = report_json.decode(
+                read_bytes(path), recover=assignment.get("report_json_recovery_enabled", False))
+            jobs.development_report(assignment, development)
+            plan.require(development["outcome"] == report["outcome"], "Owner report outcomes differ")
+        preview_review(state, development, settings)
     return {"valid": True, "accepted": False, "json_repairs": repair,
             "next": "Submit or recover-report, then collect for the unchanged acceptance checks"}
 
@@ -627,14 +644,19 @@ def check_report(folder, args):
 def write_candidate(assignment, record, args):
     folder = Path(assignment["store"])
     job = selected_job(record, args.job)
-    candidate, identity = read_document(candidate_path(folder, args.candidate), record, args.job,
+    source = candidate_path(folder, args.candidate)
+    candidate, identity = read_document(source, record, args.job,
                                         recover=assignment.get("report_json_recovery_enabled", False))
     report, development = candidate_reports(assignment, job, candidate)
     if development is not None:
         reference = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
         review.atomic_write(reference, plan.encode(development))
     path = review.safe_path(folder, str(Path(job["result_file"]).relative_to(folder)))
-    review.atomic_write(path, plan.encode(report))
+    if source != path or report != candidate:
+        review.atomic_write(path, plan.encode(report))
+    if job["role"] == "reviewer" and report != candidate:
+        record.setdefault("report_envelopes", {}).setdefault(str(args.job), {})[identity] = {
+            "normalized_sha256": plan.digest(plan.encode(report))}
     return identity
 
 
@@ -672,10 +694,13 @@ def submit(folder, args):
         if previous and not rejected:
             try:
                 snapshot = report_for(assignment, record, args.job, expected=previous, bind_reference=True)
+                preview_review(state, snapshot["development"], settings)
             except HandoffError:
                 raise
+            except review.EvidenceUnavailable as error:
+                raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error
             except (ValueError, KeyError, TypeError) as error:
-                if job["role"] != "review-owner" or "development_sha256" in previous:
+                if job["role"] != "review-owner":
                     raise
                 failure = report_failure(record, args.job, error, settings, receipt=previous)
                 persist(folder, state)
@@ -701,7 +726,12 @@ def submit(folder, args):
                 identity = write_candidate(assignment, record, args)
                 if recovery:
                     record["report_recoveries"][key]["candidate_sha256"] = identity
+            elif job["role"] == "reviewer" and assignment.get("review_report_envelope_enabled", False):
+                write_candidate(assignment, record, SimpleNamespace(job=args.job, candidate=job["result_file"]))
             snapshot = report_for(assignment, record, args.job)
+            preview_review(state, snapshot["development"], settings)
+        except review.EvidenceUnavailable as error:
+            raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error
         except FileNotFoundError as error:
             if recovery:
                 record["report_recoveries"][key].update(outcome="failed", error=str(error))

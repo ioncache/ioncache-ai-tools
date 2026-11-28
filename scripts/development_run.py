@@ -479,6 +479,14 @@ def review_result(state, assignment, data):
         plan.require(Path(report["ledger"]).parent.parent == Path(assignment["review_storage"]),
                      "Move the complete review run directory into the pinned review_storage without "
                      "changing history, then report its new absolute ledger path")
+    for previous in state["history"]:
+        if previous["id"] == assignment["id"] or previous["role"] != "review" or previous["outcome"] != "complete":
+            continue
+        prior = previous.get("report", {}).get("data", {}).get("ledger")
+        plan.require(not prior or Path(prior).parent.name != Path(report["ledger"]).parent.name,
+                     f"Review ledger belongs to completed assignment {previous['id']}, not {assignment['id']}. "
+                     "Preserve that history. Initialize this distinct assignment's own ledger and full phase, "
+                     "then return dispatch requests within its remaining allowance; do not relabel prior coverage")
     plan.require(report["outcome"] in ("completed", "completed_with_exceptions") and report["drift"] is False,
                  "Review is incomplete or stale")
     progress = state["prs"][assignment["pr"]]
@@ -487,9 +495,18 @@ def review_result(state, assignment, data):
     manifest = state["manifest"]
     target = (plan.indexed(manifest["tasks"])[assignment["task"]] if assignment["task"]
               else plan.indexed(manifest["prs"])[assignment["pr"]])
-    observed = {item["name"]: item for item in report["loops"][-1]["review"]["checks"]}
+    checks = report["loops"][-1]["review"]["checks"]
+    if "acceptance_checks" in data:
+        report["acceptance_checks"] = jobs.acceptance_checks(
+            data["acceptance_checks"], target["checks"], snapshot=report["snapshot"])
+        checks = report["acceptance_checks"]["checks"]
+    observed = {item["name"]: item for item in checks}
     plan.require(all(item["name"] in observed and observed[item["name"]]["result"] == "passed"
-                     for item in target["checks"]), "Required acceptance checks did not all pass")
+                     for item in target["checks"]),
+                 "Required acceptance checks did not all pass. Preserve the completed ledger and supply "
+                 "data.acceptance_checks with its full snapshot digest and every approved name, command, "
+                 "cwd, passed result and execution evidence. Run missing verification when authorized; "
+                 "do not repeat review workers or rewrite history")
     plan.require(report["limits"] == {"outer": manifest["limits"]["review_loops"],
                                       "inner": manifest["limits"]["fix_cycles"]},
                  "Review allowances differ from the approved limits")
@@ -740,6 +757,8 @@ def request(state, settings):
                                        "autonomous-development-report-contract" not in settings.disabled,
             "report_json_recovery_enabled": "review-report-json-recovery" in settings.catalog and
                                             "review-report-json-recovery" not in settings.disabled,
+            "review_report_envelope_enabled": "autonomous-development-review-report-envelope" in settings.catalog and
+                                              "autonomous-development-review-report-envelope" not in settings.disabled,
             "model_selection": assignment.get("model_selection", model_policy(state, settings)),
             "result_file": str(Path(state["store"]) / "reports" / (assignment["id"] + ".json"))}
 
