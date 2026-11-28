@@ -51,14 +51,17 @@ tools and report every approved artifact identity. Missing access, changed
 requirements, or an unreadable snapshot is not permission to substitute a summary.
 Repository documents may be the selected sources; hosted services are optional.
 
-The only packaged execution provider is `claude-workflows`, for Claude's
-`ioncache-ai-tools:autonomous-development-run`. Copilot and Codex can prepare
+The packaged providers are `claude-workflows`, for Claude's
+`ioncache-ai-tools:autonomous-development-run`, and `copilot-workflows`, for
+Copilot's `ioncache-ai-tools-autonomous-development-run`. Codex can prepare
 manifests without a packaged executor. Generic `validate` returns provider
 warnings separately from the manifest and its identity. Use
-`validate --provider claude-workflows` before approval, and the same option on
+`validate --provider PROVIDER` with the selected provider before approval, and the same option on
 `init` and `next`. A mismatch refuses that executor before creating a store or
 reserving capacity. It never rewrites an approved provider into an alias.
 Optional model fields also leave absent fields and existing identities unchanged.
+Copilot's native prerequisites and batch protocol are in [COPILOT.md](COPILOT.md).
+Provider-specific launch metadata belongs to handoffs, not approved schema-1 inputs.
 
 Each PR contains `id`, `goal`, `branch`, `worktree`, `base`, `target`,
 `dependencies`, `checks`, and `rollout`. Worktrees are distinct, non-overlapping

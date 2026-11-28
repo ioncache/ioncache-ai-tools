@@ -231,7 +231,7 @@ class DevelopmentRunTests(unittest.TestCase):
         # A restart cannot be told apart from a second launch, so these never run twice.
         for role in development.REVIEW_DEPENDENT_ROLES:
             with self.subTest(role=role), self.assertRaisesRegex(ValueError, "has external effects"):
-                handoffs.restart(None, None, None, {"role": role}, "1", None)
+                handoffs.restart(None, None, {"spec": {}}, {"role": role}, "1", None)
         self.assertEqual(set(development.REVIEW_DEPENDENT_ROLES),
                          {"commit", "draft", "ready", "evidence", "audit-initial", "audit-final"})
 
@@ -3229,7 +3229,8 @@ class DevelopmentRunTests(unittest.TestCase):
 
     def workflow(self, scenario, expected_models=None):
         fixture = {"python": sys.executable, "store": str(self.store), "scenario": scenario,
-                   "invocation": f"offline-{self.state['revision']}", "expected_models": expected_models}
+                   "invocation": f"offline-{self.state['revision']}", "expected_models": expected_models,
+                   "provider": self.plan["configuration"]["execution"]["provider"]}
         command = ["node", str(SCRIPTS / "development_workflow_self_check.js")]
         if uses_process(self):
             result = subprocess.run(
@@ -3277,6 +3278,152 @@ class DevelopmentRunTests(unittest.TestCase):
                           env=self.env, process=uses_process(self))
         self.assertEqual(result.returncode, 0 if ok else 2, result.stdout + result.stderr)
         return json.loads(result.stdout)
+
+    def copilot_handoff(self, command, *args, evidence=None, ok=True):
+        if command == "prepare":
+            args = (*args, "--provider", "copilot-workflows", "--configured-models")
+        if command in ("prepare", "claim"):
+            args = (*args, "--native-capabilities")
+        evidence = evidence or {
+            "protocol": 1, "provider": "copilot-workflows",
+            "session": "offline-session", "run": "offline-native-run",
+            "models": [{"id": "fixture-native", "supportedReasoningEfforts": ["minimal", "high"]}],
+        }
+        result = run_main(handoffs, [command, str(self.store), *args],
+                          env=self.env, input=json.dumps(evidence))
+        self.assertEqual(result.returncode, 0 if ok else 2, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_copilot_checks_native_capabilities_and_options_before_consuming_work(self):
+        self.plan["configuration"]["execution"].update(
+            provider="copilot-workflows",
+            models={"preflight": {"model": "fixture-native", "effort": "minimal", "fallback": "fail"}})
+        self.init()
+        before = (self.store / "RUN.json").read_bytes()
+        missing = self.handoff("prepare", "--provider", "copilot-workflows", ok=False)
+        self.assertIn("native", missing["error"])
+        self.assertFalse((self.store / "EXECUTOR.json").exists())
+        for catalog in ([], [{"id": "another-model"}],
+                        [{"id": "fixture-native", "supportedReasoningEfforts": ["high"]}]):
+            with self.subTest(catalog=catalog):
+                evidence = {"protocol": 1, "provider": "copilot-workflows",
+                            "session": "offline-session", "run": "offline-native-run", "models": catalog}
+                self.copilot_handoff("prepare", evidence=evidence, ok=False)
+                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        batch = self.copilot_handoff("prepare")
+        frozen = json.loads(Path(batch["script"]).read_bytes())
+        self.assertEqual(frozen["jobs"][0]["native_options"],
+                         {"model": "fixture-native", "reasoningEffort": "minimal"})
+        self.assertEqual(frozen["jobs"][0]["options"], {"model": "fixture-native", "effort": "minimal"})
+        self.assertEqual(self.cli("status", self.store)["consumed_assignments"], 1)
+        inventory = json.loads((self.store / "EXECUTOR.json").read_bytes())["files"]
+        self.assertIn("extensions/autonomous-development/extension.mjs", inventory)
+        self.assertIn("workflows/copilot-development.mjs", inventory)
+        self.assertIn(".github/plugin/plugin.json", inventory)
+
+    def test_copilot_claim_replay_keeps_one_native_owner_and_collects_once(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        self.assertEqual(self.copilot_handoff("prepare"), batch)
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        self.assertEqual(monitoring.handoff_progress(development.load(self.store),
+                         development.load(self.store)["active"])["native"],
+                         {"session": "offline-session", "run": "offline-native-run"})
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertEqual(self.copilot_handoff("claim", *boundary)["action"], "resume_owned")
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        other = {"protocol": 1, "provider": "copilot-workflows", "session": "offline-session",
+                 "run": "different-native-run", "models": [{"id": "fixture-native"}]}
+        rejected = self.copilot_handoff("claim", *boundary, evidence=other, ok=False)
+        self.assertIn("already claimed", rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.assertIn("durable native owner",
+                      self.handoff("release", *boundary, "--evidence", "No start observed", ok=False)["error"])
+        self.handoff("start", *boundary, "--job", 1)
+        self.assertIn("already started", self.handoff("start", *boundary, "--job", 1, ok=False)["error"])
+        self.state = self.cli("status", self.store)
+        self.report(self.capability_records())
+        self.handoff("finish", *boundary, "--job", 1)
+        receipt = self.handoff("collect", *boundary)
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertEqual(self.handoff("collect", *boundary), receipt)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.assertEqual(self.cli("status", self.store)["consumed_assignments"], 1)
+
+    def test_copilot_optout_stops_new_dispatch_but_keeps_retained_reports_usable(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        self.handoff("start", *boundary, "--job", 1)
+        self.state = self.cli("status", self.store)
+        self.report(self.capability_records())
+        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+        config.write_text('{"features": {"autonomous-development-copilot": false}}')
+        self.assertIn("disabled", self.copilot_handoff("claim", *boundary, ok=False)["error"])
+        self.assertIn("disabled", self.handoff("start", *boundary, "--job", 1, ok=False)["error"])
+        self.assertEqual(self.copilot_handoff("native-batch", *boundary)["status"], "claimed")
+        self.handoff("finish", *boundary, "--job", 1)
+        self.handoff("collect", *boundary)
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertIn("disabled", self.copilot_handoff("prepare", ok=False)["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        config.write_text('{"features": {}}')
+        self.assertEqual(self.copilot_handoff("prepare")["action"], "launch")
+
+    def test_copilot_optout_does_not_disable_claude(self):
+        self.init()
+        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+        config.write_text('{"features": {"autonomous-development-copilot": false}}')
+        self.assertEqual(self.handoff("prepare")["action"], "launch")
+
+    @pytest.mark.stable_storage
+    def test_copilot_workflow_recovers_partial_readers_without_refunding_work(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.assert_workflow_review_recovers("review-throw", "Fixture review native call failed")
+
+    @pytest.mark.stable_storage
+    def test_copilot_workflow_collects_after_losing_native_acknowledgement(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        self.preflight()
+        self.prepare()
+        roles = self.workflow("lost-finished-reply")
+        self.assertEqual(roles.count("implement"), 1)
+        self.assertEqual(self.state["prs"]["first"]["position"], 2)
+        self.assertEqual(self.state["consumed_assignments"], 4)
+
+    def test_copilot_native_observations_keep_requested_and_observed_identity_separate(self):
+        self.plan["configuration"]["execution"].update(
+            provider="copilot-workflows",
+            models={"preflight": {"model": "fixture-native", "effort": "high", "fallback": "fail"}})
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        evidence = {"runId": "offline-native-run", "status": "running", "agents": [{
+            "agentId": "observed-worker", "runId": "offline-native-run",
+            "label": f"{batch['batch']}:1:preflight", "status": "completed",
+            "model": {"requested": "fixture-native", "resolved": "observed-model"},
+            "reasoningEffort": {"requested": "high"}, "consumedNanoAiu": 7,
+        }]}
+        self.copilot_handoff("observe-native", *boundary, "--native-session", "offline-session",
+                             evidence=evidence)
+        record = development.load(self.store)["handoffs"][batch["batch"]]
+        observed = models.read(Path(record["native_model_reports"]["observed-worker"]))
+        self.assertEqual(observed["selected_model"], "fixture-native")
+        self.assertEqual(observed["actual_model"], "observed-model")
+        self.assertEqual(observed["selected_effort"], "high")
+        self.assertIsNone(observed["actual_effort"])
+        self.assertEqual(observed["source"], "native-workflow")
+        before = (self.store / "RUN.json").read_bytes()
+        evidence["runId"] = "another-run"
+        self.copilot_handoff("observe-native", *boundary, "--native-session", "offline-session",
+                             evidence=evidence, ok=False)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
 
     @pytest.mark.stable_storage
     def test_handoff_lost_prepare_reply_reuses_unlaunched_reservation(self):
@@ -3845,6 +3992,7 @@ class DevelopmentRunTests(unittest.TestCase):
         pinned = self.store / "executor"
         reservations = state["active"]["review_dispatch"]["reservations"]
         spec = {"batch": "B000000", "assignment": assignment["id"], "store": str(self.store),
+                "execution": state["handoffs"][state["active"]["handoff"]]["spec"]["execution"],
                 "pluginRoot": str(pinned), "jobs": [handoffs.jobs.job(assignment, {
                     **item, "dispatch": reservations[item["result_file"]]["dispatch"]}, pinned)
                     for item in state["active"]["pending_requests"]]}

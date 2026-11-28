@@ -4,6 +4,8 @@ The launching agent runs the deterministic helpers and invokes native batches.
 Python owns reservations, dispatch accounting, file validation and transitions.
 Workers own only their assigned work and reports. Native workflow output is an
 activity observation, never the authoritative state or completion receipt.
+Claude-specific script accessibility and restart rules below do not apply to
+Copilot. Use [COPILOT.md](COPILOT.md) for its durable native owner and resume rules.
 
 Use the returned pinned `development_handoff.py` for handoffs and its sibling
 `development_run.py` for status and lifecycle commands. Keep the same run,

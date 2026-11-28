@@ -347,7 +347,8 @@ def selection(assignment, role):
         choice["effort"] = override["effort"]
     if role in assignment.get("configured_model_fallbacks", []):
         choice.update(model=None, effort=None)
-    models.configuration({"models": {role: choice}})
+    models.configuration({"provider": assignment["configuration"]["execution"]["provider"],
+                          "models": {role: choice}})
     return {key: choice[key] for key in ("model", "effort") if choice[key] is not None}
 
 

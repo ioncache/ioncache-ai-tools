@@ -11,14 +11,15 @@ import review_ledger as review
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORIES = ("scripts", "hooks", "skills", "config", "workflows", ".claude-plugin")
+DIRECTORIES = ("scripts", "hooks", "skills", "config", "workflows", ".claude-plugin",
+               ".github/plugin", "extensions")
 
 
 def files(root):
     result = {}
     for directory in DIRECTORIES:
         for path in sorted((root / directory).rglob("*")):
-            if "__pycache__" in path.parts or path.suffix not in (".py", ".js", ".json", ".md", ".yaml"):
+            if "__pycache__" in path.parts or path.suffix not in (".py", ".js", ".mjs", ".json", ".md", ".yaml"):
                 continue
             plan.require(not any(part.is_symlink() for part in (path, *path.parents) if part != root.parent),
                          "Executor resources cannot be symlinks")

@@ -323,6 +323,13 @@ preserving explicit model/effort choices. `review-auto-model-selection` separate
 controls unspecified review roles. None of these switches disables acceptance
 checks, refunds attempts, or changes native permissions.
 
+`autonomous-development-copilot` enables the experimental Copilot execution
+adapter by default. It neither selects that provider nor enables experimental
+mode, extensions or permissions in the host. Disabling it stops new Copilot
+dispatch, not retained-report collection, native inspection or reconciliation.
+Claude remains independent. See
+[copilot-development.md](copilot-development.md).
+
 `autonomous-development-report-correction` enables two report corrections after
 the initial validation fails, in the same assigned worker. Disabling it keeps
 validation mandatory but removes automatic correction attempts. Failed candidates

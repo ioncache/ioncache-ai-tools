@@ -60,9 +60,11 @@ This skill is user-invoked only, never automatically selected for matching tasks
 Invoke `/ioncache-ai-tools:autonomous-development` in Claude/Copilot, or
 `$ioncache-ai-tools:autonomous-development` in Codex. Review and approve the plan,
 content snapshots, permissions, and finite limits before execution.
-The execution adapter uses Claude Workflows; Copilot and Codex currently support
-preparation and state inspection only. The skill prepares and claims each
-generated script. Do not invoke the
+Execution supports Claude Workflows and an experimental Copilot native workflow
+adapter; Codex supports preparation and state inspection only. Copilot prerequisites,
+dispatch and qualification gaps are in
+[../skills/autonomous-development/COPILOT.md](../skills/autonomous-development/COPILOT.md).
+For Claude, the skill prepares and claims each generated script. Do not invoke the
 `/ioncache-ai-tools:autonomous-development-run` template directly.
 
 Planning, design documentation, and execution are independent settings. Existing
@@ -82,7 +84,9 @@ review-ledger evidence. Claude's packaged Workflow dispatches fresh workers and
 flat review roles using frozen, single-purpose category packets. Final acceptance
 checks the full phase's category handoff against the completed review snapshot;
 old bundled coverage requires counted reconciliation, not relabeling.
-The script itself performs no filesystem or shell operations.
+The Claude script itself performs no filesystem or shell operations. Copilot's
+extension invokes the deterministic controller; neither native workflow accepts
+its own results.
 Publication remains an assigned worker operation under native permissions.
 The helper does not independently verify the truth of remote receipts.
 With approved audit publication, separate initial and final assignments export
@@ -115,8 +119,8 @@ Recovery preserves work and consumed allowances; stopping a run does not roll
 back its implementation. See
 [../skills/autonomous-development/RECOVERY.md](../skills/autonomous-development/RECOVERY.md).
 
-Use `configuration.execution.provider: "claude-workflows"` for the packaged
-adapter. Validate with `--provider claude-workflows` before approval; initialization
+Use `configuration.execution.provider: "claude-workflows"` or `"copilot-workflows"`
+for the selected host. Validate with that `--provider` before approval; initialization
 and reservation support the same compatibility check without consuming work.
 Relative sibling and absolute worktree paths are supported, with resolved
 destinations pinned and the private store separated from every checkout.

@@ -45,11 +45,16 @@ names above (including `audit-initial` and `audit-final`). Each entry has exactl
 `model: null` and `effort: null` explicitly request the corresponding configured
 native default. Model IDs are host-specific strings. Verify native support;
 do not translate a model name into another provider's name.
-The native workflow accepts `low`, `medium`, `high`, `xhigh` and `max` effort
+Claude's native workflow accepts `low`, `medium`, `high`, `xhigh` and `max` effort
 strings, but each selected model may support only a subset. Manifest
 validation rejects any other effort in `models`, and `prepare` rejects any other
 resolved effort, including review options, before reserving work, because the
 native call would otherwise fail only after its batch is claimed.
+Copilot checks the current session's native model catalog before reservation
+and again before claim. Explicit models must be available there; explicit effort
+must appear in that model's `supportedReasoningEfforts`. An effort override
+requires an explicit model. The adapter maps `effort` to `reasoningEffort`;
+it does not translate identifiers or probe aliases with model calls.
 
 The optional `configuration.execution.review_options` uses the existing
 `review_options.py` field names, for example:
@@ -76,6 +81,9 @@ host evidence. A legacy `development-control` entry is accepted but unused.
 The Python helper reads this file directly and embeds native choices in generated
 jobs. Missing choices are rejected before reservation. `--configured-models` is
 the explicit alternative when native defaults have been selected.
+For Copilot, pass the same private path as the workflow's `models_file` argument,
+or `configured_models: true`. The workflow obtains capability evidence and invokes
+preparation itself; do not synthesize its `--native-capabilities` stdin.
 
 The handoff helper supplies the complete map to the controller's reservation
 function. It freezes launch choices and selection policy with that assignment,
@@ -134,6 +142,9 @@ report; review leaves retain the path in their shared `selection` object.
 There are no model observations for Python bookkeeping.
 Private report failures are visible limitations, not permission fences.
 Old reports stay valid and their absent identities stay unknown.
+Copilot also retains observed workflow agent IDs and model resolution using
+`source: native-workflow`. Requested effort alone is not resolved effort;
+missing resolved fields remain null. These observations do not accept reports.
 
 The audit includes selected and observed identities with their source, not raw
 model report files. These are supplied observations, not authenticated telemetry.

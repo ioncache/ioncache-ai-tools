@@ -48,7 +48,8 @@ jobs:
 
       - name: Check JS hook script syntax
         run: |
-          for f in hooks/*.mjs hooks/scripts/*.js scripts/*.js hooks/response-validation/*.mjs; do
+          for f in hooks/*.mjs hooks/scripts/*.js scripts/*.js hooks/response-validation/*.mjs \
+                   workflows/*.mjs extensions/*/*.mjs; do
             [ -f "$f" ] || continue
             node --check "$f" || exit 1
             echo "$f OK"

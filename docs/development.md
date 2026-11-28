@@ -193,6 +193,9 @@ copilot plugin install ioncache-ai-tools@ioncache-ai-tools
 
 Start a new session after source changes. `copilot plugin install .` is not a
 supported local-directory installation command.
+Copilot 1.0.118-2 reports this local-marketplace installation as a live source.
+Provider qualification and remaining native gaps are recorded in
+[copilot-development.md](copilot-development.md).
 
 Codex installs use cached copies too. Update the source referenced by the
 marketplace, reinstall with

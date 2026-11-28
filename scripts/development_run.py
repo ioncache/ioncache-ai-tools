@@ -355,7 +355,8 @@ def reserve(state, settings, launch_models=None):
     plan.require(state["outcome"] == "running", "Run is stopped; inspect it before resuming")
     plan.require(state["active"] is None, "An assignment is outstanding; collect or reconcile it first")
     if launch_models is not None:
-        models.configuration({"models": launch_models})
+        models.configuration({"provider": state["manifest"]["configuration"]["execution"]["provider"],
+                              "models": launch_models})
         plan.require(set(launch_models) == set(models.ROLES), "Provide launch choices for every worker role")
     target = current_target(state)
     if target is None:
