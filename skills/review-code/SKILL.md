@@ -9,12 +9,16 @@ argument-hint: "[target] [--help] [--checks targeted|source] [--run-details] [--
 Do not edit code, apply fixes, commit, push, or post review comments. Return
 findings to the caller. A coordinating review-and-fix workflow may act on
 them separately; this skill remains read-only toward the reviewed tree.
-The caller/coordinator may write private request, option, instruction, timing, and
-lossless report-repair records; leaf workers may write assigned result files and
+The review coordinator may write private request, option, instruction, lifecycle, timing, and
+lossless report-repair records; leaf workers may write assigned result and private progress files and
 disposable artifacts of permitted isolated checks.
 Allocate them through [RECORDS.md](RECORDS.md) in shared private storage outside
 every repository, with explicit opt-out and storage-failure recovery.
 They never authorize code or ledger edits.
+Use the canonical roles in ORCHESTRATION.md. Every worker writes its exact
+assigned record and finishes; native completion is the notification. No agent
+messages, sibling broadcasts or shared chat files. The run cache shares
+retrieved source evidence only, never another reviewer's findings.
 
 The one exception to not posting is `--post-comments`. After the review
 completes, the top-level caller alone publishes reportable findings by
@@ -69,10 +73,22 @@ and record observed harness and per-role model metadata. Record every role's
 complete report there, not just the findings shown to the user.
 
 After valid option normalization, begin caller-owned timing capture under
-[TIMING.md](TIMING.md). Always end the review with the compact elapsed-time
+[RUN.md](RUN.md) and [TIMING.md](TIMING.md). Reserve attempts before dispatch.
+Never rerun the category roster. Only an immediate startup failure before work,
+with another successful initial reviewer, permits one same-scope retry.
+All-initial failure is systemic: stop reviewer dispatch and retain diagnostics.
+Always end the review with the compact elapsed-time
 summary. `--run-details` adds the per-agent breakdown, timeline and recorded
 waits; it does not control whether measurements are retained or launch more work.
 Unavailable timing never prevents returning the review's findings.
+Render timing only after every worker, validation, assembly, check and optional
+publication finishes and the run log is closed. No timing agent.
+Import available native lifecycle evidence once after terminal cleanup, before
+closing the log; do not scan transcripts or render timing while workers run.
+Compaction continues the same assignment. Category reviewers persist their own
+read ranges, candidates and next steps through PACKETS.md's progress helper,
+then finish remaining work. Never append coordinator-invented capacity limits
+or instructions to return early to a generated launch prompt.
 
 Follow [ORCHESTRATION.md#pre-launch-readiness](ORCHESTRATION.md#pre-launch-readiness)
 before allocating dependent passes or launching a coordinator. Identify and
@@ -167,6 +183,10 @@ incremental mode, launch its independent adjudicator while other category
 workers continue; only cross-report merging waits. Follow PACKETS.md's
 incremental record and final-check protocol. Do not add a full validator pass
 after successful independent adjudication.
+With the default report-assembly setting, follow [ASSEMBLY.md](ASSEMBLY.md):
+the merge adjudicator returns decisions and necessary corrections; the helper copies
+unchanged records, applies those decisions, and renders the findings. Do not
+have a model regenerate complete assessments or rewrite the rendered report.
 Diagnose and repair formatting errors through
 PACKETS.md without discarding completed analysis, rerunning discovery or spending
 a replacement round. Preserve originals and report any unrecoverable failure's

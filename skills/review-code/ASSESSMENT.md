@@ -1,6 +1,7 @@
 # Assessing supplied claims
 
-Adjudicators and workflows assessing existing findings read all three policies:
+Adjudicators and workflows assessing existing findings read the frozen
+[shared engineering principles](PRINCIPLES.md) and all three policies:
 
 - Evidence, actionability and judgment: [assessment/COMMON.md](assessment/COMMON.md).
 - Documentation materiality: [assessment/DOCUMENTATION.md](assessment/DOCUMENTATION.md).
@@ -21,6 +22,11 @@ report against its frozen packet, including applicability and the single assigne
 purpose. Those packets describe the workers' contracts; they are not additional
 discovery instructions for the adjudicator. Matching category labels and valid
 bug reports do not establish that the assigned review was performed.
+For packets requiring boundary traces, assess their actual endpoints and
+coverage explanation, not just the presence of read-log entries. A validator
+and a documentation example can still omit the runtime producer that wraps
+the payload. Report a concrete missing path or edge; do not repeat adequate
+traces merely because a separate worker performed them.
 
 Validate technical language decisions against their source evidence, including
 any omitted language-specific category. Unknown languages or absent dedicated
@@ -41,8 +47,13 @@ those observations without relabeling them as successful coverage for any catego
 The same defect can legitimately appear in several categories when each worker
 reaches it through its own applicable requirements; duplication alone is not a
 scope breach.
+Compaction alone does not invalidate coverage. Assess the original final report
+and its source references, not how many context windows the worker used. A
+progress file or successful range union is not proof that the source was
+understood. Missing final reads remain incomplete; never ask for a category
+rerun or fill those reads with an adjudicator's investigation.
 
-Assess reported isolation breaches before recommending replacement. Reading a
+Assess reported isolation breaches without restarting discovery. Reading a
 project standards file as necessary evidence, including another category's
 source reached through a plan reference, does not adopt its instructions.
 Distinguish that mistaken classification from actually applying another ruleset.
@@ -59,12 +70,17 @@ PACKETS.md recovery path without rewriting findings or filling evidence gaps.
 Return the compliance decision and evidence to the caller. The caller removes
 rejected attempts from the active map, without rewriting their original reports,
 only after representation errors have been repaired or explicitly diagnosed as
-unrecoverable. Fresh same-category replacements address missing or noncompliant
-work within the existing allowance, not formatting alone.
-Exhaustion remains incomplete. Adjudicator source inspection and another
+unrecoverable. Missing or noncompliant work does not authorize fresh category
+reviewers. Retain precise incomplete coverage. Adjudicator source inspection and another
 category's findings cannot replace the missing independent assignment.
 
 ## Human report
+
+In assembly-enabled incremental phases, use [ASSEMBLY.md](ASSEMBLY.md)'s
+`report` command for the index, finding blocks, known issues and counts below.
+It reuses assessed text and code-owned IDs. Neither the judge nor the caller
+rewrites that output; correct affected merge decisions and rebuild if needed.
+Append scope, limitations, the private evidence path and timing separately.
 
 The caller, not an adjudication worker, appends [TIMING.md](TIMING.md)'s compact
 runtime summary to every final review response, after any requested posting.
@@ -81,8 +97,8 @@ Start with an index, ordered by priority level, then severity:
 | ID | Location | Issue | Severity | Priority | Action | Confidence |
 | --- | --- | --- | --- | --- | --- | --- |
 
-The caller runs `scripts/review_findings.py` on the final assessments and
-original attempts before rendering this report or posting. Its output owns
+The caller uses `scripts/review_findings.py`, directly or through the assembly
+helper, on final assessments and original attempts. Its output owns
 public IDs: `COR<N>` for correctness, `SEC<N>` for security, and the other
 category prefixes defined in that helper. A merged issue retains every
 discovery source; the lexically first originating category owns the prefix.

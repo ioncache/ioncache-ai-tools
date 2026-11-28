@@ -129,7 +129,7 @@ def project(inventory):
     return {"known_issues": known, "counted_only": counted, "fixed": fixed, "pending": pending}
 
 
-def render(report, *, show=True, tickets=None, include_evidence=True):
+def render(report, *, show=True, tickets=None, include_evidence=True, empty_message=None):
     if not show:
         return "Known-issue reporting is disabled; assessed findings remain in private storage."
     lines = [HEADING, ""]
@@ -153,7 +153,8 @@ def render(report, *, show=True, tickets=None, include_evidence=True):
             lines.append(f"- Follow-up: {ticket.get('url') or ticket['status']}. {ticket['reason']}")
         lines.append("")
     if not report["known_issues"]:
-        lines.extend(["No assessed unresolved material findings recorded; this is not proof of no defects.", ""])
+        lines.extend([empty_message or
+                      "No assessed unresolved material findings recorded; this is not proof of no defects.", ""])
     lines.append(f"Counted-only observations: {report['counted_only']}. "
                  f"Awaiting assessment: {report['pending']}.")
     return "\n".join(lines)

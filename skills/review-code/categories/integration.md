@@ -16,3 +16,38 @@ actual consumer implementing it.
 
 Record the boundaries traced and any missing endpoint or prerequisite evidence.
 Source/file union alone does not prove end-to-end semantic coverage.
+
+Build that trace inventory before running a claim probe. Work back from a
+validator or stored record to the code that actually constructs and delivers it,
+then forward to its final reader. Include unchanged launchers, adapters and
+workflow templates when they add an envelope, defaults or instructions.
+A minimal documentation object passed directly to a validator does not establish
+what the normal runtime sends. Check that path before calling a mismatch a bug.
+
+When `packet.boundary_traces_required` is true, add each relevant trace to
+`coverage.boundary_traces`:
+
+```json
+{
+  "boundary": "<contract traced>",
+  "producer": "<actual originating source path>",
+  "consumer": "<actual consuming source path>",
+  "via": ["<intermediate wrapper or transport source paths, or an empty list>"],
+  "candidate_keys": ["<candidate keys supported or rejected by this trace, or an empty list>"],
+  "evidence": "<symbols, source references and why these are the actual endpoints>"
+}
+```
+
+Paths match `coverage.read_log` exactly, including unchanged files outside
+`scope_files`. Every declared path needs a whole-file read. Link every candidate,
+including rejected ones, and record relevant traces that yielded no candidate.
+`coverage.boundary_coverage` explains how these traces cover the assigned changes;
+an empty trace list requires source-supported non-applicability and no candidates.
+For external endpoints, record inspected boundary-adapter paths and applicable
+external-contract evidence, not invented reads of unavailable vendor internals.
+Unknown endpoints and unreadable required sources remain omissions and a partial
+outcome.
+
+Before returning, close this worklist and run the supplied report precheck.
+It catches declared paths lacking reads; you still own discovering the correct
+endpoints and explaining trace coverage.

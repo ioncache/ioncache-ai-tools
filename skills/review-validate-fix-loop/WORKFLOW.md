@@ -45,6 +45,10 @@ Follow the [shared orchestration instructions](../review-code/ORCHESTRATION.md):
 the dedicated review coordinator owns specialist launches in nested mode;
 the loop owns launches and collection in flat mode. By default it dispatches
 independent adjudication on each returned report, then a separate final merge.
+When the frozen phase enables report assembly, use review-code/ASSEMBLY.md:
+the final judge supplies decisions, and code constructs the handback and
+human findings. Map assembled assessments into the existing ledger fields;
+keep the receipt and original judgments private without adding event fields.
 Keep PACKETS.md's incremental evidence with the retained handback and pass it
 to the final structural check. Aggregate mode remains available through its
 independent opt-out. Every review task uses a fresh single-purpose worker, regardless
@@ -216,8 +220,8 @@ requirements; reuse the frozen plan until the next full phase unless the owner
 requires changed coverage.
 Recheck saved assignment and instruction-set identities too. Do not adopt
 bundled-worker or inline-review coverage from an older plan as independent;
-replace affected assignments within existing counts and limits, or report
-the remaining coverage gap. Never relabel the old worker as several reviewers.
+report the remaining coverage gap without rediscovery. Never relabel the old
+worker as several reviewers or use reconciliation to repeat the same roster.
 Put the merged request in the `resume` reason, or the next phase event's
 reason/evidence when continuing a running run. Never replace saved role choices
 with the parser's omitted-option defaults.
@@ -271,8 +275,10 @@ Use `blocked` for recoverable worker/capability failures and `interrupted`
 for interruptions. Use terminal `failed` for unrecoverable errors or
 `stalled` when further progress is abandoned. Do not copy a worker's `failed`
 outcome into the run outcome without deciding whether the run can resume.
-Use at most the recorded replacement rounds per failed category, including
-shards and model fallback. Preserve failed attempts and select active reports
+Use review-code/RUN.md's one immediate startup retry only, including model
+fallback. Never retry partial/completed work or the entire initial cohort.
+A legitimate changed-code review phase is not recovery for a failed unchanged
+roster. Preserve failed attempts and select active reports
 only in the caller's map. Exhaustion is incomplete coverage, not a tool fence.
 Do not repeatedly relaunch a failing worker within a phase to evade counts.
 The coordinator's ledger reasons record the failure and its consequences.

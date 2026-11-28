@@ -151,7 +151,7 @@ concurrently, subject to native concurrency limits. Each fixer runs alone:
 all earlier readers settle before it starts, and later readers wait for it.
 No review worker launches another agent.
 
-The logical review/fix owner is the sole review-ledger writer and performs no
+The Review coordinator (the logical review/fix owner) is the sole review-ledger writer and performs no
 discovery, adjudication, or correction itself. A fresh owner reconstructs its
 work from that ledger and original reports. Read review-code `CRITERIA.md`,
 `CONTRACTS.md`, `ORCHESTRATION.md`, `OPTIONS.md`, and `PACKETS.md`, plus
@@ -174,7 +174,9 @@ uses `resume-review` after reconciling native shutdown as described in
 `CONTRACT.md`. Continue from `resume_ledger` when supplied. Read original reports
 for interrupted dispatches; missing handbacks do not establish completion.
 Do not repeat completed passes or overwrite a started reservation's report.
-Replacement work needs a fresh result path and remaining dispatch capacity.
+Only an immediate startup failure permits a reviewer retry, using a fresh
+result path and remaining dispatch capacity. Missing results alone do not
+establish a startup failure.
 For an existing legacy ledger, stop its workers and use `migrate` before
 continuing; never initialize a replacement to relocate history.
 Use the supplied `comparison_base`: the original
@@ -186,7 +188,7 @@ strategy, fallback, and independent `configuration.review_features`.
 If review history is irrecoverable, follow the ledger's evidence-preserving
 `abandon` protocol after native shutdown. Return a blocked development report;
 do not initialize a replacement ledger within the same assignment or refund
-unknown spending. The controller owns any separately counted retry.
+unknown spending. Controller bookkeeping does not authorize reviewer reruns.
 
 Inventory scoped project standards and actual source languages, including
 embedded code. Derive the full phase's file inventory from `comparison_base`
@@ -202,10 +204,15 @@ purposes. `sweep-first` changes order only, without sharing its conclusions.
 
 Persist the complete frozen plan and options in `start_review.reason` before
 full-review dispatch. Keep phase namespaces, language evidence, policy resources,
-category-only history, chronological attempts, active maps, and replacement
-allowances. Derive replacements from the saved plan, not current installed
-criteria. Reconcile retired or contaminated coverage through the counted
-new-phase path; never relabel old bundled coverage as independent.
+category-only history, chronological attempts, active maps, and consumed
+allowances. Never rerun a reviewer except after an immediate startup failure,
+before substantive work began. Keep any permitted startup recovery bound to the
+saved plan and remaining limits. Never rerun the roster. All-agent failure is
+systemic: retain and report it, rather than retrying every category.
+Do not relabel old bundled coverage as independent.
+Review workers never message each other or the owner. Their exact result files
+and native completion notifications are the handoff; code owns lifecycle
+records. Source evidence may be shared, reviewer conclusions may not.
 
 An owner writes a JSON report with `outcome: dispatch`, `result_file: ""`, and `requests` containing
 bounded `role`, `prompt`, and absolute `result_file` entries. Allowed leaf roles
@@ -235,6 +242,15 @@ The script sends only this packet and execution boundaries, not this document,
 the full development assignment, another category's criteria, or sibling
 conclusions. Preserve its full candidate inventory and category-specific scope.
 Integration is a separate category, never work for the owner or adjudicator.
+Category reviewers close the caller/read worklist and use the generated read-only
+`check-report` command before `finish` or `submit`. New integration packets
+require declared boundary paths to have whole-file read records. This is the
+opportunity to finish missing reads within the original worker, before archival.
+When the packet has `progress_file`, the batch also provides an individual
+`<result_file>.packet.json`. Use `review_work.py` with that packet to retain
+actual read ranges, candidates and next steps. Compaction resumes this same
+work, not another dispatch. Never treat an estimated capacity ceiling as an
+instruction to end an otherwise continuing worker.
 
 For other roles, `prompt` contains only that role's complete instructions,
 snapshot, approved scope, constraints, evidence references, and result contract.
@@ -242,6 +258,20 @@ Adjudicators and validators receive the frozen assessment policies and required
 original reports, not additional discovery tasks. Fixers receive the validated
 fix batch, any known file hints and relevant checks, not permission to adjudicate.
 Do not tell any leaf to read the generic workflow or full criteria catalog.
+The Review coordinator owns dispatch and evidence transport. A Report adjudicator
+assesses one original report; a Finding validator checks an optional specific
+claim; the Merge adjudicator reconciles completed assessments.
+Report assembler and Timing renderer are code, not agents.
+
+Every native adjudicator file needs `outcome` (`complete`, `partial`, `failed`
+or `blocked`) and a meaningful nonempty `summary`. A Report adjudicator also
+retains `attempt`, `worker`, `packet_identity`, `result_identity`, `coverage`,
+`evidence` and `assessments`, with every original candidate key. For a clean
+report, `assessments: []` still requires the outcome, summary and coverage
+evidence. Explain the actual coverage judgment and limitations; never fabricate
+findings or evidence to fill the envelope. The Merge adjudicator uses its
+frozen merge contract, including the complete identity-bound judgment envelope
+when code assembly is enabled.
 
 For each fixer, include `writing_plan: {"path": "/absolute/private/phase.json",
 "identity": "<saved phase identity>"}` in the request. Use the phase that supplied
@@ -260,8 +290,8 @@ Reviewer, adjudicator and validator requests never receive `writing_plan` or
 the writing contract.
 
 The Python collector reads validated leaf files; the next owner reads their original
-files. A separate adjudicator assesses reviewer findings. Adjudicator-originated
-findings require an independent validator. Preserve all candidates, including
+files. A separate Report adjudicator assesses reviewer findings. Adjudicator-originated
+findings require an independent Finding validator. Preserve all candidates, including
 rejected ones. Missing reports or unresolved assessments cannot authorize fixing.
 Use existing schema-1 handback mapping without duplicate `review_done` events.
 Retain the shared review's private timing sidecar with the handback. Forward
@@ -269,15 +299,20 @@ Retain the shared review's private timing sidecar with the handback. Forward
 under review-code/TIMING.md. Reuse observed batch/job timestamps; batch delivery
 alone does not establish when each worker ran. Timing gaps never gate acceptance.
 For failed or partial reports returned as `blocked`, retain the original files
-and attempts. Have the existing adjudicator assess isolation claims before
-replacement. Reading project standards as evidence, including a plan reference
+and attempts. Have the Report adjudicator assess isolation claims without
+repeating discovery. Reading project standards as evidence, including a plan reference
 to another category's source, does not import that ruleset. An otherwise
 complete report with only that mistaken classification uses PACKETS.md's
 identity-bound `isolation_assessments`; retain the original and do not repeat
 the category or refund attempts. Empty findings do not establish full coverage.
-For a genuine failure, replace only the affected category within its saved
-allowance after establishing a changed condition that can resolve it. Never
-dispatch an unchanged known context conflict, including through another model.
+Finish missing reads in the original still-valid worker before submission.
+After irreversible submission or collection, retain genuine failures and missing
+coverage honestly: receipts cannot bind a substantively revised same-assignment
+report. Preserve the original archive and assessment and identify the missing
+caller. Do not rewrite the active result under its old receipt, dispatch a fresh
+reviewer as a supposed continuation, or promise unsupported post-collection
+repair. A completed worker is not eligible for a rerun. Report incomplete
+coverage and continue only other authorized work.
 Leaves record actual conflicting assignments or supplied review evidence in
 their original report, never treating ambient instructions or evidence-only reads
 as conflicts. This is a reported concern, not an established verdict.
@@ -290,9 +325,10 @@ path, reuse a launched worker's path, or charge the same reservation again.
 The owner obtains adjudication and replans within the existing limits rather
 than automatically interrupting or repeating a category. Unresolved genuine
 failures still require the normal evidence-reconciliation path.
-Preserve existing review-ledger history; a corrected frozen instruction
-contract needs its existing counted new-phase path, not rewritten reports.
-Model fallback spends that same replacement allowance. The script's owner-plus-
+Preserve existing review-ledger history. A corrected frozen instruction contract
+does not authorize repeating completed or substantively started reviewers.
+Model fallback is allowed only for an immediate startup failure and consumes
+the existing allowance. The script's owner-plus-
 leaf dispatch limit still applies; never combine categories to fit it. Missing
 results or native errors interrupt scheduling until ownership and effects can
 be reconciled; they do not refund unknown spending.
@@ -310,6 +346,10 @@ or fabricate focused completion to verify an already-applied correction.
 After adjudication and required validation, persist the final handoff and run
 `review_assignments.py check`. With incremental adjudication enabled, pass
 `--adjudication` with PACKETS.md's retained report-assessment and merge records.
+With report assembly enabled in the frozen phase, use review-code/ASSEMBLY.md:
+the Merge adjudicator returns decisions, and the Review coordinator invokes the helper
+to construct assessments, the receipt and report. Keep these private artifacts
+with the original report evidence; final acceptance rechecks the receipt.
 Dispatch report assessment at the earliest collected-report boundary available
 to the approved controller; disclose batch-delivery limits instead of promising
 overlap the native host cannot provide. A pre-adjudication check is not the final check.
@@ -321,6 +361,10 @@ When complete, the owner writes the development report with `data.ledger`,
 frozen plan and checked handoff. Keep both JSON files in the run's private reports.
 When incremental adjudication is enabled, include `data.adjudication`, the
 private JSON file used by the final check. Acceptance rechecks its bindings.
+Persistent progress retains the full identity-bound assessment and merge records.
+Ordinary and dependency job summaries carry only their private path and identity,
+coverage/acceptance metadata and existing findings/known-issue projections, not
+the raw assessment corpus or normalized report contents.
 It writes `outcome: complete`, `requests: []`, and that report's path to its assigned
 owner result file, then runs `finish`. Alternatively `submit` accepts those first
 two fields and a `report` development candidate, generating the final path and

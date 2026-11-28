@@ -302,6 +302,7 @@ These switches are independent of similarly named writing skills.
 | `--review:design-coherence=STATE` | Unchanged | Include the design-coherence review category. |
 | `--review:documentation=STATE` | Unchanged | Include the documentation review category. |
 | `--review:incremental-adjudication=STATE` | Unchanged | Assess individual reports before all discovery finishes; disabling uses aggregate adjudication. |
+| `--review:report-assembly=STATE` | Unchanged | Build incremental reports in code from judge decisions; disabling uses full-assessment merge output. |
 | `--review:integration=STATE` | Unchanged | Include the separate cross-component integration review. |
 | `--review:jsdoc=STATE` | Unchanged | Include JSDoc review when the target contains JavaScript; this does not make it apply to other languages. |
 | `--review:known-issues=STATE` | Unchanged | Display unresolved material findings in reports and PR drafts; disabling display does not discard the inventory. |

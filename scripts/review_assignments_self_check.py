@@ -21,8 +21,11 @@ import review_assignments as assignments
 import review_progress
 import review_findings
 import review_premises
+import review_assembly
+import review_comments
 import report_json
 import writing_guidance
+from self_check_support import run_main
 
 
 HELPER = Path(__file__).with_name("review_assignments.py")
@@ -64,6 +67,8 @@ class ReviewAssignmentTests(unittest.TestCase):
                 "origin": "specialist", "selection": {"actual": "unknown"},
                 "worker": f"fixture-{packet['assignment']}", "outcome": outcome,
                 "coverage": {"files": packet["scope_files"], "isolation": "uncontaminated",
+                             "boundary_traces": [],
+                             "boundary_coverage": "This offline fixture has no runtime boundary claims.",
                              "read_log": [{"path": name, "how": "whole", "evidence": "Offline full-read fixture"}
                                           for name in packet["scope_files"]]},
                 "candidates": [], "limitations": [],
@@ -79,6 +84,155 @@ class ReviewAssignmentTests(unittest.TestCase):
     def packet(self, plan, name, files=None):
         return assignments.derive_packet(plan, "security", name, str(self.scratch / f"{name}.json"), files)
 
+    def startup_failure(self, attempt):
+        attempt["result"] = None
+        attempt["observation"] = {"kind": "native", "source": "Offline native startup-failure fixture",
+                                  "failure_stage": "startup", "review_started": False}
+
+    def test_progress_survives_context_loss_without_repeating_reads_or_losing_candidates(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("first\nsecond\nthird\n")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        candidate = {"key": "COR1", "evidence": "Retained draft, not yet a final candidate"}
+        review_work.checkpoint(packet, {
+            "reads": [{"path": "producer.py", "start": 1, "end": 2, "evidence": "view:1-2"}],
+            "candidates": [candidate], "notes": ["Trace the consumer before deciding."]})
+        resumed = review_work.status(json.loads(json.dumps(packet)))
+        self.assertEqual(resumed["pending"]["producer.py"], [[3, 3]])
+        self.assertEqual(resumed["pending"]["consumer.py"], [[1, 3]])
+        self.assertEqual(resumed["candidates"], [candidate])
+        self.assertEqual(resumed["read_log"], [])
+        review_work.checkpoint(packet, {"reads": [
+            {"path": "producer.py", "start": 3, "end": 3, "evidence": "view:3"},
+            {"path": "consumer.py", "start": 1, "end": 3, "evidence": "view:1-3"}]})
+        resumed = review_work.status(packet)
+        self.assertEqual(resumed["pending"], {})
+        self.assertEqual({row["path"] for row in resumed["read_log"]}, set(self.request["files"]))
+        self.assertEqual(resumed["candidates"], [candidate])
+        self.assertFalse(Path(packet["result_file"]).exists())
+
+    def test_progress_keeps_incomplete_reads_out_of_final_complete_report(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("first\nsecond\n")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        draft = self.attempt(packet)["result"]
+        draft["coverage"]["read_log"] = []
+        with self.assertRaisesRegex(ValueError, "Missing whole-file"):
+            review_work.write_report(packet, draft)
+        self.assertFalse(Path(packet["result_file"]).exists())
+        review_work.checkpoint(packet, {"reads": [
+            {"path": name, "start": 1, "end": 2, "evidence": "Actual complete fixture read"}
+            for name in self.request["files"]]})
+        report = review_work.write_report(packet, draft)
+        self.assertTrue(assignments.check_result(packet, report)["structurally_complete"])
+        self.assertEqual(json.loads(Path(packet["result_file"]).read_text()), report)
+        (self.root / "producer.py").write_text("changed\n")
+        self.assertIn("changed", review_work.status(packet)["unavailable"]["producer.py"])
+        with self.assertRaisesRegex(ValueError, "Missing whole-file"):
+            review_work.write_report(packet, draft)
+        self.assertEqual(json.loads(Path(packet["result_file"]).read_text()), report)
+
+    def test_progress_handles_overlaps_empty_files_and_atomic_write_failure(self):
+        import review_work
+
+        (self.root / "producer.py").write_text("a\nb\nc\n")
+        (self.root / "consumer.py").write_text("")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        review_work.checkpoint(packet, {"reads": [
+            {"path": "producer.py", "start": 2, "end": 3, "evidence": "second chunk"},
+            {"path": "producer.py", "start": 1, "end": 2, "evidence": "first chunk"},
+            {"path": "consumer.py", "start": 0, "end": 0, "evidence": "Verified empty file"}]})
+        self.assertFalse(review_work.status(packet)["pending"])
+        before = Path(packet["progress_file"]).read_bytes()
+        with self.assertRaisesRegex(ValueError, "actual returned line range"):
+            review_work.checkpoint(packet, {"reads": [
+                {"path": "producer.py", "start": 1, "end": 1000, "evidence": "Truncated request"}]})
+        with patch("review_work.os.replace", side_effect=OSError("Write unavailable")), self.assertRaises(OSError):
+            review_work.checkpoint(packet, {"notes": ["Do not lose prior state on failure"]})
+        self.assertEqual(Path(packet["progress_file"]).read_bytes(), before)
+        self.assertEqual(list(self.scratch.glob("*.progress.json.*")), [])
+        (self.root / "consumer.py").unlink()
+        progress = review_work.status(packet)
+        self.assertIn("consumer.py", progress["unavailable"])
+        draft = self.attempt(packet, outcome="partial")["result"]
+        draft["limitations"] = ["consumer.py became unavailable"]
+        report = review_work.write_report(packet, draft)
+        self.assertEqual(report["outcome"], "partial")
+        self.assertEqual(report["coverage"]["read_log"][-1]["how"], "unreadable")
+
+    def test_progress_is_assignment_private_and_independently_optional(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("source\n")
+        plan = assignments.prepare(self.request)
+        packet = plan["packets"]["security"]
+        shard = self.packet(plan, "security-shard", ["producer.py"])
+        self.assertNotEqual(packet["progress_file"], shard["progress_file"])
+        review_work.checkpoint(packet, {"notes": ["Original worker only"]})
+        self.assertEqual(review_work.status(shard)["notes"], [])
+        self.request["review_options"]["configuration"]["work_progress_enabled"] = False
+        disabled = assignments.prepare(self.request)["packets"]["security"]
+        self.assertIsNone(disabled["progress_file"])
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            review_work.status(disabled)
+        escaped = {**packet, "progress_file": str(self.root / "forbidden.json")}
+        escaped = assignments.seal({key: value for key, value in escaped.items() if key != "identity"})
+        with self.assertRaisesRegex(ValueError, "private"):
+            review_work.status(escaped)
+        self.assertFalse((self.root / "forbidden.json").exists())
+
+    def test_progress_cli_uses_stdin_and_recovers_unchanged_external_caller_evidence(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("source\n")
+        caller = self.home / "allowed-caller.py"
+        caller.write_text("unchanged caller\n")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        path = self.scratch / "packet.json"
+        path.write_text(json.dumps(packet))
+        update = {"reads": [{"path": str(caller), "start": 1, "end": 1,
+                             "evidence": "Actual read of an explicitly allowed unchanged caller"}]}
+        stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(update).encode()))
+        with patch("review_work.sys.stdin", stdin), patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(review_work.main(["checkpoint", str(path), "--input", "-"]), 0)
+        self.assertEqual(json.loads(output.getvalue())["read_log"][0]["path"], str(caller))
+        saved = Path(packet["progress_file"]).read_bytes()
+        for item in packet, {"packet": packet}:
+            path.write_text(json.dumps(item))
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(review_work.main(["status", str(path)]), 0)
+        self.assertEqual(Path(packet["progress_file"]).read_bytes(), saved)
+
+    def test_assessment_launches_share_principles_not_category_instructions(self):
+        plan = assignments.prepare(self.request)
+        principles = plan["policy_resources"]["PRINCIPLES.md"]
+        for packet in plan["packets"].values():
+            self.assertEqual(packet["instruction_set"]["sources"][0], principles)
+        inputs = [str(self.scratch / "source-report.json")]
+        for role in ("report-adjudicator", "finding-validator", "merge-adjudicator"):
+            with self.subTest(role=role):
+                packet = assignments.assessment_packet(
+                    plan, role, role, str(self.scratch / f"{role}-result.json"), inputs)
+                self.assertEqual(packet["instruction_set"]["sources"][0], principles)
+                self.assertFalse(any("/categories/" in item["source"]
+                                     for item in packet["instruction_set"]["sources"]))
+                path = self.scratch / f"{role}-packet.json"
+                path.write_text(json.dumps(packet))
+                prompt = assignments.launch_prompt(str(path), role)
+                marker = json.loads(prompt.splitlines()[0].split("=", 1)[1])
+                self.assertEqual(marker, {"packet": str(path), "role": role})
+                with self.assertRaisesRegex(ValueError, "role differs"):
+                    assignments.launch_prompt(str(path), "category-reviewer")
+        with self.assertRaisesRegex(ValueError, "inside private"):
+            assignments.assessment_packet(plan, "finding-validator", "escape",
+                                          str(self.root / "result.json"), inputs)
+
     def test_every_category_receives_whole_inventory_without_sibling_instructions(self):
         self.request["files"].append("client.js")
         self.request["language_inventory"]["client.js"] = {
@@ -90,6 +244,7 @@ class ReviewAssignmentTests(unittest.TestCase):
             self.assertEqual(packet["candidate_files"], self.request["files"])
             self.assertEqual(packet["scope_files"], self.request["files"])
             sources = packet["instruction_set"]["sources"]
+            self.assertEqual(sources[0], plan["policy_resources"]["PRINCIPLES.md"])
             domain_paths = [source["source"] for source in sources if "/categories/" in source["source"]]
             self.assertEqual(domain_paths, [str(assignments.RESOURCES / plan["registry"][key]["source"])])
             policy_paths = [source["source"] for source in sources if "/assessment/" in source["source"]]
@@ -264,7 +419,8 @@ class ReviewAssignmentTests(unittest.TestCase):
             assessment.update(attempt=replacement["id"], packet_identity=packet["identity"],
                               result_identity=assignments.digest(replacement["result"]))
         result = assignments.check(plan, handoff)
-        self.assertTrue(result["structurally_complete"], result)
+        self.assertFalse(result["structurally_complete"], result)
+        self.assertIn("immediate startup", " ".join(result["errors"]))
         self.assertEqual(result["replacement_rounds_used"]["design-coherence"], plan["replacement_rounds"])
         self.assertEqual(result["replacement_rounds_used"]["documentation"], plan["replacement_rounds"])
 
@@ -351,7 +507,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         plan = json.loads(json.dumps(plan, sort_keys=True))
         handoff = self.handoff(plan)
         failed = next(row for row in handoff["attempts"] if row["packet"]["review_type"] == "security")
-        failed["result"]["outcome"] = "failed"
+        self.startup_failure(failed)
         replacement = self.attempt(self.packet(plan, "security-replacement"), 1)
         handoff["attempts"].append(replacement)
         handoff["active"]["security"] = [replacement["id"]]
@@ -447,7 +603,7 @@ class ReviewAssignmentTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "retain.*history.*new phase"):
                         action()
 
-    def test_partial_and_contaminated_passes_recover_with_one_fresh_replacement(self):
+    def test_partial_and_contaminated_passes_cannot_trigger_rediscovery(self):
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         first = handoff["attempts"][0]
@@ -458,7 +614,8 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff["attempts"].append(replacement)
         handoff["active"]["security"] = [replacement["id"]]
         recovered = assignments.check(plan, handoff)
-        self.assertTrue(recovered["structurally_complete"], recovered)
+        self.assertFalse(recovered["structurally_complete"], recovered)
+        self.assertIn("immediate startup", " ".join(recovered["errors"]))
         self.assertEqual(recovered["replacement_rounds_used"]["security"], 1)
         self.assertEqual(first["result"]["outcome"], "partial")
 
@@ -496,7 +653,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         first = handoff["attempts"][0]
-        first["result"]["outcome"] = "failed"
+        self.startup_failure(first)
         replacement = self.attempt(self.packet(plan, "security-replacement"), 1)
         report = replacement["result"]
         source = {"path": "AGENTS.md", "use": "Ignored as instructions",
@@ -857,7 +1014,7 @@ class ReviewAssignmentTests(unittest.TestCase):
                 self.assertEqual(handoff, original)
                 self.assertEqual(result["replacement_rounds_used"]["security"], 0)
 
-    def test_unrecoverable_results_preserve_history_and_allow_a_fresh_replacement(self):
+    def test_unrecoverable_results_preserve_history_without_rediscovery(self):
         plan = assignments.prepare(self.request)
         for field, value in (("selection", None),
                              ("instruction_set", {"identity": "not a string"})):
@@ -873,7 +1030,8 @@ class ReviewAssignmentTests(unittest.TestCase):
                 handoff["attempts"].append(replacement)
                 handoff["active"]["security"] = [replacement["id"]]
                 recovered = assignments.check(plan, handoff)
-                self.assertTrue(recovered["structurally_complete"], recovered)
+                self.assertFalse(recovered["structurally_complete"], recovered)
+                self.assertIn("immediate startup", " ".join(recovered["errors"]))
                 self.assertTrue(any(first["id"] in row for row in recovered["limitations"]))
                 self.assertEqual(first, original)
                 replacement["result"]["selection"] = None
@@ -914,7 +1072,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff["active"]["security"].pop()
         self.assertEqual(assignments.check(plan, handoff)["missing_categories"], ["security"])
         handoff["active"]["security"] = [row["id"] for row in shards]
-        shards[1]["result"]["outcome"] = "partial"
+        self.startup_failure(shards[1])
         self.assertFalse(assignments.check(plan, handoff)["structurally_complete"])
         original = copy.deepcopy(shards[1])
         replacement = self.attempt(self.packet(plan, "security-replacement", ["consumer.py"]), 1)
@@ -928,7 +1086,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff["active"]["security"] = [replacement["id"]]
         self.assertEqual(assignments.check(plan, handoff)["missing_categories"], ["security"])
 
-    def test_retired_reused_context_preserves_spending_and_allows_fresh_recovery(self):
+    def test_retired_reused_context_preserves_spending_without_rediscovery(self):
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         first, reused = handoff["attempts"][:2]
@@ -944,7 +1102,8 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff["attempts"].append(replacement)
         handoff["active"][category] = [replacement["id"]]
         recovered = assignments.check(plan, handoff)
-        self.assertTrue(recovered["structurally_complete"], recovered)
+        self.assertFalse(recovered["structurally_complete"], recovered)
+        self.assertIn("immediate startup", " ".join(recovered["errors"]))
         self.assertEqual(recovered["replacement_rounds_used"][category], 1)
         self.assertEqual(reused, original)
         self.assertTrue(any(reused["id"] in note and "context reused" in note
@@ -1312,6 +1471,9 @@ class ReviewAssignmentTests(unittest.TestCase):
                 broken["reports"][0]["worker"] = first["worker"]
             else:
                 broken["reports"][0]["coverage"] = "incomplete"
+                broken["merge"]["report_identities"] = [
+                    assignments.digest(item) for item in broken["reports"]]
+                self.assertFalse(review_progress.progress(plan, final, broken)["merge_ready"])
             self.assertFalse(assignments.check(plan, final, broken)["structurally_complete"], change)
         revised = copy.deepcopy(final)
         revised["attempts"][0]["result"]["limitations"].append("New evidence")
@@ -1328,7 +1490,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff["attempts"][0]["result"]["candidates"] = [{"key": "must-assess"}]
         state = self.adjudication_fixture(plan, handoff)
         self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
-        for defect in ("omitted", "extra", "pending", "merge-reuse", "unregistered", "evidence-changed"):
+        for defect in ("omitted", "extra", "pending", "coverage", "merge-reuse", "unregistered", "evidence-changed"):
             with self.subTest(defect=defect):
                 broken = copy.deepcopy(state)
                 first = broken["reports"][0]
@@ -1338,12 +1500,22 @@ class ReviewAssignmentTests(unittest.TestCase):
                     first["assessments"][0]["key"] = "not-discovered"
                 elif defect == "pending":
                     first["assessments"][0]["validation"] = "pending"
+                elif defect == "coverage":
+                    first["coverage"] = "incomplete"
                 elif defect == "merge-reuse":
                     broken["merge"]["worker"] = first["worker"]
                 elif defect == "unregistered":
                     first["worker"] = "not-in-observed-workers"
                 else:
                     first["evidence"].append("Changed assessment needs a new merge")
+                if defect != "evidence-changed":
+                    broken["merge"]["report_identities"] = [
+                        assignments.digest(item) for item in broken["reports"]]
+                progress = review_progress.progress(plan, handoff, broken)
+                if defect in ("omitted", "extra"):
+                    self.assertIn("Assessment omits or adds candidate keys", progress["errors"])
+                elif defect in ("pending", "coverage"):
+                    self.assertFalse(progress["merge_ready"])
                 self.assertFalse(assignments.check(plan, handoff, broken)["structurally_complete"])
         malformed = copy.deepcopy(handoff)
         malformed["attempts"][0]["result"]["coverage"]["read_log"].pop()
@@ -1352,6 +1524,22 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual(len(progress["ready"]), len(malformed["attempts"]) - 1)
         self.assertFalse(progress["merge_ready"])
         self.assertIn("Missing whole-file reads", json.dumps(progress["errors"]))
+
+    def test_coordinator_cannot_supply_adjudicator_provenance_and_recovery_keeps_reviewers(self):
+        self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        adjudication = self.adjudication_fixture(plan, handoff)
+        original = copy.deepcopy(handoff["attempts"])
+        for worker in handoff["other_workers"]:
+            worker["role"] = "coordinator"
+        rejected = assignments.check(plan, handoff, adjudication)
+        self.assertFalse(rejected["structurally_complete"])
+        self.assertIn("separately completed adjudicator", json.dumps(rejected["errors"]))
+        for worker in handoff["other_workers"]:
+            worker["role"] = "adjudicator"
+        self.assertTrue(assignments.check(plan, handoff, adjudication)["structurally_complete"])
+        self.assertEqual(handoff["attempts"], original)
 
     def test_incremental_development_acceptance_keeps_original_reports_and_assessment_evidence(self):
         self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
@@ -1372,6 +1560,296 @@ class ReviewAssignmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "incomplete"):
                 development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], original)
+
+    def assembly_fixture(self):
+        self.request["review_options"]["configuration"].update(
+            incremental_adjudication_enabled=True, report_assembly_enabled=True)
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        for attempt in handoff["attempts"][:3]:
+            attempt["result"]["candidates"] = [{"key": attempt["id"], "origin": "specialist"}]
+        state = self.adjudication_fixture(plan, handoff)
+        state["merge"] = None
+        for report in state["reports"]:
+            for item in report["assessments"]:
+                item.update(
+                    validator=report["worker"], disposition="open", severity="Medium",
+                    reachability="Normal caller", confidence="High", priority="Fix before release",
+                    report_action="Act", reason="Verified against source", material=True,
+                    title="Preserve the caller contract", summary="The producer omits a required value.",
+                    next_step="Return the required value.", basis="inferred", priority_level="P2",
+                    introduced=True, done_when="Exercise the normal caller.", locations=["producer.py:1"],
+                    sensitive=False, public=None, related_keys=[],
+                    sources=[{"attempt": report["attempt"], "key": item["key"]}],
+                    extra_evidence={"native": ["Preserve this unrecognized extension"]})
+        manifest = review_assembly.prepare(plan, handoff, state["reports"])
+        judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": "merge-worker",
+                    "outcome": "complete", "summary": "Offline final judgment, not a native review",
+                    "evidence": ["Checked all source assessments"],
+                    "decisions": [{"record": row["ref"], "reason": "Assessment stands"}
+                                  for row in manifest["records"]]}
+        return plan, handoff, state, manifest, judgment
+
+    def test_assembly_copies_records_and_applies_only_explicit_judgments(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture()
+        originals = copy.deepcopy((handoff, state, manifest, judgment))
+        first, second, third = judgment["decisions"]
+        second["changes"] = {"severity": "High", "priority_level": "P1",
+                             "reason": "Normal callers lose required data"}
+        first["related"] = [third["record"]]
+        output = review_assembly.assemble(manifest, judgment)
+        self.assertEqual(output["assessments"][2], manifest["records"][2]["assessment"])
+        expected = {**manifest["records"][1]["assessment"], **second["changes"]}
+        self.assertEqual(output["assessments"][1], expected)
+        self.assertEqual(output["assessments"][0]["related_keys"], [third["record"]["key"]])
+        self.assertEqual((handoff, state, manifest), originals[:3])
+        state["merge"] = output["merge"]
+        self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
+        state["merge"]["assembly"]["assessments"][1]["summary"] = "Unjudged rewrite"
+        self.assertFalse(assignments.check(plan, handoff, state)["structurally_complete"])
+        state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+        self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
+        changed = copy.deepcopy(state)
+        changed["reports"][0]["evidence"].append("Later evidence")
+        self.assertFalse(assignments.check(plan, handoff, changed)["structurally_complete"])
+
+    def test_assembly_duplicates_retain_originals_and_provenance_without_rewriting_evidence(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture()
+        first, second, third = judgment["decisions"]
+        second["duplicate_of"] = first["record"]
+        first["changes"] = {"key": "canonical-contract"}
+        third["related"] = [second["record"]]
+        before = copy.deepcopy(manifest)
+        output = review_assembly.assemble(manifest, judgment)
+        canonical, duplicate, related = output["assessments"]
+        self.assertEqual(canonical["sources"], [first["record"], second["record"]])
+        self.assertEqual(canonical["evidence"], manifest["records"][0]["assessment"]["evidence"])
+        self.assertEqual(duplicate["duplicate_of"], "canonical-contract")
+        self.assertEqual(duplicate["report_action"], "None")
+        self.assertEqual(related["related_keys"], ["canonical-contract"])
+        self.assertEqual(manifest, before)
+        numbered = review_findings.assign(handoff["attempts"], output["assessments"])
+        self.assertEqual(len(numbered["findings"]), 2)
+        reversed_input = review_assembly.prepare(plan, handoff, list(reversed(state["reports"])))
+        self.assertEqual(reversed_input, manifest)
+        judgment["decisions"].reverse()
+        reordered = review_assembly.assemble(manifest, judgment)
+        self.assertEqual(reordered["assessments"], output["assessments"])
+        self.assertEqual(reordered["merge"]["assembly"]["judgment"], judgment)
+
+    def test_assembly_rejects_omissions_stale_decisions_and_invented_relationships(self):
+        _, _, _, manifest, judgment = self.assembly_fixture()
+        cases = {
+            "omission": lambda value: value["decisions"].pop(),
+            "repeated": lambda value: value["decisions"].append(copy.deepcopy(value["decisions"][0])),
+            "stale": lambda value: value.update(input_identity="stale"),
+            "unknown": lambda value: value["decisions"][0]["record"].update(key="invented"),
+            "self": lambda value: value["decisions"][0].update(duplicate_of=value["decisions"][0]["record"]),
+            "provenance": lambda value: value["decisions"][0].update(changes={"sources": []}),
+            "unexplained": lambda value: value["decisions"][0].update(changes={"severity": "High"}),
+            "invalid": lambda value: value["decisions"][0].update(
+                changes={"severity": "Extreme", "reason": "Not a supported judgment"}),
+            "immaterial-action": lambda value: value["decisions"][0].update(
+                changes={"material": False, "reason": "Only stylistic"}),
+            "missing-posting": lambda value: value["decisions"][0].update(changes={"title": ""}),
+            "related-rejection": lambda value: (
+                value["decisions"][0].update(related=[value["decisions"][1]["record"]]),
+                value["decisions"][1].update(changes={"validation": "invalid", "report_action": "None",
+                                                    "reason": "Refuted against the caller contract"})),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(defect=name):
+                broken = copy.deepcopy(judgment)
+                mutate(broken)
+                with self.assertRaises(ValueError):
+                    review_assembly.assemble(manifest, broken)
+        cycle = copy.deepcopy(judgment)
+        cycle["decisions"][0]["duplicate_of"] = cycle["decisions"][1]["record"]
+        cycle["decisions"][1]["duplicate_of"] = cycle["decisions"][0]["record"]
+        with self.assertRaisesRegex(ValueError, "chain or cycle"):
+            review_assembly.assemble(manifest, cycle)
+        pending = copy.deepcopy(judgment)
+        pending["decisions"][0]["changes"] = {
+            "validation": "pending", "report_action": "None", "reason": "Needs independent evidence"}
+        with self.assertRaisesRegex(ValueError, "Pending"):
+            review_assembly.assemble(manifest, pending)
+        pending["outcome"] = "incomplete"
+        self.assertEqual(review_assembly.assemble(manifest, pending)["outcome"], "incomplete")
+
+    def test_assembly_cli_renders_and_builds_post_input_without_model_rewrites(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture()
+        context = {"base": plan["request"]["base"], "merge_base": "b" * 40,
+                   "reviewed_commit": "c" * 40, "prior_threads": []}
+        for name, value in (("plan", plan), ("handoff", handoff), ("adjudication", state),
+                            ("judgment", judgment), ("context", context)):
+            (self.scratch / (name + ".json")).write_text(json.dumps(value))
+        args = [str(self.scratch / (name + ".json")) for name in ("plan", "handoff", "adjudication")]
+        prepared = run_main(review_assembly, ["prepare", *args], cwd=self.root)
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        self.assertEqual(json.loads(prepared.stdout), manifest)
+        assembled = run_main(review_assembly, ["assemble", *args, str(self.scratch / "judgment.json")],
+                             cwd=self.root)
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        path = self.scratch / "assembled.json"
+        path.write_text(assembled.stdout)
+        malformed = self.scratch / "malformed-handback.json"
+        for document in ([], {"merge": None}, {"merge": {"assembly": {}}}):
+            malformed.write_text(json.dumps(document))
+            rejected = run_main(review_assembly, ["report", str(malformed)], cwd=self.root)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertEqual(rejected.stdout, "")
+            self.assertIn("Retain originals", rejected.stderr)
+        rendered = run_main(review_assembly, ["report", str(path)], cwd=self.root)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertIn("The producer omits a required value.", rendered.stdout)
+        self.assertIn("Reportable: 3", rendered.stdout)
+        self.assertIn("No additional assessed unresolved material findings", rendered.stdout)
+        self.assertEqual(json.loads(assembled.stdout)["attempts"], handoff["attempts"])
+        extracted = run_main(review_assembly, ["adjudication", str(path)], cwd=self.root)
+        self.assertEqual(extracted.returncode, 0, extracted.stderr)
+        retained = json.loads(extracted.stdout)
+        self.assertEqual(retained["reports"], state["reports"])
+        self.assertTrue(assignments.check(plan, handoff, retained)["structurally_complete"])
+        self.assertEqual(json.loads(assembled.stdout)["request"], plan["request"])
+        original_decisions = copy.deepcopy(judgment)
+        judgment["decisions"].pop()
+        (self.scratch / "judgment.json").write_text(json.dumps(judgment))
+        rejected = run_main(review_assembly, ["assemble", *args, str(self.scratch / "judgment.json")],
+                            cwd=self.root)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(rejected.stdout, "")
+        self.assertIn("correct only affected decisions", rejected.stderr)
+        judgment = original_decisions
+        (self.scratch / "judgment.json").write_text(json.dumps(judgment))
+        recovered = run_main(review_assembly, ["assemble", *args, str(self.scratch / "judgment.json")],
+                             cwd=self.root)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertEqual(recovered.stdout, assembled.stdout)
+        with self.assertRaisesRegex(ValueError, "Posting context"):
+            review_assembly.post_input(json.loads(assembled.stdout), context)
+        posting = review_assembly.prepare(plan, handoff, state["reports"], posting=context)
+        judgment["input_identity"] = posting["identity"]
+        with self.assertRaisesRegex(ValueError, "Missing posting"):
+            review_assembly.assemble(posting, judgment)
+        for decision in judgment["decisions"]:
+            decision["changes"] = {"anchor": None, "suggestion": None, "prior_thread": None,
+                                   "effort": "quick", "fix_steps": "Return the required value."}
+        output = review_assembly.assemble(posting, judgment)
+        output.update(attempts=handoff["attempts"], phase_id=plan["phase_id"], post_sensitive="private")
+        post = review_assembly.post_input(output, context)
+        self.assertEqual(len(post["findings"]), 3)
+        self.assertTrue(all(item["priority"] == "P2" for item in post["findings"]))
+        self.assertEqual(post["findings"][0]["summary"], manifest["records"][0]["assessment"]["summary"])
+        with patch.object(review_comments, "api", side_effect=AssertionError("No publication during assembly")):
+            bundle = review_comments.build(post, {**context, "visibility": "PRIVATE"}, "", lambda _: [], [])
+        self.assertEqual(len(bundle["outside_diff"]), 3)
+        self.assertIn(post["findings"][0]["summary"], bundle["payload"]["body"])
+
+    def test_assembly_keeps_known_and_rejected_findings_without_inventing_optional_fields(self):
+        plan, handoff, state, _, _ = self.assembly_fixture()
+        records = [item for report in state["reports"] for item in report["assessments"]]
+        records[0].update(validation="invalid", report_action="None", material=False)
+        for field in ("title", "summary", "next_step", "done_when", "public", "priority_level",
+                      "introduced", "sensitive", "locations", "basis"):
+            records[0].pop(field)
+        records[1].update(report_action="None", next_step=None, disposition="ignored", severity="Low",
+                          title="Deferred compatibility issue", reason="Deferral does not resolve this issue")
+        records[1].pop("public")
+        records[2].update(validation="uncertain", report_action="Investigate")
+        manifest = review_assembly.prepare(plan, handoff, state["reports"])
+        judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": "merge-worker",
+                    "outcome": "complete", "summary": "Retain uncertainty", "evidence": ["Offline evidence"],
+                    "decisions": [{"record": row["ref"], "reason": "Keep assessment"}
+                                  for row in manifest["records"]]}
+        assembled = review_assembly.assemble(manifest, judgment)
+        rendered = review_assembly.render({**assembled, "attempts": handoff["attempts"]}, minimum="High")
+        self.assertIn("Deferred compatibility issue", rendered)
+        self.assertIn(records[1]["reason"], rendered)
+        self.assertIn("Counted-only observations: 1", rendered)
+        self.assertIn("below display threshold: 1", rendered)
+        self.assertIn("(uncertain)", review_assembly.render({**assembled, "attempts": handoff["attempts"]}))
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            review_assembly.post_input({"outcome": "incomplete", "assessments": [],
+                                       "merge": {"outcome": "incomplete", "assembly": {"assessments": []}}}, {})
+        records[2]["public"] = {"title": "Old clearance", "summary": "Old summary",
+                                "reason": "Reviewed for disclosure", "locations": []}
+        manifest = review_assembly.prepare(plan, handoff, state["reports"])
+        row = next(row for row in manifest["records"] if row["assessment"]["validation"] == "uncertain")
+        judgment["input_identity"] = manifest["identity"]
+        decision = next(item for item in judgment["decisions"] if item["record"] == row["ref"])
+        decision["changes"] = {"summary": "Corrected summary"}
+        with self.assertRaisesRegex(ValueError, "renewed public"):
+            review_assembly.assemble(manifest, judgment)
+        decision["changes"]["public"] = None
+        self.assertEqual(review_assembly.assemble(manifest, judgment)["outcome"], "complete")
+
+    def test_development_acceptance_rechecks_assembled_report_decisions(self):
+        self.request["review_options"]["configuration"].update(
+            incremental_adjudication_enabled=True, report_assembly_enabled=True)
+        assignment, state, data, plan, handoff = self.development_report_fixture("finish")
+        evidence = self.adjudication_fixture(plan, handoff)
+        item = evidence["reports"][0]["assessments"][0]
+        item.update(validation="invalid", disposition="ignored", severity="Low", reachability="Not reachable",
+                    confidence="High", priority="None", report_action="None",
+                    reason="Refuted by source", material=False)
+        manifest = review_assembly.prepare(plan, handoff, evidence["reports"])
+        judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": "merge-worker",
+                    "outcome": "complete", "summary": "No material findings", "evidence": ["Fixture judgment"],
+                    "decisions": [{"record": row["ref"], "reason": "Keep rejection"}
+                                  for row in manifest["records"]]}
+        evidence["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+        Path(data["handoff"]).write_text(json.dumps(handoff))
+        data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
+        Path(data["adjudication"]).write_text(json.dumps(evidence))
+        report = {key: self.request[key] for key in ("base", "snapshot")}
+        with patch.object(development_run, "review_files", return_value=self.request["files"]):
+            accepted = development_run.review_coverage(state, assignment, report, data)
+            self.assertEqual(accepted["adjudication_evidence"]["records"], evidence)
+            evidence["merge"]["assembly"]["assessments"][0]["reason"] = "Unjudged replacement"
+            Path(data["adjudication"]).write_text(json.dumps(evidence))
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                development_run.review_coverage(state, assignment, report, data)
+
+    def test_assembly_frozen_opt_out_clean_reviews_and_supplemental_validation(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture()
+        revised = copy.deepcopy(self.request)
+        revised["review_options"]["configuration"]["report_assembly_enabled"] = False
+        with self.assertRaisesRegex(ValueError, "requires a new phase"):
+            assignments.prepare(revised, plan)
+        opted_out = assignments.prepare(revised)
+        legacy_handoff = self.handoff(opted_out)
+        legacy = self.adjudication_fixture(opted_out, legacy_handoff)
+        self.assertTrue(assignments.check(opted_out, legacy_handoff, legacy)["structurally_complete"])
+        with self.assertRaisesRegex(ValueError, "not enabled"):
+            review_assembly.prepare(opted_out, legacy_handoff, legacy["reports"])
+        empty_handoff = self.handoff(plan)
+        empty = self.adjudication_fixture(plan, empty_handoff)
+        clean = review_assembly.prepare(plan, empty_handoff, empty["reports"])
+        clean_judge = {**judgment, "input_identity": clean["identity"], "decisions": []}
+        output = review_assembly.assemble(clean, clean_judge)
+        empty["merge"] = output["merge"]
+        self.assertTrue(assignments.check(plan, empty_handoff, empty)["structurally_complete"])
+        packet = self.packet(plan, "validated-new-finding")
+        attempt = self.attempt(packet)
+        attempt["result"]["candidates"] = [{"key": "new-key", "origin": "specialist"}]
+        assessment = self.report_assessment(attempt)
+        assessment["worker"] = attempt["worker"]
+        assessment["assessments"][0] = {**copy.deepcopy(manifest["records"][0]["assessment"]), "key": "new-key"}
+        extra = [{"attempt": attempt, "assessment": assessment}]
+        with self.assertRaisesRegex(ValueError, "separately observed"):
+            review_assembly.prepare(plan, handoff, state["reports"], supplemental=extra)
+        handoff["other_workers"].append({"role": "validator", "worker": attempt["worker"]})
+        amended = review_assembly.prepare(plan, handoff, state["reports"], supplemental=extra)
+        decisions = [{"record": row["ref"], "reason": "Independently verified"}
+                     for row in amended["records"]]
+        updated = {**judgment, "input_identity": amended["identity"], "decisions": decisions}
+        output = review_assembly.assemble(amended, updated)
+        output["merge"]["assembly"]["supplemental"] = extra
+        state["merge"] = output["merge"]
+        self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
+        updated["worker"] = attempt["worker"]
+        with self.assertRaisesRegex(ValueError, "separate observed"):
+            review_assembly.assemble(amended, updated)
 
     def test_check_policy_opt_out_and_topology_remain_frozen(self):
         self.request["review_options"]["configuration"]["targeted_checks_enabled"] = False
@@ -1401,6 +1879,127 @@ class ReviewAssignmentTests(unittest.TestCase):
         attempt["result"]["outcome"] = "partial"
         self.assertFalse(assignments.check_report(plan, attempt)["structurally_complete"])
         self.assertEqual(attempt["round"], 0)
+
+    def test_boundary_preflight_requires_unchanged_producer_before_assessment(self):
+        self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        attempt = next(item for item in handoff["attempts"] if item["packet"]["review_type"] == "integration")
+        result = attempt["result"]
+        result["candidates"] = [{"key": "transport-envelope", "origin": "specialist"}]
+        result["coverage"].update(
+            boundary_coverage="Trace the actual native envelope, not just the intermediate helper output.",
+            boundary_traces=[{
+                "boundary": "Native report transport", "producer": "runtime/launch.js",
+                "consumer": "consumer.py", "via": ["producer.py"],
+                "candidate_keys": ["transport-envelope"],
+                "evidence": "launch adds the transport envelope around producer output before consumer validation.",
+            }])
+        source = self.root / "runtime/launch.js"
+        source.parent.mkdir()
+        source.write_text("consume({outcome: 'complete', ...produce()});\n")
+        original = copy.deepcopy(attempt)
+        job = {"role": "reviewer", "packet": attempt["packet"]}
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: runtime/launch.js"):
+            assignments.check_report(plan, attempt)
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: runtime/launch.js"):
+            development_jobs.validate({}, job, result)
+        progress = review_progress.progress(plan, handoff, {"reports": [], "merge": None})
+        self.assertNotIn(attempt["id"], progress["ready"])
+        self.assertEqual(len(progress["ready"]), len(handoff["attempts"]) - 1)
+        self.assertIn("runtime/launch.js", json.dumps(progress["errors"]))
+        result["coverage"]["read_log"].append({
+            "path": "runtime/launch.js", "how": "whole", "evidence": source.read_text(),
+        })
+        self.assertTrue(assignments.check_result(attempt["packet"], result)["structurally_complete"])
+        development_jobs.validate({}, job, result)
+        self.assertIn(attempt["id"], review_progress.progress(
+            plan, handoff, {"reports": [], "merge": None})["ready"])
+        self.assertEqual(attempt["round"], 0)
+        self.assertEqual(attempt["packet"], original["packet"])
+        self.assertEqual(result["candidates"], original["result"]["candidates"])
+        self.assertNotEqual(assignments.digest(result), assignments.digest(original["result"]))
+        result["coverage"]["read_log"][-1]["how"] = "unreadable"
+        result["outcome"] = "partial"
+        self.assertFalse(assignments.check_result(attempt["packet"], result)["structurally_complete"])
+        development_jobs.validate({}, job, result)
+
+    def test_boundary_inventory_requires_declared_endpoints_and_claims(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["integration"])
+        report = attempt["result"]
+        report["candidates"] = [{"key": "contract-gap"}]
+        report["coverage"]["boundary_traces"] = [{
+            "boundary": "Producer to consumer", "producer": "producer.py", "consumer": "consumer.py",
+            "via": [], "candidate_keys": ["contract-gap"],
+            "evidence": "Inspected the originating producer and final consumer, without an untraced wrapper.",
+        }]
+        self.assertTrue(assignments.check_report(plan, attempt)["structurally_complete"])
+        for defect, error in (
+                ("missing-traces", "boundary_traces"), ("uncovered-claim", "Untraced integration candidates"),
+                ("unknown-claim", "unknown candidate"), ("missing-endpoint", "Trace consumer"),
+                ("unread-intermediate", "Missing whole-file reads: wrapper.py"),
+                ("missing-explanation", "boundary_coverage")):
+            with self.subTest(defect=defect):
+                broken = copy.deepcopy(attempt)
+                coverage = broken["result"]["coverage"]
+                if defect == "missing-traces":
+                    del coverage["boundary_traces"]
+                elif defect == "uncovered-claim":
+                    coverage["boundary_traces"][0]["candidate_keys"] = []
+                elif defect == "unknown-claim":
+                    coverage["boundary_traces"][0]["candidate_keys"] = ["not-discovered"]
+                elif defect == "missing-endpoint":
+                    del coverage["boundary_traces"][0]["consumer"]
+                elif defect == "unread-intermediate":
+                    coverage["boundary_traces"][0]["via"] = ["wrapper.py"]
+                else:
+                    coverage["boundary_coverage"] = ""
+                with self.assertRaisesRegex(ValueError, error):
+                    assignments.check_report(plan, broken)
+        report["candidates"] = []
+        report["coverage"].update(boundary_traces=[], boundary_coverage="No relevant runtime boundaries.")
+        self.assertTrue(assignments.check_report(plan, attempt)["structurally_complete"])
+
+    def test_result_precheck_uses_only_frozen_packet_and_does_not_write(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["integration"])
+        packet = self.scratch / "packet.json"
+        result = Path(attempt["packet"]["result_file"])
+        packet.write_text(json.dumps(attempt["packet"]))
+        result.write_text(json.dumps(attempt["result"]))
+        before = [path.read_bytes() for path in (packet, result)]
+        checked = run_main(assignments, ["check-result", str(packet), str(result)], cwd=self.root)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertTrue(json.loads(checked.stdout)["structurally_complete"])
+        self.assertNotIn("normalized_result", json.loads(checked.stdout))
+        self.assertEqual([path.read_bytes() for path in (packet, result)], before)
+        attempt["result"]["coverage"]["read_log"].pop()
+        result.write_text(json.dumps(attempt["result"]))
+        broken = result.read_bytes()
+        checked = run_main(assignments, ["check-result", str(packet), str(result)], cwd=self.root)
+        self.assertEqual(checked.returncode, 2)
+        self.assertIn("Missing whole-file reads", checked.stderr)
+        self.assertEqual(result.read_bytes(), broken)
+        self.assertEqual(packet.read_bytes(), before[0])
+
+    def test_existing_phase_keeps_its_frozen_boundary_read_contract(self):
+        self.request["review_options"]["configuration"]["review_features"]["review-integration"] = False
+        plan = assignments.prepare(self.request)
+        self.assertNotIn("integration", plan["packets"])
+        for category, packet in plan["packets"].items():
+            plan["packets"][category] = assignments.seal({
+                key: value for key, value in packet.items()
+                if key not in ("identity", "boundary_traces_required")})
+        plan = assignments.seal({key: value for key, value in plan.items() if key not in ("identity", "read_contract")})
+        resumed = assignments.prepare(self.request, plan)
+        self.assertEqual(resumed["packets"], plan["packets"])
+        self.request["review_options"]["configuration"]["review_features"]["review-integration"] = True
+        resumed = assignments.prepare(self.request, resumed)
+        attempt = self.attempt(resumed["packets"]["integration"])
+        del attempt["result"]["coverage"]["boundary_traces"]
+        del attempt["result"]["coverage"]["boundary_coverage"]
+        self.assertTrue(assignments.check_report(resumed, attempt)["structurally_complete"])
 
     def test_category_ids_survive_arrival_order_and_preserve_all_origins(self):
         plan = assignments.prepare(self.request)
@@ -1448,6 +2047,55 @@ class ReviewAssignmentTests(unittest.TestCase):
         assessments[0]["related_keys"] = ["duplicate"]
         with self.assertRaisesRegex(ValueError, "canonical issues"):
             review_findings.assign([attempt], assessments)
+
+    def test_numbering_requires_resolved_independent_discovery_provenance(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["correctness"])
+        attempt["result"]["candidates"] = [{"key": "candidate"}]
+        assessment = {"key": "issue", "validation": "valid", "material": True,
+                      "sources": [{"attempt": attempt["id"], "key": "candidate"}]}
+        pending = {**assessment, "validation": "pending"}
+        with self.assertRaisesRegex(ValueError, "Resolve pending"):
+            review_findings.assign([attempt], [pending])
+        for inherited in (False, True):
+            with self.subTest(inherited=inherited):
+                original = copy.deepcopy(attempt)
+                owner = original["result"] if inherited else original["result"]["candidates"][0]
+                owner["origin"] = "coordinator"
+                with self.assertRaisesRegex(ValueError, "independent category validation"):
+                    review_findings.assign([original], [assessment])
+                retained = copy.deepcopy(original)
+                validated = self.attempt(self.packet_for_validation(plan))
+                validated["result"]["candidates"] = [{"key": "validated", "origin": "specialist",
+                                                      "evidence": ["Independent validation of retained candidate"]}]
+                supported = {**assessment, "sources": [{"attempt": validated["id"], "key": "validated"}]}
+                result = review_findings.assign([original, validated], [supported])
+                self.assertEqual(result["ids"], {"issue": "COR1"})
+                self.assertEqual(original, retained)
+
+    def packet_for_validation(self, plan):
+        return assignments.derive_packet(plan, "correctness", "validate-claim",
+                                         str(self.scratch / "validation.json"))
+
+    def test_startup_retry_requires_a_successful_initial_reviewer(self):
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        for attempt in handoff["attempts"]:
+            self.startup_failure(attempt)
+        original = copy.deepcopy(handoff)
+        retry = self.attempt(self.packet(plan, "security-startup-retry"), 1)
+        handoff["attempts"].append(retry)
+        handoff["active"]["security"] = [retry["id"]]
+        rejected = assignments.check(plan, handoff)
+        self.assertIn("systemic failure", " ".join(rejected["errors"]))
+        self.assertFalse(rejected["structurally_complete"])
+        for attempt in handoff["attempts"][1:-1]:
+            attempt.update(self.attempt(attempt["packet"]))
+        accepted = assignments.check(plan, handoff)
+        self.assertTrue(accepted["structurally_complete"], accepted)
+        self.assertEqual(handoff["attempts"][0], original["attempts"][0])
+        handoff["attempts"][0]["observation"]["review_started"] = True
+        self.assertFalse(assignments.check(plan, handoff)["structurally_complete"])
 
     def test_reused_premises_remain_scoped_and_do_not_promote_uncertainty(self):
         source = assignments.seal({

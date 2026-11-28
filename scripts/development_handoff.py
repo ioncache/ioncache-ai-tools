@@ -159,6 +159,17 @@ def require_launchable(folder, record, assignment, requests):
 
 
 def render(folder, record):
+    for job in record["spec"]["jobs"]:
+        if job.get("packet", {}).get("progress_file"):
+            packet_path = review.safe_path(folder, str(
+                Path(job["result_file"] + ".packet.json").relative_to(folder)))
+            content = plan.encode(job["packet"])
+            if packet_path.exists():
+                plan.require(packet_path.is_file() and not packet_path.is_symlink() and
+                             packet_path.read_bytes() == content,
+                             "Private packet changed; restore this packet from the pinned batch")
+            else:
+                review.atomic_write(packet_path, content)
     script = script_text(folder, record["spec"])
     path = script_path(folder, record["id"])
     path.parent.mkdir(mode=0o700, exist_ok=True)

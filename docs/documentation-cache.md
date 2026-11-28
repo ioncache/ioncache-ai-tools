@@ -3,6 +3,63 @@
 Installation and basic usage: [../README.md](../README.md).
 Disable with `docs-cache` in [configuration.md](configuration.md).
 
+## Review-scoped source evidence
+
+Authorized review children also use `review-research-cache`, independently of
+`docs-cache`. It is enabled by default. The registered review context selects a
+private research directory, target root, phase and pinned snapshot. A working
+directory or root session alone never activates it. No agent messaging is used.
+
+This cache captures successful native fetch outputs immediately in PostToolUse,
+without launching a model, network client or background summarizer. It does not
+publish reviewer opinions. Entries contain the exact native request and result,
+source URL, query, question, offsets, requested length, provenance, timestamps
+and coverage limits. File references let other authorized reviewers and
+adjudicators read the same evidence. Claude answers and Codex excerpts remain
+reference-only; response byte counts and total line counts are not page coverage.
+Native citation IDs may only work in their original session.
+
+Supported operations are Claude `WebFetch`, single literal-URL Codex opens
+(including explicit line offsets), and Copilot `web_fetch` (including raw output
+and requests without an explicit length). Search, batched opens and session-local
+Codex references remain uncached. Unlike the global cache, a run can capture a
+volatile URL: its timestamp identifies when the source was observed, not an
+assurance that the page remains current.
+
+Keys include the host, exact request arguments, target, phase and snapshot.
+Question case and spacing, versioned URLs, query strings, raw mode, offsets and
+lengths are not merged. Native results are not silently truncated; records over
+2 MiB are declined. A displayed hit may include only an excerpt and points to the
+complete native output on disk.
+
+Identical concurrent misses have one fetch owner. Other callers receive a
+tool-specific cache denial naming the pending source file and a fixed 90-second
+lease deadline. They can continue independent work, read the completed source,
+or retry the same fetch once after expiry. They must not poll, message a worker
+or rerun a reviewer. A terminal failed result releases the claim; missing
+callbacks recover through lease expiry. Expired or replaced owners cannot
+overwrite a replacement's evidence.
+
+The live markers below bypass completed run evidence, but cannot replace an
+unexpired identical fetch. Repeating a completed cache hit also permits a native
+refresh. This recovery state is separate for each host, child and review packet.
+Lock waits are bounded to 250 ms. Cache and context errors report unavailability
+without granting or denying native fetch permission.
+
+When run caching is active, new evidence and questions stay run-local even if
+`docs-cache` is also enabled. Existing suitable global facts can still be read,
+but run evidence is never promoted to the global cache. Disabling
+`review-research-cache` restores the ordinary global behavior described below,
+including its question-storage and distillation costs.
+
+The hook contract requires a resolver-established child context and a native
+tool-call ID: `toolCallId` on Copilot, or `tool_use_id` on Claude and Codex.
+Absent call IDs leave permissions unchanged and skip capture; they cannot
+safely correlate late completions. Offline tests exercise native payload
+parsing and multi-process hook boundaries with fake sources and context
+resolution. They do not establish that every installed host supplies these
+fields for every child fetch, or verify live host delivery of cache denials.
+
 ## Reuse and live fetches
 
 Claude Code, Codex, and Copilot CLI share short facts distilled from successful

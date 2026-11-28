@@ -25,6 +25,7 @@ import development_progress as monitoring
 import development_models as models
 import development_handoff as handoffs
 import review_assignments as assignments
+import review_assembly
 import review_options
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
@@ -469,7 +470,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.finish({"base": pr["base"], "merged_dependencies": pr["dependencies"]})
         return Path(assignment["root"])
 
-    def review_records(self, root, snapshot, files=None):
+    def review_records(self, root, snapshot, files=None, *, aggregate=True):
         assignment = self.state["assignment"]
         scratch = self.store / "reports" / assignment["id"]
         scratch.mkdir(exist_ok=True)
@@ -478,7 +479,8 @@ class DevelopmentRunTests(unittest.TestCase):
             cwd=root, env=self.env, process=uses_process(self))
         self.assertEqual(options.returncode, 0, options.stderr)
         review_configuration = json.loads(options.stdout)
-        review_configuration["configuration"]["incremental_adjudication_enabled"] = False
+        if aggregate:
+            review_configuration["configuration"]["incremental_adjudication_enabled"] = False
         if files is None:
             files = development.review_files(root, assignment["comparison_base"])
         phase = assignments.prepare({
@@ -498,6 +500,8 @@ class DevelopmentRunTests(unittest.TestCase):
                 "packet_identity": packet["identity"], "snapshot": snapshot,
                 "worker": None, "origin": "specialist", "selection": {"actual": "unknown"},
                 "coverage": {"files": packet["scope_files"], "isolation": "unknown",
+                             "boundary_traces": [],
+                             "boundary_coverage": "The plain-text fixture has no runtime boundaries.",
                              "read_log": [{"path": name, "how": "whole", "evidence": "Offline complete-read fixture"}
                                           for name in packet["scope_files"]]},
                 "outcome": "complete", "candidates": [], "limitations": [],
@@ -3305,6 +3309,260 @@ class DevelopmentRunTests(unittest.TestCase):
         job = self.claim_handoff(batch)[0]
         return root, batch, Path(job["result_file"])
 
+    def submit_fixture(self, batch, number, candidate):
+        path = self.store / f"candidate-{batch['batch']}-{number}.json"
+        path.write_bytes(manifest.encode(candidate))
+        self.handoff("submit", "--batch", batch["batch"], "--job", number, "--candidate", path)
+
+    def collect_review_stage(self, owner, requests, results, *, check_envelope=False):
+        self.submit_fixture(owner, 1, {"outcome": "dispatch", "requests": requests, "result_file": ""})
+        self.handoff("collect", "--batch", owner["batch"])
+        batch = self.handoff("prepare")
+        jobs = self.claim_handoff(batch)
+        self.assertEqual(len(jobs), len(requests))
+        for number, job in enumerate(jobs, 1):
+            candidate = results[job["result_file"]]
+            if check_envelope and number == 1:
+                self.assertIn("meaningful nonempty text", job["prompt"])
+                self.assertIn("packet_identity, result_identity", job["prompt"])
+                self.assertIn("assessments is []", job["prompt"])
+                path = self.store / "invalid-adjudicator.json"
+                before = (self.store / "RUN.json").read_bytes()
+                for field, value, error in (
+                    ("outcome", None, "Leaf report requires"),
+                    ("summary", None, "Adjudicator summary"),
+                    ("summary", " \n", "Adjudicator summary"),
+                ):
+                    malformed = {**candidate, field: value}
+                    path.write_bytes(manifest.encode(malformed))
+                    rejected = self.handoff("check-report", "--batch", batch["batch"], "--job", number,
+                                            "--candidate", path, ok=False)
+                    self.assertIn(error, rejected["error"])
+                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+            self.submit_fixture(batch, number, candidate)
+        self.handoff("collect", "--batch", batch["batch"])
+        saved = development.load(self.store)["handoffs"][batch["batch"]]
+        retained = [handoffs.jobs.retained_report(saved, number) for number in range(1, len(jobs) + 1)]
+        self.assertEqual(retained, [results[job["result_file"]] for job in jobs])
+        owner = self.handoff("prepare")
+        self.assertEqual(self.claim_handoff(owner)[0]["role"], "review-owner")
+        return owner, retained
+
+    def generated_review_fixture(self, *, incremental=True, staged=False):
+        self.plan["limits"]["review_dispatches"] = 40
+        root, owner, _ = self.review_handoff_fixture()
+        assignment = self.state["assignment"]
+        ledger = self.review_cli(root, [
+            "init", "--objective", "Generated review lifecycle", "--scope", "fixture",
+            "--base", assignment["comparison_base"], "--storage", assignment["review_storage"],
+            "--max-loops", str(self.plan["limits"]["review_loops"]),
+            "--max-fix-cycles", str(self.plan["limits"]["fix_cycles"]),
+        ])
+        data, phase = self.review_records(root, ledger["snapshot"], aggregate=not incremental)
+        self.assertEqual(phase["request"]["review_options"]["configuration"]
+                         ["incremental_adjudication_enabled"], incremental)
+        ledger = self.review_cli(root, ["apply", ledger["ledger"], "--revision", str(ledger["revision"])],
+                                {"type": "start_review", "actor": "fixture-owner", "reason": json.dumps(phase)})
+        data["ledger"] = ledger["ledger"]
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        requests, results = [], {}
+        for attempt in handoff["attempts"]:
+            packet = attempt["packet"]
+            Path(packet["result_file"]).unlink()
+            results[packet["result_file"]] = attempt["result"]
+            requests.append({"role": "reviewer", "prompt": "", "result_file": packet["result_file"],
+                             "packet": packet})
+        owner, retained = self.collect_review_stage(owner, requests, results)
+        self.assertEqual(retained, [attempt["result"] for attempt in handoff["attempts"]])
+        scratch = Path(data["plan"]).parent
+        adjudication = {"reports": [], "merge": None}
+        if incremental:
+            requests, results = [], {}
+            for index, attempt in enumerate(handoff["attempts"]):
+                path = str(scratch / f"assessment-{index}.json")
+                results[path] = {
+                    "outcome": "complete", "summary": "Complete plain-text coverage; no candidates to assess.",
+                    "attempt": attempt["id"], "worker": None, "packet_identity": attempt["packet"]["identity"],
+                    "result_identity": assignments.digest(attempt["result"]), "coverage": "complete",
+                    "assessments": [], "evidence": [f"PRIVATE-ASSESSMENT-{index}: checked original whole-file reads"],
+                }
+                requests.append({"role": "adjudicator", "result_file": path,
+                                 "prompt": "Report adjudicator: assess only this original report: " +
+                                 json.dumps(attempt)})
+            stages = [requests[:1], requests[1:]] if staged else [requests]
+            for stage in stages:
+                owner, reports = self.collect_review_stage(owner, stage, results, check_envelope=True)
+                adjudication["reports"].extend(reports)
+            inputs = review_assembly.prepare(phase, handoff, adjudication["reports"])
+            judgment = {"schema": 1, "input_identity": inputs["identity"], "worker": None,
+                        "outcome": "complete", "summary": "Every category is covered; no findings to reconcile.",
+                        "evidence": ["PRIVATE-MERGE: independent assessment of complete clean coverage"],
+                        "decisions": []}
+        else:
+            judgment = {"outcome": "complete", "summary": "Independent aggregate assessment found no issues.",
+                        "assessments": [], "evidence": ["Inspected all category reports"]}
+        path = str(scratch / "judgment.json")
+        owner, reports = self.collect_review_stage(owner, [{
+            "role": "adjudicator", "result_file": path,
+            "prompt": "Merge adjudicator: assess these retained inputs: " +
+                      json.dumps(inputs if incremental else handoff),
+        }], {path: judgment})
+        if incremental:
+            adjudication["merge"] = review_assembly.assemble(inputs, reports[0])["merge"]
+            data["adjudication"] = str(scratch / "adjudication.json")
+            Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.assertTrue(assignments.check(phase, handoff, adjudication if incremental else None)
+                        ["structurally_complete"])
+        for event in (
+            {"type": "review_done", "passes": [
+                {"name": category, "worker": "unobserved (non-identity marker)", "result": "complete",
+                 "evidence": "Collected original category report and independent assessment"}
+                for category in phase["required"]],
+             "checks": [{"name": "fixture", "result": "passed", "evidence": "Inspected plain-text fixture"}]},
+            {"type": "advance"},
+        ):
+            ledger = self.review_cli(root, ["apply", data["ledger"], "--revision", str(ledger["revision"])],
+                                    {"actor": "fixture-owner", "reason": "Generated offline lifecycle", **event})
+        return owner, data, phase, adjudication
+
+    def owner_completion(self, data):
+        return {"outcome": "complete", "requests": [], "report": {
+            "outcome": "complete", "summary": "Generated clean review completed",
+            "evidence": ["Collected all discovery, independent assessment and merge jobs"],
+            "data": data,
+        }}
+
+    @pytest.mark.stable_storage
+    def test_generated_incremental_review_preserves_native_assessments_through_acceptance(self):
+        owner, data, phase, adjudication = self.generated_review_fixture()
+        before = development.load(self.store)
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+        saved = development.load(self.store)
+        coverage = saved["prs"]["first"]["review"]["coverage"]
+        self.assertTrue(coverage["structurally_complete"])
+        self.assertTrue(coverage["adjudication"]["complete"])
+        self.assertEqual(coverage["adjudication_evidence"], {
+            "path": data["adjudication"], "identity": assignments.digest(adjudication), "records": adjudication})
+        self.assertTrue(all(report["assessments"] == [] for report in adjudication["reports"]))
+        self.assertEqual(saved["history"][-1]["report"]["data"]["adjudication"], data["adjudication"])
+        self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 5)
+        self.assertEqual(saved["attempts"], before["attempts"])
+        self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
+
+    @pytest.mark.stable_storage
+    def test_downstream_jobs_project_review_references_without_raw_assessment_records(self):
+        owner, data, _, _ = self.generated_review_fixture()
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+        state = development.load(self.store)
+        progress = state["prs"]["first"]
+        progress["finding_inventory"] = [{
+            "key": "known-preexisting", "title": "Known fixture issue", "summary": "Pre-existing fixture concern",
+            "validation": "valid", "material": True, "sensitive": False, "introduced": False,
+            "report_action": "None", "locations": ["app.txt:1"], "reason": "Outside the approved correction",
+            "evidence": ["Verified independent issue"], "public": {
+                "title": "Known fixture issue", "summary": "Pre-existing fixture concern",
+                "locations": ["app.txt:1"], "reason": "Outside the approved correction",
+            },
+        }]
+        progress["review"]["coverage"]["report_repairs"] = [{
+            "attempt": "retained-repair", "original_identity": "original", "normalized_identity": "normalized",
+            "changes": [{"field": "selection", "reason": "Normalized original selection metadata"}],
+            "normalized_result": {"candidates": [], "evidence": ["PRIVATE-NORMALIZED-REPORT"]},
+        }]
+        development.save(self.store, state)
+        self.state = self.cli("status", self.store)
+        self.execute_fixture(self.next())
+        draft = self.handoff("prepare")
+        ordinary_job = self.claim_handoff(draft)[0]
+        self.assertEqual(ordinary_job["role"], "draft")
+        saved = development.load(self.store)
+        original = copy.deepcopy(saved["prs"]["first"])
+        settings = development.feature(Path(saved["root"]))
+        expected = development.followups.presentation(original, settings)
+        dependency = copy.deepcopy(saved)
+        dependency["manifest"]["prs"].append({
+            **dependency["manifest"]["prs"][0], "id": "dependent", "dependencies": ["first"]})
+        dependency["prs"]["dependent"] = {"base": original["base"]}
+        dependency["active"].update(pr="dependent", role="prepare", task=None)
+        assignment = development.request(dependency, settings)
+        dependency_job = handoffs.jobs.job(assignment, {"role": "prepare"}, self.store / "executor")
+        for job, key in ((ordinary_job, "progress"), (dependency_job, "dependencies")):
+            payload = json.loads(job["prompt"].split("\nAssignment data: ", 1)[1])
+            projected = payload[key] if key == "progress" else payload[key]["first"]
+            self.assertIn("Known fixture issue", projected["known_issues_report"])
+            self.assertIn("Known fixture issue", projected["known_issues_pr_draft"])
+            for field, value in expected.items():
+                self.assertEqual(projected[field], value)
+            coverage = projected["review"]["coverage"]
+            self.assertTrue(coverage["structurally_complete"])
+            self.assertEqual(coverage["adjudication_evidence"], {
+                key: original["review"]["coverage"]["adjudication_evidence"][key]
+                for key in ("path", "identity")})
+            for secret in ("PRIVATE-ASSESSMENT", "PRIVATE-MERGE", "PRIVATE-NORMALIZED-REPORT"):
+                self.assertNotIn(secret, job["prompt"])
+            self.assertNotIn("normalized_result", coverage["report_repairs"][0])
+        assignment["dependencies"]["first"]["review"]["coverage"]["files"].append("not-persisted.txt")
+        self.assertEqual(saved["prs"]["first"], original)
+        self.assertEqual(development.load(self.store)["prs"]["first"], original)
+        self.assertIn("PRIVATE-ASSESSMENT", json.dumps(original["review"]["coverage"]))
+
+    @pytest.mark.stable_storage
+    def test_incremental_owner_repairs_missing_and_stale_references_without_rediscovery(self):
+        owner, data, phase, adjudication = self.generated_review_fixture()
+        before = development.load(self.store)
+        missing = {key: value for key, value in data.items() if key != "adjudication"}
+        self.submit_fixture(owner, 1, self.owner_completion(missing))
+        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        self.assertIn("Incremental adjudication is unfinished", rejected["error"])
+        self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
+        stale = copy.deepcopy(adjudication)
+        stale["reports"][0]["result_identity"] = "stale-original-report"
+        Path(data["adjudication"]).write_bytes(manifest.encode(stale))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        self.assertIn("Stale report assessment", rejected["error"])
+        self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
+        Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.handoff("collect", "--batch", owner["batch"])
+        saved = development.load(self.store)
+        self.assertEqual(saved["attempts"], before["attempts"])
+        self.assertEqual(saved["history"][-1]["review_dispatch"], before["active"]["review_dispatch"])
+        self.assertEqual(saved["prs"]["first"]["review"]["coverage"]["replacement_rounds_used"],
+                         {category: 0 for category in phase["required"]})
+        for key, batch in before["handoffs"].items():
+            if batch["status"] == "collected":
+                self.assertEqual(saved["handoffs"][key], batch)
+
+    @pytest.mark.stable_storage
+    def test_aggregate_dispatch_count_preserves_the_original_clean_round_budget(self):
+        owner, data, phase, _ = self.generated_review_fixture(incremental=False)
+        calls = development.load(self.store)["active"]["review_dispatch"]["calls"]
+        self.assertEqual(calls, len(phase["required"]) + 4)
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+
+    @pytest.mark.stable_storage
+    def test_staged_incremental_assessment_counts_each_extra_owner_continuation(self):
+        owner, data, phase, _ = self.generated_review_fixture(staged=True)
+        state = development.load(self.store)
+        calls = state["active"]["review_dispatch"]["calls"]
+        self.assertEqual(calls, 2 * len(phase["required"]) + 6)
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        limited = copy.deepcopy(state)
+        limited["manifest"]["limits"]["review_dispatches"] = calls + 1
+        assignment["limits"] = limited["manifest"]["limits"]
+        before = copy.deepcopy(limited)
+        request = {"role": "validator", "prompt": "Additional specific claim", "result_file":
+                   str(Path(data["plan"]).parent / "extra-validator.json")}
+        with self.assertRaisesRegex(ValueError, "allowance cannot cover"):
+            handoffs.reserve_requests(limited, assignment, [request])
+        self.assertEqual(limited, before)
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+        self.assertEqual(development.load(self.store)["manifest"]["limits"], self.plan["limits"])
+
     def dispatch_review_fixture(self, batch, owner_path, data):
         handoff = json.loads(Path(data["handoff"]).read_bytes())
         requests = []
@@ -3355,6 +3613,74 @@ class DevelopmentRunTests(unittest.TestCase):
                     for item in state["active"]["pending_requests"]]}
         one = len(handoffs.script_text(self.store, {**spec, "jobs": spec["jobs"][:1]}).encode())
         return spec, handoffs.script_text(self.store, spec), one
+
+    def test_handoff_boundary_precheck_completes_reads_before_archival_without_spending(self):
+        batch, _, results = self.dispatched_reviewers_fixture()
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        leaves = self.handoff("prepare")
+        jobs = self.claim_handoff(leaves)
+        for job in jobs:
+            packet_path = Path(job["result_file"] + ".packet.json")
+            self.assertEqual(json.loads(packet_path.read_bytes()), job["packet"])
+            self.assertIn(str(packet_path), job["prompt"])
+        number, job = next((number, job) for number, job in enumerate(jobs, 1)
+                           if job["packet"]["review_type"] == "integration")
+        source = self.store / "native-boundary-fixture.py"
+        source.write_text("envelope = {'outcome': 'complete', 'data': {}}\n")
+        result = json.loads(results[job["result_file"]])
+        result["coverage"].update(
+            boundary_coverage="Offline record fixture: native envelope reaches the inspected consumer.",
+            boundary_traces=[{
+                "boundary": "Native wrapper", "producer": str(source),
+                "consumer": job["packet"]["scope_files"][0], "via": [], "candidate_keys": [],
+                "evidence": "Offline fixture models an unchanged producer beyond the candidate inventory.",
+            }])
+        original = self.store / "missing-boundary-read.json"
+        original.write_bytes(manifest.encode(result))
+        arguments = ("--batch", leaves["batch"], "--job", number)
+        before = (self.store / "RUN.json").read_bytes()
+        rejected = self.handoff("check-report", *arguments, "--candidate", original, ok=False)
+        self.assertIn("Missing whole-file reads", rejected["error"])
+        self.assertIn(str(source), rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        result["coverage"]["read_log"].append({
+            "path": str(source), "how": "whole", "evidence": source.read_text(),
+        })
+        completed = self.store / "completed-boundary-read.json"
+        completed.write_bytes(manifest.encode(result))
+        checked = self.handoff("check-report", *arguments, "--candidate", completed)
+        self.assertTrue(checked["valid"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.handoff("submit", *arguments, "--candidate", completed)
+        for other_number, other in enumerate(jobs, 1):
+            if other_number != number:
+                Path(other["result_file"]).write_bytes(results[other["result_file"]])
+                self.handoff("finish", "--batch", leaves["batch"], "--job", other_number)
+        self.handoff("collect", "--batch", leaves["batch"])
+        saved = development.load(self.store)
+        record = saved["handoffs"][leaves["batch"]]
+        self.assertEqual(record["failures"], {})
+        self.assertEqual(saved["active"]["review_dispatch"]["calls"],
+                         json.loads(before)["active"]["review_dispatch"]["calls"])
+        receipt = record["submitted"][str(number)]
+        archive = self.store / "handoffs" / leaves["batch"] / f"{number}-{receipt['sha256']}.json"
+        self.assertEqual(archive.read_bytes(), completed.read_bytes())
+        self.assertNotEqual(archive.read_bytes(), original.read_bytes())
+        folder = Path(job["result_file"]).parent
+        data = {"plan": str(folder / "phase.json"), "handoff": str(folder / "handoff.json")}
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        attempt = next(item for item in handoff["attempts"] if item["packet"] == job["packet"])
+        attempt["result"] = result
+        Path(data["handoff"]).write_bytes(manifest.encode(handoff))
+        assignment = development.request(saved, development.feature(Path(saved["root"])))
+        report = {key: job["packet"][key] for key in ("base", "snapshot")}
+        accepted = development.review_coverage(saved, assignment, report, data)
+        self.assertTrue(accepted["structurally_complete"], accepted)
+        self.assertEqual(accepted["replacement_rounds_used"]["integration"], 0)
+        result["limitations"].append("Unbound evidence added after collection")
+        with self.assertRaisesRegex(ValueError, "differs from the collected reviewer report"):
+            handoffs.jobs.require_collected_review(saved, assignment, handoff)
 
     def test_size_limited_batches_collect_each_queued_reviewer_once(self):
         batch, requests, results = self.dispatched_reviewers_fixture()

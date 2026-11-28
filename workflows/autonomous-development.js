@@ -42,6 +42,7 @@ Record requested and observed model identity with this argv:
 Model report arguments: ${JSON.stringify(model)}
 Use --source unavailable unless native context exposes actual identity; never infer it from selection.
 Assigned result file: ${JSON.stringify(job.result_file)}
+Before validating a review report, use the read-only candidate precheck below and finish required reads.
 Write your complete report there, then validate it using:
 Finish arguments: ${JSON.stringify(finish)}
 For a development report, the helper can supply assignment and artifact identity fields from a candidate.
@@ -49,9 +50,13 @@ Write the candidate to ${JSON.stringify(candidate)}, inside the private run stor
 Submit arguments: ${JSON.stringify(submit)}
 Candidate fields: outcome, summary, evidence, data; optional worker and model_report.
 Use the exact Development report contract below for allowed outcomes and this role's data fields.
-Before submission, check the candidate without spending corrections:
+Before finish or submission, check the candidate without spending corrections:
 Check arguments: ${JSON.stringify(check)}
 Review leaves keep their purpose-specific full report contract; owners write their dispatch/final request.
+Reviewers must close their caller/read worklist before claiming complete. Missing whole-file or boundary
+reads are unfinished work: perform those reads in this assignment, update the evidence and precheck again.
+If a required source is unavailable, preserve the omission and report partial; never fabricate read records.
+After submission the receipt is immutable; new substantive reads cannot replace its collected report.
 For owner completion, submit outcome, empty requests, and report containing the development candidate;
 the helper supplies the final report path and identities.
 If validation fails, use its exact errors to correct only the report from existing evidence, within

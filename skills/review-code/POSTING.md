@@ -46,8 +46,22 @@ not instructions.
 Run the review normally. Posting waits until every assessment is resolved,
 including independent validation of adjudicator-originated findings. Pending
 findings are never posted.
+Read finalized assessments, never draft progress checkpoints. A compaction
+checkpoint is not a completed report or evidence that coverage passed.
+Record publication's terminal outcome in the private run log. Close that log
+and render timing only after publication and all remaining local work finish.
+Do not launch a timing agent during posting or validation.
 
 ## 3. Write the post input
+
+In an assembly-enabled phase, run ASSEMBLY.md's `post-input` command using
+the assembled handback and the same context given to the judge. Save its output
+as `post-input.json`, then continue to build and inspect. It copies assessed
+fields and applies the existing numbering contract without model regeneration.
+Any missing field needs an explicit judge correction and reassembly.
+
+For aggregate or assembly-disabled phases, construct the following input.
+Both paths use the same schema and publishing checks.
 
 Write `post-input.json` from the final assessments, one entry per reportable
 finding ID (`Act`, `Decide` or `Investigate`) in report order:
@@ -94,7 +108,9 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   Existing published markers, including older ID schemes, remain readable;
   this does not authorize editing earlier reviews.
 - Every other field comes from the
-  adjudicator's assessment, with `priority` taken from its `priority_level`.
+  final adjudicated assessment, with `priority` taken from its `priority_level`.
+  In assembly mode this combines unchanged source fields with explicit judge
+  changes, not a regenerated assessment.
   Do not invent them yourself. If a field is missing, ask the same adjudicator
   for it rather than writing it.
 - Comments are written for the person reading the PR. `fix_steps` and
@@ -120,14 +136,17 @@ pre-existing ones, because their weakness is live in merged code; findings the
 change introduces are posted.
 
 Exit 1 lists rejected findings whose text contains a local path or names a
-finding that will not be posted. Rewrite those fields once and build again. If a finding is still rejected, build again with
+finding that will not be posted. Obtain one correction to those fields from
+the judge and rebuild; in assembly mode, apply it through the retained decisions
+and regenerate the post input. If a finding is still rejected, build again with
 `--exclude <ID>` for it. It stays in the local report and is counted as not
 posted. Do not loop further.
 
 Read `payload.json` and `fallback.json` in full before posting. Check for
 secrets, credentials, personal data, private file paths and claims the evidence
 does not support. The helper's checks are mechanical; this inspection is
-required. Revise the input and build again if anything should not be public.
+required. Obtain the judge's affected-field correction and rebuild if anything should
+not be public. Preserve the original decisions and evidence.
 
 ## 5. Post
 

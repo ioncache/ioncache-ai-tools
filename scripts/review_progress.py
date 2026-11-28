@@ -108,6 +108,10 @@ def progress(plan, handoff, state):
             records.require(bool(records.strings(merge.get("evidence"), "Merge evidence")),
                             "Merge needs evidence")
             records.require(merge.get("outcome") in ("complete", "incomplete"), "Invalid merge outcome")
+            if records.assembly_enabled(plan["request"]):
+                from review_assembly import verify_receipt
+
+                verify_receipt(plan, handoff, state["reports"], merge)
             merged = merge["outcome"] == "complete"
         except (KeyError, TypeError, ValueError) as error:
             errors.append(str(error))

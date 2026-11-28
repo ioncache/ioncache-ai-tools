@@ -221,8 +221,13 @@ remain after synchronization finishes.
 | `response-validation` | Opt-in Claude-only pre-delivery response validation and rewriting, including supported agent-message payloads; adds small-model usage and latency |
 | `review-auto-model-selection` | Automatic model choice for unspecified review roles; explicit choices still obey host restrictions |
 | `review-incremental-adjudication` | Assess reports as they arrive, then merge; disabling it retains aggregate adjudication without reducing coverage |
+| `review-report-assembly` | Assemble incremental review reports from explicit judge decisions; disabling retains full-assessment merge output without changing review coverage |
 | `review-targeted-checks` | Permit bounded claim-directed checks in isolated copies; disabling it selects source-only review, not automatic dependency setup |
 | `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
+| `review-run-log` | Keep code-owned private lifecycle records and finalized timing evidence; disabling optional logging does not permit rediscovery or premature timing |
+| `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
+| `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
+| `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |
 | `review-post-comments` | Publishing review-code findings to the PR with `--post-comments`; when disabled the review still runs and reports that posting was off |
 | `review-known-issues` | Named unresolved-finding sections in review reports, development final reports and PR drafts; disabling display retains the inventory and does not disable separately authorized tickets |
 | `review-records` | Shared durable review reports and observed harness/model metadata; disabling it retains private scratch handoff and does not disable reviews, ledgers or posting |

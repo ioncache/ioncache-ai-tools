@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Persist one reviewer's own read receipts and draft evidence across compaction."""
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+from review_assignments import check_result, private_result, require, seal, strings, text, verify_identity
+from review_run import decode, regular_fd
+
+MAX_BYTES = 8 * 1024 * 1024
+
+
+def read_json(path):
+    with os.fdopen(regular_fd(path, os.O_RDONLY), "rb") as stream:
+        content = stream.read(MAX_BYTES + 1)
+    require(len(content) <= MAX_BYTES, "Progress input exceeds the size limit")
+    return decode(content)
+
+
+def write_json(path, value):
+    content = json.dumps(value, ensure_ascii=True, allow_nan=False, indent=2).encode() + b"\n"
+    require(len(content) <= MAX_BYTES, "Progress output exceeds the size limit")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def paths(packet):
+    verify_identity(packet)
+    require(packet.get("progress_file") is not None,
+            "Assignment progress is disabled; retain evidence in the assigned report")
+    result = Path(packet["result_file"])
+    request = {"root": packet["root"], "scratch_directory": str(result.parent)}
+    progress = Path(private_result(request, packet["progress_file"]))
+    require(progress == Path(str(result.resolve()) + ".progress.json"),
+            "Progress must use this assignment's exact private destination")
+    require(not progress.is_symlink(), "Progress cannot be a symlink")
+    return progress, Path(private_result(request, result))
+
+
+def source(packet, name):
+    path, root = Path(name), Path(packet["root"]).resolve()
+    require(".." not in path.parts and name not in ("", "."), "Use an explicit source file path")
+    if not path.is_absolute():
+        path = root / path
+        require(path.resolve().is_relative_to(root), "Relative source path escapes the review root")
+    with os.fdopen(os.open(path.resolve(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "Source is not a regular file")
+        content = stream.read(MAX_BYTES + 1)
+    require(len(content) <= MAX_BYTES, "Source exceeds the progress size limit; retain explicit read evidence")
+    return {"sha256": hashlib.sha256(content).hexdigest(), "lines": len(content.splitlines())}
+
+
+def load(packet):
+    path, _ = paths(packet)
+    if path.exists():
+        value = read_json(path)
+        verify_identity(value)
+        require(value["packet_identity"] == packet["identity"] and value["snapshot"] == packet["snapshot"],
+                "Progress belongs to a different assignment or snapshot; preserve its original evidence")
+    else:
+        value = {"schema": 1, "packet_identity": packet["identity"], "snapshot": packet["snapshot"],
+                 "reads": {}, "candidates": [], "notes": []}
+    return value
+
+
+def checkpoint(packet, update):
+    require(isinstance(update, dict) and update.keys() <= {"reads", "candidates", "notes"},
+            "Checkpoint accepts only reads, candidates and notes")
+    value = load(packet)
+    reads = update.get("reads", [])
+    require(isinstance(reads, list), "Read receipts must be a list")
+    for receipt in reads:
+        require(isinstance(receipt, dict) and set(receipt) == {"path", "start", "end", "evidence"},
+                "Read receipt needs path, start, end and actual tool evidence")
+        name = text(receipt["path"], "Read path")
+        observed = source(packet, name)
+        start, end = receipt["start"], receipt["end"]
+        require(type(start) is int and type(end) is int and
+                (1 <= start <= end <= observed["lines"] or start == 0 == end == observed["lines"]),
+                "Record only the actual returned line range; use 0..0 for a verified empty file")
+        evidence = text(receipt["evidence"], "Read evidence")
+        row = value["reads"].setdefault(name, {"source": observed, "ranges": [], "evidence": []})
+        require(row["source"] == observed, f"Source changed since its read receipt: {name}; preserve snapshot evidence")
+        if [start, end] not in row["ranges"]:
+            row["ranges"].append([start, end])
+        if evidence not in row["evidence"]:
+            row["evidence"].append(evidence)
+    candidates = update.get("candidates", [])
+    require(isinstance(candidates, list), "Draft candidates must be a list")
+    retained = {row["key"]: row for row in value["candidates"]}
+    for candidate in candidates:
+        require(isinstance(candidate, dict), "Draft candidate must be an object")
+        retained[text(candidate.get("key"), "Stable draft candidate key")] = candidate
+    value["candidates"] = list(retained.values())
+    for note in strings(update.get("notes", []), "Continuation notes"):
+        if note not in value["notes"]:
+            value["notes"].append(note)
+    value = seal({key: item for key, item in value.items() if key != "identity"})
+    write_json(paths(packet)[0], value)
+    return status(packet)
+
+
+def missing(lines, ranges):
+    if not lines:
+        return [] if [0, 0] in ranges else [[0, 0]]
+    cursor, gaps = 1, []
+    for start, end in sorted(ranges):
+        if start > cursor:
+            gaps.append([cursor, start - 1])
+        cursor = max(cursor, end + 1)
+    if cursor <= lines:
+        gaps.append([cursor, lines])
+    return gaps
+
+
+def status(packet):
+    value = load(packet)
+    pending, read_log, unavailable = {}, [], {}
+    names = dict.fromkeys([*packet.get("scope_files", []), *value["reads"]])
+    for name in names:
+        row = value["reads"].get(name)
+        try:
+            observed = source(packet, name)
+            require(row is None or observed == row["source"], "Source changed since its recorded read")
+        except (OSError, ValueError) as error:
+            unavailable[name] = str(error)
+            read_log.append({"path": name, "how": "unreadable", "evidence": str(error)})
+            continue
+        gaps = missing(observed["lines"], row["ranges"] if row else [])
+        if gaps:
+            pending[name] = gaps
+        else:
+            read_log.append({"path": name, "how": "whole",
+                             "evidence": "; ".join(row["evidence"]) + "; sha256:" + observed["sha256"]})
+    return {"packet_identity": packet["identity"], "pending": pending, "unavailable": unavailable,
+            "read_log": read_log,
+            "candidates": value["candidates"], "notes": value["notes"]}
+
+
+def write_report(packet, draft):
+    progress = status(packet)
+    result = copy.deepcopy(draft)
+    result["coverage"]["read_log"] = progress["read_log"]
+    candidates = {row["key"]: row for row in progress["candidates"]}
+    candidates.update({row["key"]: row for row in result["candidates"]})
+    result["candidates"] = list(candidates.values())
+    checked = check_result(packet, result)["normalized_result"]
+    write_json(paths(packet)[1], checked)
+    return checked
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("status", "checkpoint", "report"))
+    parser.add_argument("packet", type=Path)
+    parser.add_argument("--input", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        packet = read_json(args.packet)
+        if "packet" in packet:
+            packet = packet["packet"]
+        if args.command == "status":
+            value = status(packet)
+        else:
+            require(args.input is not None, "Supply --input with this assignment's private JSON")
+            if str(args.input) == "-":
+                content = sys.stdin.buffer.read(MAX_BYTES + 1)
+                require(len(content) <= MAX_BYTES, "Progress input exceeds the size limit")
+                update = decode(content)
+            else:
+                update = read_json(args.input)
+            value = (checkpoint if args.command == "checkpoint" else write_report)(packet, update)
+        print(json.dumps(value, indent=2))
+        return int(args.command == "report" and
+                   (value["outcome"] != "complete" or value["coverage"]["isolation"] == "contaminated"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"review-work: {error}; preserve your evidence and continue the same assignment. "
+              "Do not restart discovery or fabricate read receipts.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

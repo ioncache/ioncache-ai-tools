@@ -157,13 +157,26 @@ categories and JSDoc where applicable, `L = review_loops`, and `F = fix_cycles`.
 Read `review_options.py`'s effective `configuration.review_features` and
 `skills/review-code/categories.json`; a prepared phase's `required` roster is
 more precise. When applicability is not yet known, budget the larger roster.
-A clean full round needs `C + 4` calls: reviewers, an adjudicator and three
-owner calls. An independent validator adds two more.
-An initial envelope is `L * ((C + 6) + F * (C + 8))`: budget full rounds,
-one fixer per cycle, focused category review, assessment/validation and owner
-handoffs. With `C=12`, `L=2`, `F=2`, this is 116 dispatches per review attempt.
-Add room for category replacements, additional fix batches and selection
-recovery. This is an estimate, not a guarantee or a silently applied limit.
+A clean unsplit incremental round needs `2C + 5` calls: `C` Category reviewers,
+`C` Report adjudicators, one Merge adjudicator and four Review coordinator
+calls (initial discovery dispatch, assessment dispatch, merge dispatch and final
+handback). Report assembler and Timing renderer are code, not extra agents.
+The aggregate opt-out retains `C + 4`: `C` Category reviewers, one adjudicator
+and three owner calls. A separate Finding validator and its owner handback add
+two calls in either mode. Do not disable independent assessment to fit a budget.
+
+For an initial envelope, define `R(C) = 2C + 5` for incremental or `R(C) = C + 4`
+for aggregate. Use `L * ((R(C) + 2) + F * (R(C) + 4))` to budget full rounds,
+one fixer per cycle, focused category review, a separate validation and owner
+handoffs. With `C=12`, `L=2`, `F=2`, this is 194 incremental or 116 aggregate
+dispatches per review attempt. These are estimates, not guarantees.
+Add each extra owner continuation for separately staged discovery, assessment,
+validation or fix batches. Splitting an already reserved independent batch for
+script size adds no owner call while its remaining jobs drain unchanged.
+Immediate startup-failure recovery also needs its actual counted capacity.
+Never rerun a reviewer after substantive work or retry an entire roster;
+all-agent failure is systemic and must be reported.
+No estimate silently increases the approved limit.
 Fixes also require room for subsequent full-scope confirmation in `L`.
 Explain the proposed number before approval. Parallelism reduces latency, not
 the number of counted calls.

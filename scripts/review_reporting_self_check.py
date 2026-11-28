@@ -357,9 +357,12 @@ class TimingTests(unittest.TestCase):
             "Total elapsed: 9m 00s",
             "Setup: 1m \u00b7 Longest reviewer: 5m \u00b7 Adjudication: 1m 30s \u00b7 "
             "Final merge: 1m \u00b7 Posting: 30s",
+            "",
+            "Timing limitations: Legacy/unverified timing: this sidecar does not establish run finalization.",
         ])
         details = timing.render(report, details=True)
-        self.assertTrue(details.startswith(summary))
+        self.assertEqual(details.splitlines()[:2], summary.splitlines()[:2])
+        self.assertIn(summary.splitlines()[-1], details)
         self.assertIn("### Agents", details)
         self.assertIn("### Timeline", details)
         self.assertIn("### Recorded waits", details)

@@ -84,6 +84,7 @@ class ReviewOptionsTests(unittest.TestCase):
         defaults = options()
         self.assertEqual(defaults["effective_checks"], "targeted")
         self.assertTrue(defaults["configuration"]["incremental_adjudication_enabled"])
+        self.assertTrue(defaults["configuration"]["report_assembly_enabled"])
         self.assertEqual(options("--checks", "source")["effective_checks"], "source")
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
                             {"review-targeted-checks": False})
@@ -95,7 +96,22 @@ class ReviewOptionsTests(unittest.TestCase):
         aggregate = options()
         self.assertEqual(aggregate["effective_checks"], "targeted")
         self.assertFalse(aggregate["configuration"]["incremental_adjudication_enabled"])
-        for name in ("review-targeted-checks", "review-incremental-adjudication"):
+        self.assertTrue(aggregate["configuration"]["report_assembly_enabled"])
+        self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
+                            {"review-report-assembly": False})
+        manual = options()
+        self.assertFalse(manual["configuration"]["report_assembly_enabled"])
+        self.assertTrue(manual["configuration"]["incremental_adjudication_enabled"])
+        self.assertEqual(manual["effective_checks"], "targeted")
+        self.assertTrue(manual["configuration"]["work_progress_enabled"])
+        self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
+                            {"review-work-progress": False})
+        progress_off = options()
+        self.assertFalse(progress_off["configuration"]["work_progress_enabled"])
+        self.assertTrue(progress_off["configuration"]["run_log_enabled"])
+        self.assertTrue(progress_off["configuration"]["incremental_adjudication_enabled"])
+        for name in ("review-targeted-checks", "review-incremental-adjudication", "review-report-assembly",
+                     "review-work-progress"):
             self.assertNotIn(name, aggregate["configuration"]["review_features"])
 
     def test_explicit_fallback_and_strategy(self):

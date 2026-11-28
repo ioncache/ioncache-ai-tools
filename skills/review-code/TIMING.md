@@ -1,9 +1,17 @@
 # Review runtime reporting
 
-The caller owns timing collection and presentation. Do not launch a timing
-agent or give reviewers another assignment. Record observations during the
-review regardless of `run_details`; that option changes only the final display.
-Timing is diagnostic evidence, never a completion or permission gate.
+The caller records lifecycle events through [RUN.md](RUN.md); code replays and
+renders them. Do not launch a timing/report-generator agent or give reviewers
+another assignment. Record observations during the review regardless of
+`run_details`; that option changes only the final display. Timing is diagnostic
+evidence, never a permission or semantic-acceptance gate.
+
+New timing comes only from a finalized run log: all registered agents are
+terminal, required results processed, final code assembly/checks and optional
+posting finished. Native terminal notification plus coordinator-verified
+finalized output establishes file completion, not file existence. Close the
+review-work interval before rendering. Import existing native lifecycle records
+after terminal cleanup and before closure; never estimate earlier timestamps.
 
 Every final review response includes the compact summary. Example values:
 
@@ -20,18 +28,21 @@ says `not run`. Never substitute estimates or silently omit total elapsed time.
 ## What the compact numbers mean
 
 - **Total elapsed:** wall-clock time from the accepted review invocation to
-  the reporting cutoff, after optional posting and report preparation. Include
-  setup, queueing, pauses and other gaps, not just agent execution.
-- **Setup:** observed preparation intervals before dependent dispatch.
+  the closed review-work interval, after optional posting and report preparation
+  but before code-only timing rendering. Include setup, queueing, pauses and
+  other gaps, not just agent execution. A later start is an explicit partial window.
+- **Setup:** accepted start to the first native category-reviewer start when all
+  reviewer intervals are available; otherwise labelled preparation observations.
 - **Longest reviewer:** the maximum individual discovery-agent duration,
-  including the integration category and failed or replacement attempts.
+  including the integration category and failed or eligible startup-retry attempts.
   Do not sum concurrent agents or call this the discovery phase's wall time.
   If any reviewer duration is missing, the maximum is unavailable.
-- **Adjudication:** remaining assessment and required validation after discovery
-  finishes and before final merge starts. Earlier overlapping report assessments
-  remain in the agent records and detailed timeline. In aggregate mode, record
-  the whole independent adjudication here.
-- **Final merge:** cross-report reconciliation and presentation intervals.
+- **Adjudication:** union of native Report adjudicator and Finding validator
+  execution intervals, including overlap with discovery, when all endpoints
+  are available. It is not a serial tail added to the longest reviewer.
+- **Final merge:** union of native Merge adjudicator execution intervals when
+  available. Coordinator preparation, deterministic assembly and presentation
+  remain in total elapsed, not the model-execution figure.
   In aggregate mode, mark this `skipped` because it is not a separate pass.
 - **Posting:** the attempted publication interval, including any permitted
   recovery. Mark it `skipped` when posting was not requested or attempted.
@@ -40,32 +51,37 @@ Record separate stage intervals for repeated phases. The helper measures their
 union, not their sum, so overlapping observations do not count twice. These
 numbers need not add up to total elapsed: individual maxima, overlapping work,
 queueing and gaps are different measurements.
+Without complete native endpoints, retain the caller's sourced stage
+observations, labelled by their evidence. Legacy reports used caller-defined
+setup, remaining-adjudication and preparation-inclusive merge intervals; do not
+compare those values as if they used these native-derived definitions.
 
 ## Capture once, reuse native evidence
 
 After valid option normalization and before target discovery, retain the
 invocation timestamp when exposed, or a current caller-clock observation.
-Record the cutoff before rendering the final timing report. Do not create
+Close the log before rendering the final timing report. Do not create
 timing artifacts for help or an unstarted invalid invocation.
 If the first available observation is later than invocation, state that the
 measured window excludes earlier setup in the compact report's limitations.
 Do not describe that partial window as the full invocation duration.
 
-Maintain the sidecar as part of the existing caller lifecycle:
+Maintain the run log as part of the existing caller lifecycle:
 
 | Boundary | Record |
 | --- | --- |
-| Accepted invocation | Allocate `timing_file` in private scratch, retain the sourced start and begin setup. |
-| Dispatch and result delivery | Append each attempt, then fill observed endpoints and collection separately; leave hidden events null. |
-| Last discovery completes | Begin the remaining adjudication interval; record any evidenced dependency waits. |
-| Final merge dispatch and completion | Finish adjudication and record merge separately. Zero remaining adjudication is valid when its two boundaries coincide. |
-| Optional posting | Record the attempted interval or an explicit skipped stage. |
-| Final local report | Finish the reporting window, persist the sidecar, render it and append the output to the findings. |
+| Accepted invocation | Retain the sourced start; initialize the private log from the frozen plan. Keep its path as `timing_file`. |
+| Dispatch and result delivery | Reserve/register each attempt, retain native terminal evidence, then verify/process its output. |
+| Adjudication and merge | Preserve each adjudicator/validator's native identity and terminal evidence; code derives active interval unions. Do not substitute the caller's collection time. |
+| All workers terminal and required results processed | Import available native lifecycle records once, before closing the log. No live scan or timing rendering while a worker, validator or judge remains active. |
+| Optional posting | Record the attempted interval and posting outcome, or explicit skips. |
+| Final local report | Verify final assembly/checks after terminal cleanup, record optional posting completion, close the log, render it and append timing to findings. |
 
-Only the top-level caller writes the consolidated sidecar. A nested coordinator
-retains its workers' observations in a separate private contribution file and
-returns its path. The caller merges that evidence without concurrent writes.
-Keep the sidecar path and existing observations across compaction or resume.
+Use the code-owned append interface, not concurrent model edits to a sidecar.
+Keep the log and immutable output/native-evidence references across compaction
+or resume. Replay the assignment map without launching duplicate agents. A
+nested coordinator returns retained observations for registration in this same
+run; it does not reset the initial roster or retry allowance.
 
 Prefer timestamped native launch/completion records and the caller's existing
 assignment map. Observe each physical agent attempt separately, including
@@ -76,13 +92,14 @@ exposed, otherwise null. Assignment IDs are not native worker IDs.
 For each attempt, distinguish:
 
 - `queued`: the assignment was eligible for dispatch.
-- `started`: observed execution start, or caller dispatch time with that source
-  distinction retained. A dispatch interval can include native queueing.
-- `finished`: observed completion, failure or confirmed cancellation.
+- `started`: native work-start time when exposed, otherwise a labelled caller
+  registration observation, not a claim about native execution start.
+- `finished`: native terminal time when exposed, otherwise the labelled caller
+  terminal-notification observation.
 - `collected`: the caller received the complete report or terminal outcome.
 
-Late collection is not late execution. A completion notice containing only a
-duration supplies `duration`, not invented start/finish timestamps. Failed
+Late collection is not late execution. Do not turn a duration-only notice into
+invented start/finish timestamps. Legacy sidecars retain reported `duration`. Failed
 launches may have no execution interval. Unconfirmed cancellation leaves the
 finish unknown. Corrected reports and retries retain their original observations;
 do not reset the review clock or overwrite earlier attempts.
@@ -102,7 +119,7 @@ Sources must establish the timestamp's meaning and use comparable clocks.
 Clock uncertainty remains a limitation. File modification times and guessed
 durations are not substitutes for lifecycle evidence.
 
-Record a wait only when an observation identifies what was waiting and why.
+Legacy sidecars may retain waits only when an observation identifies what was waiting and why.
 For example, the caller may record that merge was waiting for named assessments,
 or an explicit native capacity limit prevented dispatch. A queue/collection
 gap alone does not identify its cause. Include external permission or service
@@ -111,12 +128,12 @@ Waiting for dependencies can overlap useful work and is not automatically
 avoidable delay. Do not call the longest agent the critical path without the
 necessary dependency evidence.
 
-## Private timing record
+## Legacy sidecar inspection
 
-Keep one caller-owned JSON sidecar outside the reviewed tree and retain its
-path in the consolidated handback as `timing_file`. Do not add fields to
-PACKETS.md's exact-keyed category handoff, frozen packets or ledger events.
-The sidecar has schema 1, independent of phase-plan schema 4.
+Existing schema-1 timing sidecars remain readable and are explicitly labelled
+`Legacy/unverified timing`. They do not establish finalized execution, even
+if they claim a finalization identity. Do not create new model-authored sidecars
+instead of the run log. The following retained shape remains compatible:
 
 ```json
 {
@@ -153,7 +170,7 @@ The sidecar has schema 1, independent of phase-plan schema 4.
 }
 ```
 
-Replace every placeholder with actual evidence. Every timestamp is an object
+In a legacy sidecar, every timestamp is an object
 with `at` (ISO 8601 with explicit timezone) and `source`, or null.
 `duration` is optional; never derive timeline positions from it. When both
 endpoints exist, their difference supplies the displayed interval duration;
@@ -173,28 +190,40 @@ Resolve the helper relative to this installed skill. From the consuming
 project, render the compact summary:
 
 ```sh
-python3 -B "/absolute/plugin/scripts/review_timing.py" report "/private/timing.json"
+python3 -B "/absolute/plugin/scripts/review_timing.py" report "/private/run.jsonl"
 ```
 
 Append `--run-details` only when the normalized request enables it. The expanded
 output includes every recorded agent, relative starts/finishes, durations,
 queue and collection gaps, an ASCII timeline and the observed waits.
+The agent table includes an observed model when native completion metadata
+exposes one; otherwise it says unknown.
 Add `--format json` to retain all computed fields; JSON retains the same detail
-whether or not the display flag is set. Preserve the original sidecar too.
+whether or not the display flag is set. Retain the original log and referenced
+files. The detailed agent table labels native versus caller-observed times;
+JSON preserves their full sources. Pass an existing sidecar path instead of
+the log only for legacy inspection, never as finalization proof.
 
 The helper never writes files, starts agents, changes settings or publishes.
-Malformed observations remain limitations while usable records are reported.
+Legacy malformed observations remain limitations while usable records are reported.
+New logs require valid replay and unchanged finalized references.
 An unreadable or malformed document exits 2 with an unavailable total, not a
 failed-review verdict. Recover from retained evidence without re-running
 agents; if recovery is unavailable, deliver findings with unavailable timing.
 
 The independent `review-timing` setting is enabled by default. Disabling it
-stops collection and detailed reporting; still show
+stops optional timing collection and detailed reporting; still show
 `Total elapsed: unavailable (timing reporting disabled)`.
-Do not change adjudication topology, check permissions or category coverage.
+Keep required lifecycle/retry/result bookkeeping independent of that display
+setting. Do not change adjudication topology, check permissions or category coverage.
+The separate `review-run-log` opt-out prevents run-log writes. Without a new
+finalized log, final timing is unavailable. Do not replace disabled logging with
+a model-written sidecar or relax no-rerun, startup-only retry or terminal-cleanup
+rules. Existing sidecars remain available only as explicit legacy inspection.
 
 Show timing in the final local response, including incomplete reviews when
-available. Explicit cancellation still prioritizes stopping owned work; it
+available after terminal cleanup. Finalized incomplete/systemic logs are
+labelled as such, never as completed reviews. Explicit cancellation still prioritizes stopping owned work; it
 does not authorize completing the review to obtain timing. Keep raw observations,
 native identities and the timeline private. `--post-comments` does not authorize
 uploading timing evidence or adding it to PR comments.

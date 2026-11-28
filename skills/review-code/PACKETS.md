@@ -17,9 +17,15 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" prepare "/private/re
 python3 -B "/absolute/plugin/scripts/review_assignments.py" prepare "/private/revised-request.json" \
   --previous "/private/plan.json"
 python3 -B "/absolute/plugin/scripts/review_assignments.py" packet "/private/plan.json" security \
-  --assignment "security-replacement-1" --result-file "/private/security-replacement-1.json"
+  --assignment "security-startup-retry" --result-file "/private/security-startup-retry.json"
 python3 -B "/absolute/plugin/scripts/review_assignments.py" check "/private/plan.json" "/private/handoff.json"
 python3 -B "/absolute/plugin/scripts/review_assignments.py" check-report "/private/plan.json" "/private/attempt.json"
+python3 -B "/absolute/plugin/scripts/review_assignments.py" check-result "/private/packet.json" "/private/result.json"
+python3 -B "/absolute/plugin/scripts/review_assignments.py" launch-prompt \
+  "/private/packet.json" --role category-reviewer
+python3 -B "/absolute/plugin/scripts/review_assignments.py" assessment-packet "/private/plan.json" \
+  --role report-adjudicator --assignment "assess-security" --result-file "/private/assess-security.json" \
+  --input "/private/security-packet.json" --input "/private/security-result.json"
 ```
 
 Persist each returned object before using it. Do not use `packet` to create
@@ -57,7 +63,9 @@ Optional fields are:
   source language. `evidence` identifies the inspected source or language-tool
   result and what it establishes. Use an empty list only for verified non-source
   content, not an unfamiliar language. Omit unclassified files.
-- `replacement_rounds`: a finite nonnegative caller-supplied bound; default 1.
+- `replacement_rounds`: a retained finite nonnegative ceiling; default 1.
+  This never authorizes more than one immediate startup retry or any repeat of
+  review work. RUN.md's invocation-wide policy also applies to legacy plans.
 - `category_context`: category IDs mapped to `{history, settled_decisions}` lists.
   Supply only that category's relevant prior dispositions and settled requirements,
   never sibling discovery outcomes or the implementation conversation.
@@ -103,18 +111,21 @@ without overwriting reports. `phase_id` is plan metadata, not a request option.
 Resume with the saved plan and `--previous`, retaining its namespace and packets;
 do not prepare a fresh phase to reset consumed work.
 
-The plan's `policy_resources` stores the protocol, common assessment policy and
+The plan's `policy_resources` stores the shared engineering principles, protocol,
+assessment contract, common assessment policy and
 every assessment module referenced by the registry, including disabled or
 language-unresolved categories. Category source contents remain in the registry.
 Later packets use these stored resources, never newer installed policy text.
-Adding a previously unrecorded policy resource requires a counted new phase.
+Do not retrofit a previously unrecorded resource onto already dispatched work
+or use a policy change to rerun the roster.
 
 Each packet carries `assignment`, `review_type`, target/base/snapshot/root,
 objective/kind/constraints, `candidate_files`, `scope_files`, `result_file`,
 `instruction_set`, `technical_applicability`, its category-only `context`, the focused `correction` when
 applicable, and `identity`.
 The packet also carries effective `checks` (`targeted` or `source`) and
-the frozen `premises`. These do not grant broader authority than caller limits.
+the frozen `premises`, plus `research` with the private directory, root,
+snapshot and run identity. These do not grant broader authority than caller limits.
 Its instruction set includes source contents,
 applicability, scoped project precedence and its own identity.
 Send those contents as the instructions. Do not tell the worker to load the
@@ -122,6 +133,76 @@ writing wrapper, full catalog, composer or a preset general reviewer.
 The full plan retains the original language evidence; a dispatched packet
 records the matching and unclassified paths at its preparation time. Matching
 language somewhere does not apply that language's rules to every candidate.
+
+New packets set `boundary_traces_required` for integration. This is part of that
+category's coverage contract, not an additional review purpose or an instruction
+to run probes. Its existing category opt-out still removes the assignment.
+The plan's `read_contract: 1` freezes this requirement, including for categories
+enabled later in the phase. Saved schema-4 plans without this marker retain
+contract 0; resume does not retrofit requirements onto their old instructions
+or relabel historical coverage.
+Persist each exact packet separately and give its worker the absolute packet
+path and `check-result` argv before launch. Do not send the full plan merely
+to let a specialist validate its own result.
+
+### Durable work progress
+
+New category packets name `progress_file`, derived from their unique result
+path, or null under the independent `review-work-progress` opt-out. Frozen old
+packets remain unchanged on resume. The coordinator supplies the generated
+launch prompt and exact packet path; native development batches materialize
+the individual packet beside its result as `<result_file>.packet.json`.
+Do not improvise capacity instructions or share another worker's progress.
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_work.py" status "/private/packet.json"
+python3 -B "/absolute/plugin/scripts/review_work.py" checkpoint "/private/packet.json" --input -
+python3 -B "/absolute/plugin/scripts/review_work.py" report "/private/packet.json" --input -
+```
+
+`checkpoint` accepts a JSON object on stdin with optional `reads`, `candidates`
+and `notes`. For example:
+
+```json
+{
+  "reads": [{"path": "src/example.py", "start": 1, "end": 80, "evidence": "Actual untruncated view of lines 1-80"}],
+  "candidates": [{"key": "stable-draft-key", "evidence": "Retained claim and source references"}],
+  "notes": ["Next: trace the caller before deciding whether this candidate is valid."]
+}
+```
+
+Use actual one-based inclusive returned ranges, not requested ranges; `0..0`
+represents a verified empty file. Overlaps are unioned. Additional necessary
+callers can use absolute paths when already allowed by the assignment.
+Candidate updates replace only that stable key; omitted candidates and notes
+remain available. Complete each retained candidate's actual evidence and final
+disposition rather than losing it during compaction.
+`status` returns remaining ranges, unavailable/changed sources, completed
+read-log entries and this worker's retained drafts. It never reads siblings.
+Unavailable sources remain incomplete while other work and the saved evidence
+stay accessible. Restoring the original source permits the same work to continue.
+
+`report` accepts the ordinary complete draft result, merges retained candidates
+by key and derives `coverage.read_log` from receipts. It uses the existing
+result checker before writing the exact result destination. Missing required
+reads cannot produce a complete report. A genuinely partial report remains
+partial and returns exit 1; malformed inputs return exit 2. A successful
+record check proves structure, not comprehension or native completion.
+The original worker must finish its reads and native precheck before returning;
+after native completion/collection, do not revise the archived result or launch
+a replacement as supposed compaction recovery.
+
+New plans freeze `execution_contract: 1`: after work begins, no new category
+reviewer may replace it. Historical contract-0 records remain inspectable but
+do not authorize legacy replacement behavior in a live run.
+Use `assessment-packet` for report adjudicators, finding validators and merge
+adjudicators. It freezes only common principles and assessment policies, never
+category discovery instructions. Supply only that role's required input paths.
+Persist its returned packet, then use `launch-prompt` with the matching role.
+The generated marker must be the native prompt's first line. The marked launch
+lets supported hooks bind the actual child to its exact packet and run cache;
+it is not an observation of native identity or proof of tool restriction.
+Do not pass a category packet as an adjudicator's instruction set.
 
 Initial `scope_files` equals the whole candidate inventory. For a measured
 capacity shard, derive a packet with repeated `--file` arguments; it retains
@@ -145,13 +226,17 @@ The caller records every invocation chronologically, including failed launches:
 ```
 
 `round: 0` is the initial attempt, shared by initial shards; `round: 1` is the
-first replacement round for that category, shared by its replacements/shards.
+one eligible immediate startup retry, with the same scope and instructions.
 Each physical invocation gets a new assignment, attempt ID and result path.
 Caller-chosen replacement paths must also remain distinct from all prior reports.
 Use an observed native worker identity when exposed, otherwise JSON `null`.
 Set observation kind to `native` only for a referenced native tool/transcript
 observation; a caller-authored description remains `caller`.
 Retain terminal failure diagnostics even when no worker/result was created.
+For an immediate startup failure, retain `failure_stage: startup` and
+`review_started: false` in the native observation. Caller assertions or missing
+results alone do not establish this condition. The run-log reservation checks
+eligibility before launch; post-hoc packet checks do not authorize dispatch.
 
 Read the complete original report and attach it as `result`, retaining its file.
 If JSON parsing fails or yields a JSON string instead of an object, use the
@@ -204,18 +289,16 @@ its identity, the corrected artifact, and every transformation in the attempt's
 `observation`. Use the corrected copy as `result` only after comparing all
 substantive content; do not invent missing observations or discard unfamiliar
 fields. A wrapper or formatting mistake is not a reason to repeat discovery.
-If clarification is needed, ask the same worker to restate its existing output
-when its native handle supports that, preserving both versions. This is the
-same assignment, not a new review pass or replacement round.
+Do not message the worker for clarification. Preserve ambiguous output and
+identify the exact unresolved field; do not invent its missing meaning.
 
 Give the adjudicator the originals and any repair records, not just the
 reformatted copies. Report successful recovery briefly. If safe repair remains
 impossible, report the exact attempt and field or parse error, what recovery was
 tried, and what evidence is unavailable. Never silently drop the report or
-present a generic incomplete verdict without its cause. Only genuinely missing,
-failed or noncompliant review work needs a fresh replacement within the existing
-bound. The helper retains unresolved inactive results as diagnostics without
-preventing a valid replacement from completing.
+present a generic incomplete verdict without its cause. Missing, failed or
+noncompliant work remains a coverage gap, not permission for fresh discovery.
+The helper retains unresolved inactive results as diagnostics.
 
 Development handoff `check-report`, `submit`, and `finish` use the same syntax
 decoder for reports and candidates, but never for plans, settings or approvals.
@@ -247,16 +330,38 @@ additional whole files used. `path` exactly matches its candidate spelling.
 whole reads even for files used only to establish non-applicability. An
 inapplicable pass still supplies its reason. Extra discovered source evidence
 does not expand authority.
+Integration packets with `boundary_traces_required` also require their category's
+`coverage.boundary_traces` and `boundary_coverage`. The checker compares each
+declared producer, intermediate and consumer path with the read log, including
+unchanged paths outside the candidate inventory, and requires every integration
+candidate to appear in a trace. It does not discover endpoints or certify the
+worker's source interpretation.
+
+The worker runs `check-result` before returning its report. It verifies the
+supplied packet identities and the same repaired result contract without
+loading the plan, writing files or counting attempts. Its CLI emits a compact
+status, result identity and any format repairs, not another full report copy.
+It does not establish that this packet is the caller's authorized assignment or
+that a self-reported native identity is correct; caller `check-report` retains
+those checks. A missing read is work to finish before submission, not a JSON fix.
 
 Use `check-report` on each attempt as it arrives, without waiting for other
 reports or an adjudicator. It validates a repaired copy, returning the original
 result identity, normalized result and changes without writing files. It
 cannot certify comprehension, permissions or finding validity. Missing reads
-are missing work, not formatting: the same worker completes the omitted reads
-and returns a corrected report to a newly assigned private path. Preserve both
-versions, update the caller's result reference, and invalidate only assessments
-bound to the earlier result. Do not charge a new discovery round for this
-same-assignment completion or claim a previously partial read was whole.
+are missing work, not formatting. The original worker must finish the omitted
+reads during its initial assignment before submitting. Do not resume or message
+it after completion, and never claim a previously partial read was whole.
+
+Generated development batches do not support replacing an already submitted or
+collected report with new substantive evidence under the same receipt. Their
+worker must use the generated read-only precheck before `finish` or `submit`.
+If missing reads are discovered after archival, retain the original report and
+receipt and record the exact coverage gap. Independently assess existing
+candidates where possible; do not launch another category reviewer.
+Do not rewrite an archive, mutate a collected result, treat new reads as a format
+repair, or promise an unsupported free continuation. Exhausted capacity remains
+incomplete while other authorized work continues.
 
 ## Incremental adjudication
 
@@ -307,7 +412,15 @@ required coverage and report assessments; only then launch final merge.
 The helper writes nothing and launches no agents. An unfinished result is
 progress, not a new permission fence or grounds to discard completed work.
 
-The merge worker returns the final CONTRACTS.md assessments and this receipt:
+When the frozen `configuration.report_assembly_enabled` is true, use
+[ASSEMBLY.md](ASSEMBLY.md) after `merge_ready`. Code prepares the input identity.
+The merge worker returns only its judgment and explicit field changes; code
+constructs final assessments and the receipt, including its `assembly` record.
+Do not ask the worker to copy report identities or emit a full replacement
+assessment for each finding.
+
+With assembly disabled or absent in an older phase, the merge worker returns
+the final CONTRACTS.md assessments and this receipt:
 
 ```json
 {
@@ -329,7 +442,10 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" check \
 ```
 
 This checks current report identities, independent observed contexts and merge
-inputs in addition to category coverage. It cannot prove native scheduling,
+inputs in addition to category coverage. Assembly-enabled phases also replay
+the decisions and compare the code-generated assessments; a missing or edited
+receipt needs reconstruction from preserved inputs, not repeated discovery.
+It cannot prove native scheduling,
 semantic judgment or live speedup. The opt-out keeps aggregate adjudication
 and does not need this additional file; read logs remain required.
 
@@ -356,15 +472,12 @@ a new final handoff file with the original reports unchanged. A denied write or
 missing final check remains an incomplete handback, not a completed review.
 
 Only the caller selects active attempts; reports cannot select themselves.
-Preserve successful unaffected shards while replacing a failed shard, within
-the same category-wide replacement round. Re-sharding can change the selected
-file subsets but must preserve identical instructions, full file union and
-the chronological attempt history. Owned file subsets in one category/round
-must not overlap; necessary evidence reads may overlap and cross those subsets.
-Retrying a failed replacement as smaller shards still consumes another round.
-Renaming cannot reset a round or authorize
-another identical attempt. Stop retrying after exhaustion; return incomplete
-coverage and continue unrelated authorized work.
+Preserve all unaffected work. Only an eligible immediate startup failure can
+receive one same-scope retry. Re-sharding after work began, renaming, a new phase,
+or reinitializing the log cannot authorize rediscovery. Owned initial subsets
+must not overlap; necessary evidence reads may overlap and cross them.
+Return precise incomplete coverage when work cannot be recovered without
+rediscovery, and continue unrelated authorized work.
 
 Check verifies record identities, required categories, file union, known context
 reuse, results, technical-applicability decisions and replacement bounds.
@@ -388,7 +501,7 @@ reported visibility limitation, not proof of contamination or pristine context.
 
 ### Correcting a source-read-only classification
 
-The existing adjudicator assesses isolation claims before replacements. If an
+The report adjudicator assesses isolation claims without replacing reviewers. If an
 original `complete` or `partial` report marked `contaminated` is otherwise
 complete and the only breach was reading standards as evidence, preserve that
 report and return an entry under the adjudicator's `isolation_assessments`:

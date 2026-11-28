@@ -22,7 +22,9 @@ SENSITIVE_POLICIES = ("none", "private", "all")
 POSTING_FEATURE = "review-post-comments"
 NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review-known-issues",
                         "review-report-json-recovery", "review-records", "review-incremental-adjudication",
-                        "review-targeted-checks", "review-timing")
+                        "review-targeted-checks", "review-timing", "review-report-assembly",
+                        "review-research-cache", "review-run-log", "review-worker-isolation",
+                        "review-work-progress")
 
 
 class PostingConflict(ValueError):
@@ -249,6 +251,11 @@ def read_configuration(skill):
         "review-incremental-adjudication" not in disabled,
         "targeted_checks_enabled": "review-targeted-checks" in catalog and "review-targeted-checks" not in disabled,
         "timing_enabled": "review-timing" in catalog and "review-timing" not in disabled,
+        "report_assembly_enabled": "review-report-assembly" in catalog and "review-report-assembly" not in disabled,
+        "research_cache_enabled": "review-research-cache" in catalog and "review-research-cache" not in disabled,
+        "run_log_enabled": "review-run-log" in catalog and "review-run-log" not in disabled,
+        "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
+        "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,
         "review_features": {name: name not in disabled for name in catalog
                             if name.startswith("review-") and name not in NON_CATEGORY_FEATURES},
     }

@@ -45,7 +45,7 @@ def codex_result(url=URL):
 
 class DocsCacheTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='docs-cache-check-')
+        temp = tempfile.TemporaryDirectory(prefix='.docs-cache-check-', dir='.')
         self.addCleanup(temp.cleanup)
         patcher = mock.patch.dict(os.environ, {
             'XDG_CACHE_HOME': temp.name, 'HOME': temp.name,
@@ -376,6 +376,21 @@ class DocsCacheTests(unittest.TestCase):
                         event, {'_ioncache_harness': harness, **claude_fetch()}))
             pre.assert_not_called()
             post.assert_not_called()
+
+    def test_native_run_cache_is_independent_of_global_preference(self):
+        for harness in ('claude', 'codex'):
+            with self.subTest(harness=harness), \
+                    mock.patch.object(docs_cache, 'enabled', return_value=False), \
+                    mock.patch.object(docs_cache, 'review_cache_hook', return_value=(True, {'systemMessage': 'run hit'})):
+                self.assertEqual(docs_cache.native_hook(harness, 'PreToolUse', {'agent_id': 'child'}),
+                                 {'systemMessage': 'run hit'})
+                self.assertIsNone(docs_cache.native_hook(harness, 'Stop', {'session_id': 'root'}))
+
+    def test_root_fetch_never_attempts_review_context_resolution(self):
+        with mock.patch.object(docs_cache, 'enabled', return_value=True), \
+                mock.patch.dict(sys.modules, {'review_context': None}):
+            self.assertEqual(docs_cache.review_cache_hook('claude', 'PreToolUse', claude_fetch()), (False, None))
+            self.assertEqual(docs_cache.review_cache_hook('copilot', 'PreToolUse', fetch()), (False, None))
 
     def test_expiry_and_per_key_cap(self):
         old = time.time() - docs_cache.TTL_SECONDS - 1

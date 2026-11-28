@@ -73,12 +73,15 @@ def agent_record(record, limitations, bounds):
     reported = reported_duration(record.get("duration"), key, limitations)
     return {
         "id": key, "role": role, "category": record.get("category"), "worker": record.get("worker"),
+        "model": record.get("model"),
         "status": record.get("status", "unknown"), **span,
         "reported_seconds": reported,
         "elapsed_seconds": span["seconds"] if span["seconds"] is not None else reported,
         "elapsed_basis": "interval" if span["seconds"] is not None else "reported",
         "queue_seconds": difference(queued, span["start"], key + " queue", limitations),
         "collection_seconds": difference(span["end"], collected, key + " collection", limitations),
+        "started_evidence": record.get("started"), "finished_evidence": record.get("finished"),
+        "usage": record.get("usage", []),
     }
 
 
@@ -136,19 +139,21 @@ def stage_duration(stages, name):
     return {"seconds": union_seconds((row["start"], row["end"]) for row in active), "status": "measured"}
 
 
-def project(document):
+def project(document, *, finalization_verified=False):
     require(isinstance(document, dict) and type(document.get("schema")) is int and
             document["schema"] == 1, "Expected schema-1 timing evidence")
     key = text(document.get("review"), "Review identity")
     notes = document.get("limitations", [])
     require(isinstance(notes, list) and all(isinstance(item, str) for item in notes), "Invalid timing limitations")
     limitations = list(notes)
+    if not finalization_verified:
+        limitations.append("Legacy/unverified timing: this sidecar does not establish run finalization.")
     review = interval(document, "Review", limitations, (None, None))
     bounds = (review["start"], review["end"])
     agents = collect(document.get("agents", []), agent_record, limitations, bounds)
     stages = collect(document.get("stages", []), stage_record, limitations, bounds)
     waits = collect(document.get("waits", []), wait_record, limitations, bounds)
-    reviewers = [row for row in agents if row["role"] == "reviewer"]
+    reviewers = [row for row in agents if row["role"] in ("reviewer", "category-reviewer")]
     known = [row["elapsed_seconds"] for row in reviewers if row["elapsed_seconds"] is not None]
     longest = max(known) if known and len(known) == len(reviewers) else None
     if len(agents) != len(document.get("agents", [])):
@@ -163,7 +168,22 @@ def project(document):
         "summary": summary,
         "longest_reviewer_seconds": longest, "agents": agents, "stages": stages, "waits": waits,
         "limitations": limitations,
+        "finalization_verified": finalization_verified,
+        "run_outcome": document.get("run_outcome") if finalization_verified else None,
+        "finalization": document.get("finalization") if finalization_verified else None,
     }
+
+
+def load_report(path):
+    import review_run
+
+    try:
+        document = review_run.decode(path.read_bytes())
+    except ValueError:
+        document = None
+    if isinstance(document, dict) and "review" in document:
+        return project(document)
+    return project(review_run.timing_document(review_run.load(path)), finalization_verified=True)
 
 
 def duration(seconds, *, total=False):
@@ -189,18 +209,25 @@ def offset(value, origin):
     return "unavailable" if value is None or origin is None else "+" + duration(value - origin, total=True)
 
 
+def time_basis(value):
+    kind = value.get("kind") if isinstance(value, dict) else None
+    return kind if kind in ("native", "observation") else "legacy/unspecified"
+
+
 def agent_table(report):
     lines = ["### Agents", "",
-             "| Agent | Purpose | Status | Start | Finish | Duration | Queue | Collection lag |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| Agent | Purpose | Model | Status | Start | Finish | Duration | Queue | Collection lag | Time basis |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in report["agents"]:
         elapsed = duration(row["elapsed_seconds"])
         if row["elapsed_basis"] == "reported" and row["elapsed_seconds"] is not None:
             elapsed += " (reported)"
         purpose = row["role"] + (f" / {row['category']}" if row["category"] else "")
-        cells = [row["id"], purpose, row["status"], offset(row["start"], report["start"]),
+        basis = "/".join(time_basis(row[name]) for name in ("started_evidence", "finished_evidence"))
+        model = row["model"].get("name") if isinstance(row["model"], dict) else None
+        cells = [row["id"], purpose, model, row["status"], offset(row["start"], report["start"]),
                  offset(row["end"], report["start"]), elapsed,
-                 duration(row["queue_seconds"]), duration(row["collection_seconds"])]
+                 duration(row["queue_seconds"]), duration(row["collection_seconds"]), basis]
         lines.append("| " + " | ".join(plain(cell) for cell in cells) + " |")
     if not report["agents"]:
         lines.extend(["", "No agent timing records available."])
@@ -241,6 +268,9 @@ def render(report, *, details=False):
                               duration(stages[name]["seconds"])) for name, label in zip(STAGES, LABELS)]
     measures.insert(1, "Longest reviewer: " + duration(report["longest_reviewer_seconds"]))
     lines = ["Total elapsed: " + duration(report["seconds"], total=True), " \u00b7 ".join(measures)]
+    if report.get("run_outcome") not in (None, "complete"):
+        lines.append("Review outcome: " + plain(report["run_outcome"]) +
+                     " (timing finalized after terminal cleanup, not review completion)")
     if details:
         lines += ["", *agent_table(report), "", *timeline(report), "", "### Recorded waits", ""]
         for row in sorted(report["waits"], key=lambda item: (
@@ -254,9 +284,12 @@ def render(report, *, details=False):
                      "Waits overlap other work and are not added to elapsed time.")
     if report["limitations"]:
         notes = report["limitations"]
-        explanation = " ".join(plain(item) for item in notes) if details else plain(notes[0])
-        if not details and len(notes) > 1:
-            explanation += f" ({len(notes) - 1} more retained in the private timing evidence.)"
+        selected = notes if details else list(dict.fromkeys([
+            notes[0], *(item for item in notes if "partial window" in item.lower() or
+                        "exclud" in item.lower() or "legacy/unverified" in item.lower())]))
+        explanation = " ".join(plain(item) for item in selected)
+        if len(notes) > len(selected):
+            explanation += f" ({len(notes) - len(selected)} more retained in the private timing evidence.)"
         lines.append("\nTiming limitations: " + explanation)
     return "\n".join(lines)
 
@@ -274,10 +307,11 @@ def main(argv=None):
         enabled = review_options.read_configuration("review-code")["timing_enabled"]
         if args.command == "stamp":
             value = {"at": datetime.now(timezone.utc).isoformat(),
-                     "source": "review_timing.py caller clock"} if enabled else None
+                     "source": "review_timing.py caller clock",
+                     "kind": "observation"} if enabled else None
             print(json.dumps(value))
         else:
-            value = project(json.loads(args.input.read_bytes())) if enabled else {"enabled": False}
+            value = load_report(args.input) if enabled else {"enabled": False}
             print(json.dumps(value, indent=2) if args.format == "json" else
                   render(value, details=args.run_details))
         return 0
