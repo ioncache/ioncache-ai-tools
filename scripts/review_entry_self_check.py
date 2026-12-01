@@ -3,6 +3,8 @@
 import copy
 import json
 from pathlib import Path
+import select
+import subprocess
 import sys
 
 import pytest
@@ -21,7 +23,7 @@ def start(source, **kwargs):
                        intent=kwargs.pop("intent", "Review the fixture"), **kwargs)
 
 
-def test_concurrent_preparation_reuses_one_definition_not_workers_or_results(source):
+def test_pending_preparations_reuse_one_definition_not_workers_or_results(source):
     first, second = start(source), start(source)
     original, alternative = decisions_for(first), decisions_for(second)
     original["project_sources"] = [{"category": "correctness", "path": str(source / "app.txt"),
@@ -43,6 +45,67 @@ def test_concurrent_preparation_reuses_one_definition_not_workers_or_results(sou
     assert entry.prepare(third["setup_file"], setup.read(third["decisions_file"]))["input_bundle"] == a["input_bundle"]
 
 
+@pytest.mark.parametrize("package", [False, True])
+def test_equivalent_file_filters_reuse_one_input_definition(source, package):
+    project = source / "package" if package else source
+    project.mkdir(exist_ok=True)
+    (project / "extra.txt").write_text("extra source\n")
+    app = "../app.txt" if package else "app.txt"
+    first = start(project, files=[app, "extra.txt"], all_files=True)
+    a = entry.prepare(first["setup_file"], decisions_for(first))
+    second = start(project, files=["./extra.txt", "./" + app, "extra.txt"], all_files=True)
+    assert first["scope"]["files"] == second["scope"]["files"]
+    assert first["input_cohort"] == second["input_cohort"]
+    assert second["status"] == "inputs-reused"
+    b = entry.prepare(second["setup_file"], setup.read(second["decisions_file"]))
+    assert a["input_bundle"] == b["input_bundle"]
+    assert a["plan_identity"] != b["plan_identity"]
+
+
+@pytest.mark.process
+def test_simultaneous_preparations_share_inputs_without_sharing_workers(source):
+    config = setup.review_options.plugin_config
+    settings = config.paths(source)["claude"][0]
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    setup.save(settings, {"features": config.defaults()})
+    starts = [start(source), start(source)]
+    for index, item in enumerate(starts):
+        decisions = decisions_for(item)
+        decisions["objective"] += f" (proposal {index})"
+        setup.save(Path(item["decisions_file"]), decisions)
+    script = (
+        "import json, sys; sys.path.insert(0, sys.argv[1]); import review_entry as entry; "
+        "print('ready', flush=True); "
+        "print(json.dumps(entry.prepare(sys.argv[2], entry.setup.read(sys.argv[3]))))"
+    )
+    folder = Path(entry.entry_for(setup.load(starts[0]["setup_file"]))["bundle"]).parent
+    children = []
+    try:
+        with setup.review_records.locked(folder):
+            for item in starts:
+                children.append(subprocess.Popen(
+                    [sys.executable, "-B", "-c", script, str(Path(entry.__file__).parent),
+                     item["setup_file"], item["decisions_file"]],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+            for child in children:
+                assert select.select([child.stdout], [], [], 10)[0], "Preparation did not become ready"
+                assert child.stdout.readline() == "ready\n"
+        manifests = []
+        for child in children:
+            output, error = child.communicate(timeout=20)
+            assert child.returncode == 0, error
+            manifests.append(json.loads(output))
+        assert manifests[0]["input_bundle"] == manifests[1]["input_bundle"]
+        assert manifests[0]["plan_identity"] != manifests[1]["plan_identity"]
+        assert all(row["worker"] is None for manifest in manifests
+                   for row in review_run.load(manifest["run_log"])["assignments"].values())
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+            child.wait(timeout=5)
+
+
 def test_entry_routes_normal_run_through_real_runner_and_keeps_resume_idempotent(
         source, native, monkeypatch, capsys):
     started = start(source)
@@ -51,7 +114,7 @@ def test_entry_routes_normal_run_through_real_runner_and_keeps_resume_idempotent
     manifest = entry.prepare(started["setup_file"], decisions)
     review = Fixture(source, manifest=manifest)
     launches = install_launch(monkeypatch, review)
-    monkeypatch.setattr(entry, "native_profile", lambda host: native)
+    monkeypatch.setattr(entry, "native_profile", lambda host, roles: native)
     args = ["run", started["setup_file"], "--decisions", started["decisions_file"]]
     assert entry.main(args) == 0
     output = capsys.readouterr().out
@@ -74,7 +137,7 @@ def test_missing_cli_leaves_executable_direct_fallback_and_rechecks_after_repair
     started = start(source)
     manifest = entry.prepare(started["setup_file"], decisions_for(started))
 
-    def unavailable(host):
+    def unavailable(host, roles):
         raise FileNotFoundError("offline missing CLI")
 
     monkeypatch.setattr(entry, "native_profile", unavailable)
@@ -84,7 +147,7 @@ def test_missing_cli_leaves_executable_direct_fallback_and_rechecks_after_repair
     assert route["next_command"][-1] == manifest["manifest_file"]
     assert review_dispatch.main(route["next_command"][3:]) == 0
     assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())
-    monkeypatch.setattr(entry, "native_profile", lambda host: {"host": host})
+    monkeypatch.setattr(entry, "native_profile", lambda host, roles: {"host": host})
     assert entry.route(manifest, "claude")["mode"] == "native-cli"
     review_run.record(manifest["run_log"], {"id": "native-direct", "type": "register", "data": {
         "assignment": "correctness-initial", "worker": "direct-owned", "source": "Offline native tool"}})
@@ -138,7 +201,7 @@ def test_new_entry_preserves_independent_opt_outs(source, monkeypatch, feature):
     else:
         assert first["input_bundle"] == second["input_bundle"]
         monkeypatch.setattr(entry, "native_profile",
-                            lambda host: pytest.fail("Disabled runner must not inspect a native executable"))
+                            lambda host, roles: pytest.fail("Disabled runner must not inspect a native executable"))
         assert entry.route(first, "claude")["mode"] == "direct"
 
 
@@ -163,25 +226,87 @@ def test_interrupted_entry_recovers_same_manifest_and_bundle(source, monkeypatch
     assert entry.prepare(started["setup_file"], copy.deepcopy(decisions))["plan_identity"] == result["plan_identity"]
 
 
+def test_another_preparer_cannot_replace_inputs_of_an_interrupted_frozen_plan(source, monkeypatch):
+    first, second = start(source), start(source)
+    original, alternative = decisions_for(first), decisions_for(second)
+    alternative["objective"] = "Another coordinator's interpretation"
+    finish = setup.finish
+
+    def interrupted(*args):
+        finish(*args)
+        raise OSError("Interrupted after plan persistence")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(setup, "finish", interrupted)
+        with pytest.raises(OSError, match="after plan persistence"):
+            entry.prepare(first["setup_file"], original)
+    plan_path = setup.inspect(first["setup_file"])["plan"]
+    before = Path(plan_path).read_bytes()
+    b = entry.prepare(second["setup_file"], alternative)
+    a = entry.prepare(first["setup_file"], original)
+    assert a["input_bundle"] == b["input_bundle"]
+    assert Path(plan_path).read_bytes() == before
+    assert setup.read(b["plan"])["request"]["objective"] == original["objective"]
+    assert all(row["worker"] is None for row in review_run.load(a["run_log"])["assignments"].values())
+
+
+def test_invalid_first_proposal_does_not_freeze_the_shared_definition(source):
+    first = start(source)
+    decisions = decisions_for(first)
+    decisions["objective"] = None
+    with pytest.raises(ValueError, match="Objective"):
+        entry.prepare(first["setup_file"], decisions)
+    assert setup.inspect(first["setup_file"])["plan"] is None
+    second = start(source)
+    assert second["status"] == "needs-decisions"
+    b = entry.prepare(second["setup_file"], decisions_for(second))
+    a = entry.prepare(first["setup_file"], decisions_for(first))
+    assert a["input_bundle"] == b["input_bundle"]
+
+
 @pytest.mark.process
+@pytest.mark.parametrize("host", entry.review_process.HOSTS)
 @pytest.mark.parametrize("missing", [False, True])
-def test_native_readiness_uses_only_executable_version_and_help(tmp_path, monkeypatch, missing):
-    executable = tmp_path / "claude"
+def test_native_readiness_uses_only_executable_version_and_help(source, tmp_path, monkeypatch, missing, host):
+    executable = tmp_path / ("native-" + host)
     calls = tmp_path / "calls.jsonl"
-    flags = "--output-format --permission-mode --tools --disallowedTools --session-id"
+    flags = {
+        "claude": "--output-format --verbose --permission-mode --tools --disallowedTools "
+                  "--session-id --add-dir --strict-mcp-config --allowedTools --print --model --effort",
+        "copilot": "--output-format --no-ask-user --no-custom-instructions --available-tools "
+                   "--deny-tool --allow-tool --plugin-dir --session-id --add-dir "
+                   "--disable-builtin-mcps --prompt --model --reasoning-effort",
+        "codex": "--json --sandbox --cd --skip-git-repo-check -c --model",
+    }[host]
+    required = {"claude": "--strict-mcp-config", "copilot": "--disable-builtin-mcps",
+                "codex": "--ask-for-approval"}[host]
+    global_flags = "--ask-for-approval" if host == "codex" else flags
     if missing:
-        flags = flags.replace("--permission-mode", "")
+        global_flags = global_flags.replace(required, required + "-unrelated")
     executable.write_text(
         "#!" + sys.executable + "\n"
         "import json, sys\n"
         f"with open({str(calls)!r}, 'a') as log: log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        "assert sys.argv[1:] in (['--version'], ['--help']), 'No model probe is authorized'\n"
-        f"print('offline-cli' if sys.argv[1:] == ['--version'] else {flags!r})\n")
+        "assert sys.argv[1:] in (['--version'], ['--help'], ['exec', '--help']), "
+        "'No model probe is authorized'\n"
+        f"print('offline-cli' if sys.argv[1:] == ['--version'] else "
+        f"{flags!r} if sys.argv[1:] == ['exec', '--help'] else {global_flags!r})\n")
     executable.chmod(0o700)
     monkeypatch.setattr(entry.review_process.shutil, "which", lambda host: str(executable))
     if missing:
-        with pytest.raises(ValueError, match="lacks required flags: --permission-mode"):
-            entry.native_profile("claude")
+        with pytest.raises(ValueError, match="lacks required flags: " + required):
+            entry.native_profile(host)
     else:
-        assert entry.native_profile("claude")["version"] == "offline-cli"
-    assert [json.loads(line) for line in calls.read_text().splitlines()] == [["--version"], ["--help"]]
+        assert entry.native_profile(host)["version"] == "offline-cli"
+    assert [json.loads(line) for line in calls.read_text().splitlines()] == [
+        ["--version"], ["--help"], *([["exec", "--help"]] if host == "codex" else [])]
+    if missing:
+        started = entry.start(source, "HEAD", "fixture", [], host=host, intent="Review the fixture")
+        manifest = entry.prepare(started["setup_file"], decisions_for(started))
+        assert entry.route(manifest, host)["mode"] == "direct"
+        original = executable.read_text()
+        executable.write_text(original.replace(required + "-unrelated", required))
+        assert entry.route(manifest, host)["mode"] == "native-cli"
+        executable.write_text(original)
+        assert entry.route(manifest, host)["mode"] == "direct"
+        assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())

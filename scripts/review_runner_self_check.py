@@ -86,6 +86,10 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     report_value = review_setup.read(report_path.with_suffix(".json"))
     assert report_path.read_text() == review_report.render(report_value)
     assert report_value["artifacts"]["canonical_report"] == str(report_path)
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == report_path.read_text()
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == report_value
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
     comparison_path = review.private / "runner/comparison.json"
     comparison = review_setup.read(comparison_path)
@@ -103,10 +107,22 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     monkeypatch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-timing": False})
     assert review_runner.main(["run", review.path]) == 0
     assert capsys.readouterr().out == first
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == report_path.read_text()
+    document_path = report_path.with_suffix(".json")
+    changed = review_setup.read(document_path)
+    changed["limitations"].append("Changed after finalization")
+    review_setup.save(document_path, review_assignments.seal({
+        key: value for key, value in changed.items() if key != "identity"}))
+    assert review_report.main(["report", review.path, "--format", "json"]) == 2
+    assert "canonical document changed" in capsys.readouterr().err
+    review_setup.save(document_path, report_value)
     runner = review_runner.Runner(review.path)
     saved = review_setup.read(runner.directory / "final-report.json")
     (runner.directory / saved["filename"]).write_text("replacement report\n")
     assert review_runner.main(["run", review.path]) == 2
+    assert "canonical report changed" in capsys.readouterr().err
+    assert review_report.main(["report", review.path]) == 2
     assert "canonical report changed" in capsys.readouterr().err
     assert len(launches) == 5
 

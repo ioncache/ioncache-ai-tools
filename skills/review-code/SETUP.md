@@ -49,6 +49,8 @@ Default scope is the net change against `--base`. Use `--all-files` for a whole
 repository or file/directory review, with repeated `--file` filters relative to
 `--root`. Without `--all-files`, filters select only changed files. An empty
 change set is retained as empty, not expanded to the whole repository.
+Equivalent path spellings, filter order and duplicate filters are normalized
+before input identity is computed.
 Ignored inputs, non-Git targets, submodules and special files need the existing
 explicit identity/coverage protocol in PACKETS.md; do not pretend this helper
 fingerprints them. Deleted source and symlink text become readable private
@@ -67,8 +69,9 @@ With `review-input-reuse` and durable records enabled, matching source, project,
 target, normalized options, intent, host and plugin content share one immutable
 input definition. `status: inputs-reused` means the decisions are already supplied;
 do not independently choose new excerpts, applicability text, languages or models.
-Concurrent first preparations adopt the first successfully frozen definition
-before either can dispatch different inputs. Each execution still gets fresh
+Concurrent first preparations adopt the first successfully validated and frozen
+definition before either writes a run plan. Interrupted preparation cannot leave
+a plan bound to inputs that another preparer replaces. Each execution still gets fresh
 workers, run identities, result paths and logs. No findings or prior judgments
 are fed back into discovery.
 

@@ -1,6 +1,7 @@
 """Canonical presentation from real offline dispatch and finalized records."""
 
 import copy
+import json
 
 import pytest
 
@@ -9,6 +10,8 @@ import review_dispatch
 import review_options
 import review_report
 import review_run
+import review_runner
+import review_setup
 from review_dispatch_self_check import Fixture
 from review_setup_self_check import source
 
@@ -109,3 +112,24 @@ def test_missing_assembly_is_incomplete_not_a_clean_report(source):
     changed = review_assignments.seal({key: item for key, item in changed.items() if key != "identity"})
     with pytest.raises(ValueError, match="lacks an assembled"):
         review_report.render(changed)
+
+
+def test_legacy_runner_report_is_delivered_without_reformatting(source, capsys):
+    review = finalized(source)
+    runner = review_runner.Runner(review.path)
+    value = review_report.document(runner.runtime)
+    runner.directory.mkdir()
+    path = runner.directory / ("report-" + value["identity"] + ".md")
+    text = review_report.render(value) + "\nCanonical report: " + str(path) + "\n"
+    path.write_text(text)
+    review_setup.save(path.with_suffix(".json"), value)
+    review_setup.save(runner.directory / "final-report.json", review_assignments.seal({
+        "head": runner.runtime.state["head"], "outcome": value["outcome"], "filename": path.name,
+        "sha256": review_setup.storage.digest(text.encode())}))
+    before = path.read_bytes()
+    assert runner.output()["text"] == text
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == text
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == value
+    assert path.read_bytes() == before

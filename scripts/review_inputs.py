@@ -42,15 +42,19 @@ def verify(value):
                         "Frozen review policy changed; restore it or prepare a distinct cohort")
 
 
-def freeze(setup_file, output):
+def freeze(setup_file, output, *, decisions=None):
     state = setup.load(setup_file)
     private = Path(state["records"]["scratch_directory"])
-    plan = setup.read(private / "plan.json")
+    if decisions is None:
+        plan = setup.read(private / "plan.json")
+        decisions = setup.read(private / "decisions.json")
+    else:
+        plan = assignments.prepare(setup.request_for(state, decisions))
     assignments.verify_plan(plan)
     setup.verify_sources(state)
     value = assignments.seal({
         "schema": 1, **{key: state[key] for key in ("project", "target", "scope", "review_options")},
-        "decisions": setup.read(private / "decisions.json"), "policy": policy(plan),
+        "decisions": decisions, "policy": policy(plan),
         "governing_sources": {key: plan["request"][key] for key in ("project_sources", "project_categories")},
     })
     verify(value)

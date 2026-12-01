@@ -47,7 +47,32 @@ def startup(runtime):
     ]) + "\n"
 
 
+def retained(runtime):
+    directory = storage.safe_path(runtime.private, "runner")
+    receipt = directory / "final-report.json"
+    if not receipt.exists():
+        return None
+    saved = review_setup.read(receipt)
+    records.verify_identity(saved)
+    evidence = review_run.finalized_evidence(runtime.log, plan_identity=runtime.plan["identity"])
+    records.require(saved["head"] == evidence["head"] and saved["outcome"] == evidence["outcome"],
+                    "Retained report belongs to different finalized evidence")
+    path = storage.safe_path(directory, saved["filename"])
+    content = path.read_bytes()
+    records.require(storage.digest(content) == saved["sha256"], "Retained canonical report changed")
+    value = review_setup.read(path.with_suffix(".json"))
+    records.verify_identity(value)
+    records.require(value["run"] == runtime.state["run"] and value["request"] == runtime.plan["request"] and
+                    value["outcome"] == evidence["outcome"] and
+                    ("document_identity" not in saved or saved["document_identity"] == value["identity"]),
+                    "Retained canonical document changed or belongs to different finalized evidence")
+    return {"outcome": saved["outcome"], "report": str(path), "text": content.decode(), "document": value}
+
+
 def document(runtime):
+    saved = retained(runtime)
+    if saved is not None:
+        return saved["document"]
     state = runtime.state
     records.require(state is not None, "No run log; retain findings and use the direct reporting protocol")
     evidence = review_run.finalized_evidence(runtime.log, plan_identity=runtime.plan["identity"])
@@ -126,9 +151,11 @@ def main(argv=None):
         if args.command == "startup":
             print(startup(runtime), end="")
         else:
-            value = document(runtime)
-            print(json.dumps(value, indent=2) if args.format == "json" else render(value), end="\n" if
-                  args.format == "json" else "")
+            saved = retained(runtime)
+            value = saved["document"] if saved is not None else document(runtime)
+            text = saved["text"] if saved is not None else render(value)
+            print(json.dumps(value, indent=2) if args.format == "json" else text,
+                  end="\n" if args.format == "json" else "")
         return 0
     except (OSError, ValueError, TypeError, KeyError, storage.LedgerError) as error:
         print(f"review-report: {error}; preserve findings and recover retained evidence, not discovery",

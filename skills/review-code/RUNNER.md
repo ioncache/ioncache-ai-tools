@@ -47,7 +47,9 @@ arguments across comparable runs. Native defaults can still resolve differently.
 ## Execution and access
 
 SETUP.md's entry owns route selection. It checks executable/version and required
-flags before launching. Installation and help output do not prove source access,
+flags from the actual native command, including selected model/effort flags,
+before launching. Codex checks include global and `exec` help.
+Installation and help output do not prove source access,
 private output access, instruction isolation or cancellation. The actual work
 retains those native observations; failures remain failures and preserve partial
 evidence. Do not require a separate diagnostic model before ordinary authorized
@@ -107,6 +109,9 @@ Return the generated startup and final report text without rewriting its heading
 findings or run-details sections. The exact final text is retained at the printed
 absolute report path. CLI stdout and the saved file are deterministic artifacts;
 host chat delivery still depends on the caller displaying that text unchanged.
+`review_report.py report` replays the same retained text; `--format json` returns
+its sealed document, including the runner's limitations and artifact links.
+Older saved reports retain their original formatting.
 
 `review-runner` is independently configurable. Disabled logging, dispatch,
 incremental adjudication, assembly or canonical output requires the existing

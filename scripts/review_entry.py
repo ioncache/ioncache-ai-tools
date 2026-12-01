@@ -5,6 +5,7 @@ import argparse
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -90,6 +91,7 @@ def prepare_locked(state, entry, decisions):
         selected = bundle["decisions"]
     else:
         selected = execution_decisions(decisions, entry)
+        review_inputs.freeze(state["setup_file"], bundle_path, decisions=selected)
     manifest = setup.finish(state["setup_file"], selected)
     setup.retain(Path(state["setup_file"]).parent / "proposed-decisions.json", decisions)
     bundle = review_inputs.freeze(state["setup_file"], bundle_path)
@@ -120,18 +122,24 @@ def prepare(setup_file, decisions):
             time.sleep(0.05)
 
 
-def native_profile(host):
+def native_profile(host, roles=None):
     profile = (review_process.profile(host, plugin_dir=PLUGIN) if host == "copilot" else
                review_process.profile(host))
-    command = [profile["executable"], *(["exec"] if host == "codex" else []), "--help"]
-    help_result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=True)
-    required = {
-        "claude": ("--output-format", "--permission-mode", "--tools", "--disallowedTools", "--session-id"),
-        "copilot": ("--output-format", "--no-ask-user", "--no-custom-instructions", "--available-tools",
-                    "--deny-tool", "--allow-tool", "--plugin-dir", "--session-id"),
-        "codex": ("--json", "--sandbox", "--cd", "--skip-git-repo-check"),
-    }
-    missing = [flag for flag in required[host] if flag not in help_result.stdout + help_result.stderr]
+    available = set()
+    for subcommand in ([], ["exec"]) if host == "codex" else ([],):
+        result = subprocess.run([profile["executable"], *subcommand, "--help"],
+                                capture_output=True, text=True, timeout=15, check=True)
+        available.update(re.findall(r"(?<![\w-])--?[A-Za-z][\w-]*", result.stdout + result.stderr))
+    required = set()
+    choices = roles or {"default": {"model": None, "effort": None}}
+    for choice in choices.values():
+        args = review_process.command({
+            "profile": profile, "selection": choice, "session": "preflight",
+            "root": "/source", "private": "/private", "plugin_root": str(PLUGIN),
+            "prompt": "preflight",
+        })
+        required.update(arg for arg in args[1:] if arg.startswith("-"))
+    missing = sorted(required - available)
     records.require(not missing, "Native CLI lacks required flags: " + ", ".join(missing))
     return profile
 
@@ -152,7 +160,7 @@ def route(manifest, host):
         reason = "Existing direct-dispatch workers remain owned by their native caller; reconcile them."
     if not reason:
         try:
-            return {"mode": "native-cli", "profile": native_profile(host),
+            return {"mode": "native-cli", "profile": native_profile(host, runtime.manifest["selection"]["roles"]),
                     "reason": "Native executable and required flags verified; actual access is observed during work."}
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             reason = f"Native preflight failed: {error}"

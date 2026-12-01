@@ -59,6 +59,7 @@ def source_scope(project, base, *, files=None, all_files=False, head=None):
     names.update(set(os.fsdecode(untracked).split("\0")) - {""})
     if all_files:
         names = set(current["manifest"]["files"])
+    filters = []
     if files:
         prefixes = []
         for value in files:
@@ -70,6 +71,7 @@ def source_scope(project, base, *, files=None, all_files=False, head=None):
                         for name in set(current["manifest"]["files"]) | names) for prefix in prefixes),
                 "Explicit scope is missing or excluded from the snapshot; supply an explicit alternative identity")
         names = {name for name in names if any(Path(name).is_relative_to(prefix) for prefix in prefixes)}
+        filters = sorted({os.path.relpath(root / prefix, project) for prefix in prefixes})
     inventory = {}
     for name in sorted(names):
         entry = current["manifest"]["files"].get(name)
@@ -81,7 +83,7 @@ def source_scope(project, base, *, files=None, all_files=False, head=None):
     return {"root": str(root), "base": base, "comparison_ref": commit,
             "snapshot": current["snapshot"], "head": current["manifest"]["head"],
             "files": inventory, "untracked": sorted(set(os.fsdecode(untracked).split("\0")) - {""}),
-            "all_files": all_files, "path_filters": files or []}
+            "all_files": all_files, "path_filters": filters}
 
 
 def allocate(project, target, scratch_parent=None, context=None):
