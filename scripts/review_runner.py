@@ -251,22 +251,24 @@ class Runner:
     def output(self):
         runtime = review_dispatch.Dispatch(self.runtime.manifest_path)
         receipt_path = self.directory / "final-report.json"
-        saved = review_report.retained(runtime)
+        saved = review_report.retained(runtime, allow_pending=True)
         if saved is not None:
             return saved
-        comparison = review_compare.automatic(runtime)
-        value = review_report.document(runtime)
-        if comparison["status"] == "captured":
-            value["artifacts"]["comparison"] = comparison["path"]
-            value["limitations"].extend(comparison.get("limitations", []))
-        elif comparison["status"] == "unavailable":
-            value["limitations"].append("Automatic comparison capture unavailable: " + comparison["reason"])
-            status_path = self.directory / "comparison-status.json"
-            if status_path.exists():
-                value["artifacts"]["comparison_status"] = str(status_path)
         path = self.directory / "report.md"
-        value["artifacts"]["canonical_report"] = str(path)
-        value = records.seal({key: item for key, item in value.items() if key != "identity"})
+        value = review_report.pending(runtime)
+        if value is None:
+            comparison = review_compare.automatic(runtime)
+            value = review_report.build_document(runtime)
+            if comparison["status"] == "captured":
+                value["artifacts"]["comparison"] = comparison["path"]
+                value["limitations"].extend(comparison.get("limitations", []))
+            elif comparison["status"] == "unavailable":
+                value["limitations"].append("Automatic comparison capture unavailable: " + comparison["reason"])
+                status_path = self.directory / "comparison-status.json"
+                if status_path.exists():
+                    value["artifacts"]["comparison_status"] = str(status_path)
+            value["artifacts"]["canonical_report"] = str(path)
+            value = records.seal({key: item for key, item in value.items() if key != "identity"})
         review_setup.retain(path.with_suffix(".json"), value)
         text = review_report.render(value)
         if path.exists():
@@ -368,19 +370,22 @@ def main(argv=None):
             return 0
         runtime = runner.runtime
         records.require(runtime.state is not None, "Runner needs existing lifecycle logging; use the direct protocol")
-        if runtime.unavailable() or not all(config.get("runner_enabled", False) for config in (
-                runtime.config, runtime.plan["request"]["review_options"]["configuration"])):
+        finalized = runtime.state["closed"] is not None
+        if not finalized and (runtime.unavailable() or not all(config.get("runner_enabled", False) for config in (
+                runtime.config, runtime.plan["request"]["review_options"]["configuration"]))):
             print(json.dumps({"enabled": False, "reason": "Runner unavailable or disabled; retain direct native dispatch."}))
             return 0
         records.require(review_report.enabled(runtime), "Canonical output is disabled; use direct dispatch")
-        records.require(runtime.config["report_assembly_enabled"] and records.assembly_enabled(runtime.plan["request"]),
+        records.require(finalized or (runtime.config["report_assembly_enabled"] and
+                                      records.assembly_enabled(runtime.plan["request"])),
                         "Report assembly is disabled; use direct dispatch before launching workers")
         runner.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with os.fdopen(review_run.regular_fd(runner.directory / "controller.lock", os.O_CREAT | os.O_RDWR), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            configuration = runner.configuration(args.host, args.allow_tool, args.concurrency, args.plugin_dir)
+            configuration = None if finalized else runner.configuration(
+                args.host, args.allow_tool, args.concurrency, args.plugin_dir)
             print(review_report.startup(runtime), end="", flush=True)
-            result = runner.execute(configuration)
+            result = runner.output() if finalized else runner.execute(configuration)
         print(result.get("text", json.dumps(result, indent=2)), end="\n")
         return 0 if result["outcome"] == "complete" else 1
     except (OSError, ValueError, TypeError, KeyError, storage.LedgerError, subprocess.SubprocessError) as error:

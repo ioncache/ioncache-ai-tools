@@ -101,6 +101,18 @@ def test_opt_out_retains_records_and_other_reporting(source, monkeypatch, capsys
     assert runtime.state["closed"]["outcome"] == "complete"
 
 
+def test_json_evidence_remains_readable_when_markdown_rendering_is_unavailable(source, monkeypatch, capsys):
+    review = finalized(source, partial=True)
+    expected = review_report.document(review_dispatch.Dispatch(review.path))
+
+    def unavailable(value):
+        raise ValueError("Markdown rendering unavailable")
+
+    monkeypatch.setattr(review_report, "render", unavailable)
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+
+
 def test_missing_assembly_is_incomplete_not_a_clean_report(source):
     value = review_report.document(review_dispatch.Dispatch(finalized(source).path))
     value["handback"] = {"error": "Native merge did not complete"}

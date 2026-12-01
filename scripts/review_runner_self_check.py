@@ -127,6 +127,81 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert len(launches) == 5
 
 
+@pytest.mark.parametrize("cutoff", ["report.md", "final-report.json"])
+def test_interrupted_report_save_preserves_the_document_without_relaunch(
+        source, native, monkeypatch, capsys, cutoff):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review)
+    write = review_setup.storage.atomic_write
+
+    def interrupt(path, content):
+        if Path(path).name == cutoff:
+            raise OSError("Interrupted canonical report delivery")
+        return write(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup.storage, "atomic_write", interrupt)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+        assert "Interrupted canonical report delivery" in capsys.readouterr().err
+    directory = review.private / "runner"
+    original = (directory / "report.json").read_bytes()
+    value = json.loads(original)
+    expected = review_report.render(value)
+    lifecycle = Path(review.manifest["run_log"]).read_bytes()
+    assert len(launches) == 5
+    assert not (directory / "final-report.json").exists()
+    if cutoff == "final-report.json":
+        changed = json.loads(original)
+        changed["timing"]["finalization"]["identity"] = "different-run-head"
+        review_setup.save(directory / "report.json", review_assignments.seal({
+            key: item for key, item in changed.items() if key != "identity"}))
+        assert review_runner.main(["run", review.path]) == 2
+        assert "different finalized evidence" in capsys.readouterr().err
+        write(directory / "report.json", original)
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-timing": False, "review-known-issues": False,
+                                 "review-runner": False})
+    reading = review_report.main(["report", review.path])
+    read_output = capsys.readouterr()
+    assert review_runner.main(["run", review.path]) == 0
+    resumed = capsys.readouterr().out
+    assert reading == 2 and "resume" in read_output.err.lower()
+    assert not read_output.out
+    assert expected in resumed
+    assert (directory / "report.json").read_bytes() == original
+    assert (directory / "report.md").read_text() == expected
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == expected
+    assert len(launches) == 5
+    assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+
+
+def test_report_reader_waits_for_runner_owned_delivery_before_document_persistence(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    write = review_setup.storage.atomic_write
+
+    def interrupt(path, content):
+        if Path(path).name == "report.json":
+            raise OSError("Interrupted before canonical document persistence")
+        return write(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup.storage, "atomic_write", interrupt)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+        assert "before canonical document persistence" in capsys.readouterr().err
+    assert not (review.private / "runner/report.json").exists()
+    assert review_report.main(["report", review.path]) == 2
+    assert "resume" in capsys.readouterr().err.lower()
+    assert review_runner.main(["run", review.path]) == 0
+    capsys.readouterr()
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == (review.private / "runner/report.md").read_text()
+    assert len(launches) == 5
+
+
 @pytest.mark.parametrize("model", ["native-observed-model", None])
 def test_runtime_models_use_observations_not_requested_choices(source, native, monkeypatch, capsys, model):
     original = review_dispatch_self_check.decisions_for

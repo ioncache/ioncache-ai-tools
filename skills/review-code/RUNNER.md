@@ -111,7 +111,15 @@ absolute report path. CLI stdout and the saved file are deterministic artifacts;
 host chat delivery still depends on the caller displaying that text unchanged.
 `review_report.py report` replays the same retained text; `--format json` returns
 its sealed document, including the runner's limitations and artifact links.
+JSON retrieval does not invoke Markdown rendering.
 Older saved reports retain their original formatting.
+An interrupted report save resumes under the runner's ownership. It checks any
+retained document against finalized run evidence and reuses it unchanged, even
+if display settings changed. Before delivery finishes, the read-only report
+command directs callers to wait for the original controller or resume it,
+instead of regenerating a variant.
+Finalized runs finish delivery without launching workers or requiring runner
+execution to be re-enabled. The canonical-output opt-out still applies.
 
 `review-runner` is independently configurable. Disabled logging, dispatch,
 incremental adjudication, assembly or canonical output requires the existing
