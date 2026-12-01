@@ -1,0 +1,82 @@
+# Code-owned native review execution
+
+Use the frozen SETUP.md manifest. The runner launches fresh Claude, Copilot or
+Codex CLI sessions, not another controller model. Models perform category review,
+independent report judgments, bounded pending-claim validation, final reconciliation
+and, when requested, publication inspection. Code owns the rest.
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json" --host claude
+python3 -B "/absolute/plugin/scripts/review_runner.py" inspect "/private/launches.json"
+python3 -B "/absolute/plugin/scripts/review_runner.py" cancel "/private/launches.json"
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json"
+```
+
+Choose the authorized installed host before first launch; resume uses its retained
+executable, version, permissions and frozen model selection. Requested models and
+efforts become native arguments; observed identities come only from native output.
+`--concurrency N` is an optional caller-selected scheduling limit, not a review
+deadline. Omit it unless an actual host limit or caller choice requires it.
+Do not invoke the runner and direct dispatch on the same manifest concurrently.
+
+## Execution and access
+
+Complete SETUP.md readiness first. CLI installation or a successful text-only probe
+does not prove source access, private output access, instruction isolation or
+cancellation. Verify those for the actual host, configuration and source before
+review. Never use a runner to bypass a missing native capability or permission.
+
+Claude and Copilot expose a bounded file/read/shell/web tool set without worker
+launch tools. Source file edits are denied; private report writes and generated
+launchers for the existing record helpers are permitted. These launchers invoke
+the same shipped Python helpers without granting arbitrary Python execution.
+`--allow-tool RULE` retains a caller-authorized native permission rule for additional
+evidence access; never add blanket shell/write approvals to make a failure disappear.
+Native managed policy still applies. These tool profiles are not OS sandboxes and
+must not be described as a guarantee against arbitrary shell or ambient extensions.
+
+Codex executes with a workspace-write sandbox rooted at the external private
+directory, not the reviewed tree. No source directory is added as writable.
+Temporary-directory writes and sandbox network access are disabled. This permits
+private reports and record helpers while keeping source outside the writable
+workspace. Configured native providers and managed restrictions still apply.
+Unsupported flags or denied evidence access remain actual failures/limitations,
+not reasons to enable bypass flags.
+
+Each assignment retains its job, native stdout JSONL, stderr, process receipt and
+observed session ID. A successful process exit alone is insufficient: a recognized
+successful native terminal event and session identity are also required. Code then
+checks the assigned JSON report. A report file alone is never completion.
+Assessment starts when its report completes; only merge waits for the collection.
+Each pending claim receives at most one independent validation assignment.
+
+## Resume, cancellation and reporting
+
+The controller uses an exclusive lock; per-job supervisors retain their own locks
+and claims. Repeating `run` collects existing work and never blindly relaunches an
+assignment. Completed runs print the same retained canonical report.
+An interrupted controller can resume while its supervisors continue. A supervisor
+missing without a terminal receipt is uncertain, not failed-before-work.
+Use its native session/raw evidence with DISPATCH.md to reconcile it; do not restart
+discovery. Unrecoverable evidence yields an honest incomplete result.
+
+`cancel` records a request, not proof of stopping. Active supervisors interrupt their
+owned native process groups and escalate after a ten-second shutdown grace period.
+The grace period is cleanup, not a deadline on review work. Continue/resume the
+controller to collect terminal evidence and abandon never-launched reservations.
+No process-name killing, other-session cancellation or assumed terminal success.
+
+With `--post-comments`, code checks eligibility before dispatch, builds the existing
+POSTING.md payload, launches one fresh disclosure inspector, then publishes only
+approved unchanged bytes through `review_comments.py`. Refusal or unavailable
+publication leaves the local review intact and records the reason.
+
+Return the generated startup and final report text without rewriting its headings,
+findings or run-details sections. The exact final text is retained at the printed
+absolute report path. CLI stdout and the saved file are deterministic artifacts;
+host chat delivery still depends on the caller displaying that text unchanged.
+
+`review-runner` is independently configurable. Disabled logging, dispatch,
+incremental adjudication, assembly or canonical output requires the existing
+direct protocol before starting workers. Disabling convenience automation never
+authorizes inline review, repeat discovery or weaker evidence checks.

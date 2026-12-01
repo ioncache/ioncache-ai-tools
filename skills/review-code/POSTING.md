@@ -1,8 +1,9 @@
 # Posting review findings
 
 Read this only when the normalized options have `effective_post_comments: true`.
-Only the top-level caller posts. Coordinators, category workers, adjudicators
-and validators never post, and never receive these instructions.
+Only the top-level caller or its shipped runner posts. Category workers,
+adjudicators and validators never post. A fresh publication inspector receives
+this policy solely for the payload-inspection purpose, not permission to publish.
 
 This is review-code's own publishing step. Do not load or follow the
 `post-pr-review-comments` skill: its conversational voice, pending-draft
@@ -11,6 +12,13 @@ review. Never approve, request changes, submit, edit or delete another review.
 
 Posting is never required to complete the review. Every skip or failure below
 leaves the review result intact; report it and continue.
+
+RUNNER.md automates the context, build, inspection launch and publication steps.
+Its inspector returns only a payload-identity-bound approval or refusal with
+evidence. The runner publishes those unchanged bytes through the existing helper.
+A failed build, refused inspection or unavailable inspector skips publication
+without changing findings or rerunning review. Field correction and rebuild below
+remain available to the direct caller; the runner never invents corrected fields.
 
 The autonomous-development workflow and review/fix loop never post review
 findings. The loop's option parser rejects posting, and autonomous-development

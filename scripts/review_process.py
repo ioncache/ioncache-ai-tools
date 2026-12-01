@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Own one fresh native CLI process and retain its terminal evidence."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+import report_json
+import review_assignments as records
+import review_ledger as storage
+import review_run
+import review_setup
+
+
+HOSTS = ("claude", "copilot", "codex")
+
+
+def profile(host, allow=()):
+    records.require(host in HOSTS, "Choose claude, copilot or codex")
+    executable = shutil.which(host)
+    records.require(executable is not None, f"{host} is unavailable; use a supported native host")
+    version = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15, check=True)
+    records.require(host != "codex" or not allow, "Codex uses its configured permission profile, not tool rules")
+    records.require(all(isinstance(rule, str) and rule.strip() and "\0" not in rule for rule in allow),
+                    "Native tool approval rules must be nonempty strings")
+    return {"host": host, "executable": str(Path(executable).resolve()),
+            "version": version.stdout.strip(), "allow_tools": list(allow)}
+
+
+def command(job):
+    host = job["profile"]["host"]
+    executable = job["profile"]["executable"]
+    choice = job["selection"]
+    if host == "claude":
+        args = [executable, "--output-format", "stream-json", "--verbose",
+                "--permission-mode", "dontAsk", "--session-id", job["session"],
+                "--add-dir", job["private"], "--strict-mcp-config",
+                "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
+                "--disallowedTools", f"Agent,Task,Write({job['root']}/**),Edit({job['root']}/**)"]
+        for rule in ["Read", "Glob", "Grep", f"Write({job['private']}/**)", f"Edit({job['private']}/**)",
+                     *(f"Bash({path} *)" for path in job.get("helpers", {}).values())]:
+            args += ["--allowedTools", rule]
+        for rule in job["profile"]["allow_tools"]:
+            args += ["--allowedTools", rule]
+        if choice["effort"]:
+            args += ["--effort", choice["effort"]]
+        args += ["--print", job["prompt"]]
+    elif host == "copilot":
+        args = [executable, "--output-format", "json", "--session-id", job["session"],
+                "--no-ask-user", "--no-custom-instructions", "--add-dir", job["private"],
+                "--disable-builtin-mcps", "--available-tools", "view", "glob", "rg", "bash",
+                "apply_patch", "web_fetch", "--deny-tool", f"write({job['root']}/**)"]
+        for rule in [f"write({job['private']}/**)",
+                     *(f"shell({path}:*)" for path in job.get("helpers", {}).values())]:
+            args += ["--allow-tool", rule]
+        for rule in job["profile"]["allow_tools"]:
+            args += ["--allow-tool", rule]
+        if choice["effort"]:
+            args += ["--reasoning-effort", choice["effort"]]
+        args += ["--prompt", job["prompt"]]
+    else:
+        args = [executable, "--ask-for-approval", "never", "exec", "--json",
+                "--sandbox", "workspace-write", "--cd", job["private"], "--skip-git-repo-check",
+                "-c", "sandbox_workspace_write.network_access=false",
+                "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
+        if choice["effort"]:
+            args += ["-c", "model_reasoning_effort=" + json.dumps(choice["effort"])]
+        args += [job["prompt"]]
+    if choice["model"]:
+        args += ["--model", choice["model"]]
+    return args
+
+
+def observations(path, host):
+    worker, model, finished = None, None, False
+    with path.open("rb") as stream:
+        while line := stream.readline(16 * 1024 * 1024 + 1):
+            if len(line) > 16 * 1024 * 1024:
+                raise ValueError("Native event exceeds the supported size; retain raw evidence")
+            try:
+                event = report_json.strict_loads(line.decode())
+            except (ValueError, UnicodeError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            previous = worker
+            if host == "claude":
+                worker = event.get("session_id") or worker
+                if event.get("type") == "assistant":
+                    message = event.get("message")
+                    records.require(isinstance(message, dict), "Malformed native assistant event")
+                    model = message.get("model") or model
+                if event.get("type") == "result":
+                    finished = event.get("subtype") == "success" and not event.get("is_error")
+            elif host == "codex":
+                if event.get("type") == "thread.started":
+                    worker = event.get("thread_id")
+                if event.get("type") == "turn.completed":
+                    finished = True
+                if event.get("type") == "turn.failed":
+                    finished = False
+                if event.get("type") == "turn.started":
+                    finished = False
+            else:
+                data = event.get("data", {})
+                records.require(isinstance(data, dict), "Malformed native event data")
+                if event.get("type") == "session.start":
+                    worker = data.get("sessionId")
+                if event.get("type") == "assistant.message":
+                    model = data.get("model") or model
+                if event.get("type") == "result":
+                    worker = event.get("sessionId") or worker
+                    finished = event.get("exitCode") == 0
+            records.require(previous is None or worker == previous, "Conflicting native session identities")
+    records.require(worker is None or isinstance(worker, str) and bool(worker.strip()),
+                    "Invalid native session identity")
+    return {"worker": worker, "model": model, "finished": finished}
+
+
+def paths(directory):
+    return {key: storage.safe_path(directory, name) for key, name in {
+        "job": "job.json", "claim": "claim.json", "receipt": "receipt.json", "stdout": "stdout.jsonl",
+        "stderr": "stderr.txt", "cancel": "cancel.json", "lock": "worker.lock",
+        "started": "started.json",
+    }.items()}
+
+
+def active(directory):
+    target = paths(directory)["lock"]
+    if not target.exists():
+        return False
+    with os.fdopen(review_run.regular_fd(target, os.O_RDWR), "a") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def supervise(directory):
+    files = paths(directory)
+    job = review_setup.read(files["job"])
+    records.verify_identity(job)
+    storage.external_directory(directory, Path(job["root"]))
+    with os.fdopen(review_run.regular_fd(files["lock"], os.O_CREAT | os.O_RDWR), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if files["receipt"].exists() or files["claim"].exists():
+            return
+        review_setup.retain(files["claim"], {"job": job["identity"], "supervisor": os.getpid()})
+        receipt = {"job": job["identity"], "worker": None, "model": None, "status": "failed",
+                   "failure_kind": "startup", "work_started": False, "exit_code": None,
+                   "started": review_run.now(), "finished": None, "error": None}
+        process = None
+        try:
+            if files["cancel"].exists():
+                receipt.update(status="cancelled", failure_kind=None)
+                receipt["finished"] = review_run.now()
+                review_setup.retain(files["receipt"], receipt)
+                return
+            with os.fdopen(review_run.regular_fd(files["stdout"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as out, \
+                    os.fdopen(review_run.regular_fd(files["stderr"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as err:
+                process = subprocess.Popen(command(job), cwd=job["root"], stdin=subprocess.DEVNULL,
+                                           stdout=out, stderr=err, start_new_session=True)
+                receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
+                cancelled = False
+                interrupted = None
+                while process.poll() is None:
+                    if not files["started"].exists():
+                        observed = observations(files["stdout"], job["profile"]["host"])
+                        if observed["worker"]:
+                            review_setup.retain(files["started"], {
+                                "worker": observed["worker"], "job": job["identity"],
+                                "source": "Native session identity in " + str(files["stdout"])})
+                    if files["cancel"].exists() and not cancelled:
+                        os.killpg(process.pid, signal.SIGINT)
+                        cancelled = True
+                        interrupted = time.monotonic()
+                    if interrupted is not None and time.monotonic() - interrupted >= 10:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    time.sleep(0.1)
+                receipt["exit_code"] = process.wait()
+            observed = observations(files["stdout"], job["profile"]["host"])
+            records.require(job["profile"]["host"] == "codex" or observed["worker"] in (None, job["session"]),
+                            "Native CLI returned a different session identity")
+            receipt.update(worker=observed["worker"], model=observed["model"])
+            if cancelled:
+                receipt.update(status="cancelled", failure_kind=None)
+            elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:
+                receipt.update(status="completed", failure_kind=None)
+            else:
+                receipt["error"] = "Native process failed or lacks a recognized successful terminal event"
+        except (OSError, ValueError, TypeError) as error:
+            receipt["error"] = str(error)
+            if process is not None and process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                receipt["exit_code"] = process.wait()
+        receipt["finished"] = review_run.now()
+        review_setup.retain(files["receipt"], receipt)
+
+
+def prepare(directory, launch, runtime, native_profile):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = paths(directory)["job"]
+    if target.exists():
+        job = review_setup.read(target)
+        records.verify_identity(job)
+        records.require(job["assignment"] == launch["assignment"] and job["assignment_prompt"] == launch["prompt"] and
+                        job["profile"] == native_profile, "Native assignment changed; retain the original job")
+        return job
+    role = launch.get("selection_role", "reviewer" if launch["role"] == "category-reviewer" else "lead")
+    helpers = {}
+    for name in ("review_work", "review_assignments"):
+        launcher = storage.safe_path(directory, name)
+        content = "#!/bin/sh\nexec " + shlex.join([
+            sys.executable, "-B", str(Path(__file__).with_name(name + ".py"))]) + ' "$@"\n'
+        if launcher.exists():
+            records.require(launcher.read_text() == content, "Native helper launcher changed")
+        else:
+            storage.atomic_write(launcher, content.encode())
+            launcher.chmod(0o700)
+        helpers[name] = str(launcher)
+    prompt = launch["prompt"] + "\nNative execution aliases (same helpers and arguments): " + json.dumps(helpers)
+    job = records.seal({
+        "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},
+        "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
+        "session": str(uuid4()), "profile": native_profile, "root": runtime.plan["request"]["root"],
+        "private": str(runtime.private), "selection": runtime.manifest["selection"]["roles"][role],
+    })
+    review_setup.retain(target, job)
+    return job
+
+
+if __name__ == "__main__":
+    supervise(Path(sys.argv[1]).absolute())

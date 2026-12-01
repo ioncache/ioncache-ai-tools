@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Execute a frozen standalone review with native CLI workers and no control model."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import review_assignments as records
+import review_dispatch
+import review_ledger as storage
+import review_process
+import review_publication
+import review_report
+import review_run
+import review_setup
+
+
+class Runner:
+    def __init__(self, manifest):
+        self.runtime = review_dispatch.Dispatch(manifest)
+        self.directory = storage.safe_path(self.runtime.private, "runner")
+        self.config_path = storage.safe_path(self.directory, "configuration.json")
+        self.children = {}
+
+    def configuration(self, host=None, allow=(), concurrency=None):
+        if self.config_path.exists():
+            saved = review_setup.read(self.config_path)
+            records.verify_identity(saved)
+            records.require(host is None or host == saved["profile"]["host"], "Resume the original native host")
+            records.require(not allow or list(allow) == saved["profile"]["allow_tools"],
+                            "Resume the original tool permissions")
+            records.require(concurrency is None or concurrency == saved["concurrency"],
+                            "Resume the original scheduling limit")
+            records.require(saved["plan"] == self.runtime.plan["identity"], "Runner belongs to another plan")
+            return saved
+        records.require(host is not None, "Choose a native host before starting the runner")
+        records.require(concurrency is None or type(concurrency) is int and concurrency > 0,
+                        "Concurrency must be a positive caller-supplied limit")
+        records.require(all(row["status"] == "reserved" for row in self.runtime.state["assignments"].values()),
+                        "Already-dispatched work remains owned by its native caller; do not adopt or relaunch it")
+        native = review_process.profile(host, allow)
+        value = records.seal({"schema": 1, "plan": self.runtime.plan["identity"],
+                              "profile": native, "concurrency": concurrency})
+        review_setup.retain(self.config_path, value)
+        return value
+
+    def jobs(self):
+        return sorted(path.parent for path in self.directory.glob("job-*/job.json"))
+
+    def job_directory(self, assignment):
+        return storage.safe_path(self.directory, "job-" + records.digest(assignment))
+
+    def deliver(self, kind, assignment, **data):
+        event = {
+            "id": "runner-" + kind + "-" + assignment, "type": kind,
+            "data": {"assignment": assignment, **data},
+        }
+        if (self.directory / "publication.json").exists():
+            return review_run.record(self.runtime.log, event)
+        return review_dispatch.operate(self.runtime.manifest_path, event)
+
+    def collect(self, directory):
+        files = review_process.paths(directory)
+        job, receipt = review_setup.read(files["job"]), review_setup.read(files["receipt"])
+        records.verify_identity(job)
+        records.require(receipt["job"] == job["identity"], "Native receipt belongs to a different launch")
+        state = review_run.load(self.runtime.log)
+        row = state["assignments"][job["assignment"]]
+        source = "Owned native CLI process; original JSONL and process exit retained in " + str(directory)
+        if row["registration"] is None:
+            self.deliver("register", job["assignment"], worker=receipt["worker"], source=source)
+        provenance = {"harness": {
+            "name": job["profile"]["host"], "version": job["profile"]["version"],
+            "source": "native-context", "evidence": "Native CLI version query retained in job.json"}}
+        if receipt["model"]:
+            provenance["observation"] = {
+                "model": receipt["model"], "source": "native-transcript", "evidence": str(files["stdout"])}
+        self.runtime.archive(review_run.load(self.runtime.log)["assignments"][job["assignment"]],
+                             provenance=provenance)
+        if row["terminal"] is None:
+            return self.deliver(
+                "terminal", job["assignment"], status=receipt["status"], source=source, native_at=None,
+                evidence_file=str(files["receipt"]), failure_kind=receipt["failure_kind"],
+                work_started=receipt["work_started"])
+        return None
+
+    def launch(self, action, configuration):
+        directory = self.job_directory(action["assignment"])
+        files = review_process.paths(directory)
+        if files["job"].exists():
+            return
+        review_process.prepare(directory, action, self.runtime, configuration["profile"])
+        handle = subprocess.Popen([sys.executable, "-B", review_process.__file__, str(directory)],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True)
+        self.children[str(directory)] = handle
+
+    def orphaned(self, directory):
+        handle = self.children.get(str(directory))
+        if handle is not None and handle.poll() is None:
+            return False
+        files = review_process.paths(directory)
+        return not files["receipt"].exists() and not review_process.active(directory)
+
+    def stop(self):
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        review_setup.retain(self.directory / "cancel.json", {"requested": True})
+        for directory in self.jobs():
+            if not review_process.paths(directory)["receipt"].exists():
+                review_setup.retain(review_process.paths(directory)["cancel"], {"requested": True})
+
+    def publication(self, result, configuration, facts):
+        path = self.directory / "publication.json"
+        if not path.exists():
+            final = next((row for row in result["actions"] if row["action"] == "finalize"), None)
+            if final is None:
+                return False
+            if facts is not None:
+                review_run.record(self.runtime.log, {
+                    "id": "runner-posting-start", "type": "stage", "data": {
+                        "id": "runner-publication", "name": "posting", "action": "start",
+                        "source": "Native runner publication entry"}})
+            try:
+                prepared = review_publication.prepare(self.runtime, self.directory, final, facts)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                prepared = {"skip": f"Publication preparation unavailable: {error}"}
+            review_setup.retain(path, {"final": final, **prepared})
+        publication = review_setup.read(path)
+        final = publication["final"]
+        receipt = {"outcome": "skipped", "reason": publication.get("skip")}
+        job = publication.get("job")
+        cancelled = (self.directory / "cancel.json").exists()
+        if job is not None:
+            review_run.record(self.runtime.log, {
+                "id": "runner-reserve-publication", "type": "reserve", "data": {
+                    **{key: job[key] for key in ("assignment", "role", "category", "result_file")},
+                    "required": False, "retry_of": None}})
+            directory = self.job_directory(job["assignment"])
+            files = review_process.paths(directory)
+            state = review_run.load(self.runtime.log)
+            row = state["assignments"][job["assignment"]]
+            if row["status"] == "reserved" and not files["job"].exists():
+                if cancelled:
+                    self.deliver("abandon", job["assignment"], reason="Publication cancelled before launch")
+                else:
+                    self.launch(job, configuration)
+            if files["job"].exists():
+                if cancelled:
+                    self.stop()
+                if not files["receipt"].exists() and row["terminal"] is None:
+                    records.require(not self.orphaned(directory),
+                                    "Uncertain publication inspector launch; reconcile its native evidence")
+                    return True
+                if files["receipt"].exists():
+                    self.collect(directory)
+                state = review_run.load(self.runtime.log)
+                row = state["assignments"][job["assignment"]]
+                valid = False
+                try:
+                    records.require(row["status"] == "completed" and not cancelled,
+                                    "Publication inspection failed or was cancelled")
+                    review_publication.judgment(publication)
+                    valid = True
+                    receipt = review_publication.publish(self.runtime, self.directory, publication, facts)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    receipt = {"outcome": "skipped", "reason": str(error)}
+                if row["result"] is None:
+                    review_run.record(self.runtime.log, {
+                        "id": "runner-publication-result", "type": "result", "data": {
+                            "assignment": job["assignment"], "outcome": "complete" if valid else "incomplete",
+                            "finalized": valid, "output_file": job["result_file"] if Path(job["result_file"]).exists()
+                            else None, "source": "Independent publication judgment checked against payload identity"}})
+                self.runtime.archive(review_run.load(self.runtime.log)["assignments"][job["assignment"]], result=True)
+            else:
+                receipt = {"outcome": "skipped", "reason": "Publication cancelled before launch"}
+        outcome, checks = final["outcome"], final["checks"]
+        try:
+            review_setup.verify_sources(self.runtime.setup)
+        except (OSError, ValueError, storage.LedgerError) as error:
+            outcome = "incomplete"
+            checks = self.runtime.projection("publication-source-check", {
+                "structurally_complete": False, "original_checks": checks, "source_error": str(error)})
+        review_run.record(self.runtime.log, {
+            "id": "runner-publication-verification", "type": "verification", "data": {
+                "outcome": outcome, "assembly_file": final["handback"], "checks_file": checks,
+                "source": "Unchanged finalized review; publication inspection adds no review acceptance"}})
+        receipt_path = self.directory / "posting-outcome.json"
+        review_setup.retain(receipt_path, receipt)
+        review_run.record(self.runtime.log, {
+            "id": "runner-posting", "type": "posting", "data": {
+                "outcome": "complete" if receipt["outcome"] == "posted" else (
+                    "skipped" if receipt["outcome"] == "skipped" else "failed"),
+                "receipt_file": str(receipt_path), "source": json.dumps(receipt, sort_keys=True)}})
+        if facts is not None:
+            review_run.record(self.runtime.log, {
+                "id": "runner-posting-finish", "type": "stage", "data": {
+                    "id": "runner-publication", "name": "posting", "action": "finish",
+                    "source": "Publication terminal outcome retained"}})
+        return False
+
+    def finish(self, result, *, cancelled=False):
+        runtime = review_dispatch.Dispatch(self.runtime.manifest_path)
+        if runtime.state["closed"] is not None:
+            return self.output()
+        if not any(row["action"] == "finalize" for row in result.get("actions", [])):
+            for key, row in runtime.state["assignments"].items():
+                if row["status"] == "reserved":
+                    records.require(not review_process.paths(self.job_directory(key))["job"].exists(),
+                                    "Uncertain native launch; reconcile its retained job before finalization")
+                    self.deliver("abandon", key, reason="Cancelled" if cancelled else "No executable continuation")
+                elif row["result"] is None:
+                    review_run.record(runtime.log, {"id": "runner-unavailable-" + key, "type": "result", "data": {
+                        "assignment": key, "outcome": "incomplete", "finalized": False,
+                        "output_file": row["result_file"] if Path(row["result_file"]).exists() else None,
+                        "source": "Retained terminal output cannot establish complete coverage"}})
+            diagnostics = runtime.projection("runner-incomplete", result)
+            review_run.record(runtime.log, {"id": "runner-incomplete", "type": "verification", "data": {
+                "outcome": "incomplete", "assembly_file": diagnostics, "checks_file": diagnostics,
+                "source": "Retained dispatch diagnostics; no invented findings or completion"}})
+        state = review_run.load(runtime.log)
+        if state["posting"] is None:
+            review_run.record(runtime.log, {"id": "runner-posting", "type": "posting", "data": {
+                "outcome": "skipped", "receipt_file": None,
+                "source": "Posting was not requested." if not state["posting_requested"] else
+                          "Publication requires the existing inspected-payload protocol; retained for direct continuation."}})
+        state = review_run.load(runtime.log)
+        outcome = "systemic" if state["systemic"] else (
+            "incomplete" if cancelled else state["verification"]["data"]["outcome"])
+        review_run.finalize(runtime.log, "runner-close", outcome)
+        return self.output()
+
+    def output(self):
+        runtime = review_dispatch.Dispatch(self.runtime.manifest_path)
+        value = review_report.document(runtime)
+        name = "report-" + value["identity"]
+        review_setup.retain(self.directory / (name + ".json"), value)
+        path = self.directory / (name + ".md")
+        text = review_report.render(value) + "\nCanonical report: " + str(path) + "\n"
+        if path.exists():
+            records.require(path.read_text() == text, "Canonical report changed; retain the original")
+        else:
+            storage.atomic_write(path, text.encode())
+        return {"outcome": value["outcome"], "report": str(path), "text": text}
+
+    def execute(self, configuration):
+        if review_run.load(self.runtime.log)["closed"] is not None:
+            return self.output()
+        result = None
+        previous_log = None
+        facts = review_publication.context(self.runtime, self.directory)
+        while True:
+            if (self.directory / "publication.json").exists():
+                if self.publication(None, configuration, facts):
+                    time.sleep(0.1)
+                    continue
+                final = review_setup.read(self.directory / "publication.json")["final"]
+                return self.finish({"actions": [final]})
+            changed = previous_log != Path(self.runtime.log).stat().st_mtime_ns
+            if changed:
+                state = review_run.load(self.runtime.log)
+                if state["closed"] is not None:
+                    return self.output()
+            for directory in self.jobs():
+                files = review_process.paths(directory)
+                job = review_setup.read(files["job"])
+                row = state["assignments"][job["assignment"]]
+                if row["registration"] is None and files["started"].exists():
+                    observed = review_setup.read(files["started"])
+                    records.require(observed["job"] == job["identity"], "Native start belongs to another job")
+                    self.deliver("register", job["assignment"], worker=observed["worker"], source=observed["source"])
+                    changed = True
+                if state["assignments"][job["assignment"]]["terminal"] is not None:
+                    continue
+                if review_process.paths(directory)["receipt"].exists():
+                    self.collect(directory)
+                    changed = True
+                elif self.orphaned(directory):
+                    return {"outcome": "unavailable", "job": str(directory),
+                            "reason": "Supervisor is absent without terminal evidence. Reconcile this native "
+                                      "session through DISPATCH.md; never relaunch its discovery."}
+            if changed:
+                result = review_dispatch.operate(self.runtime.manifest_path, posting=facts)
+                state = review_run.load(self.runtime.log)
+                previous_log = Path(self.runtime.log).stat().st_mtime_ns
+            cancelled = (self.directory / "cancel.json").exists()
+            if cancelled:
+                self.stop()
+            running = [path for path in self.jobs() if not review_process.paths(path)["receipt"].exists() and
+                       state["assignments"][review_setup.read(path / "job.json")["assignment"]]["terminal"] is None]
+            if not cancelled:
+                candidates = [*self.runtime.manifest["launches"], *result.get("actions", [])]
+                for action in candidates:
+                    key = action.get("assignment")
+                    if key is None or state["assignments"][key]["status"] != "reserved":
+                        continue
+                    if action.get("action") not in (None, "launch-native", "reconcile-native"):
+                        continue
+                    if any(state["assignments"][dependency]["terminal"] is None
+                           for dependency in action.get("after", [])):
+                        continue
+                    if review_process.paths(self.job_directory(key))["job"].exists():
+                        continue
+                    if configuration["concurrency"] and len(running) >= configuration["concurrency"]:
+                        break
+                    self.launch(action, configuration)
+                    running.append(self.job_directory(key))
+            if not running:
+                if not cancelled and self.publication(result, configuration, facts):
+                    continue
+                return self.finish(result, cancelled=cancelled)
+            time.sleep(0.1)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("command", choices=("run", "inspect", "cancel"))
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--host", choices=review_process.HOSTS)
+    parser.add_argument("--allow-tool", action="append", default=[])
+    parser.add_argument("--concurrency", type=int)
+    args = parser.parse_args(argv)
+    try:
+        runner = Runner(args.manifest)
+        if args.command == "inspect":
+            print(json.dumps({"jobs": [str(path) for path in runner.jobs()],
+                              "closed": runner.runtime.state["closed"]}, indent=2))
+            return 0
+        if args.command == "cancel":
+            runner.stop()
+            print(json.dumps({"cancellation_requested": True, "terminal_confirmed": False}))
+            return 0
+        runtime = runner.runtime
+        records.require(runtime.state is not None, "Runner needs existing lifecycle logging; use the direct protocol")
+        if runtime.unavailable() or not all(config.get("runner_enabled", False) for config in (
+                runtime.config, runtime.plan["request"]["review_options"]["configuration"])):
+            print(json.dumps({"enabled": False, "reason": "Runner unavailable or disabled; retain direct native dispatch."}))
+            return 0
+        records.require(review_report.enabled(runtime), "Canonical output is disabled; use direct dispatch")
+        records.require(runtime.config["report_assembly_enabled"] and records.assembly_enabled(runtime.plan["request"]),
+                        "Report assembly is disabled; use direct dispatch before launching workers")
+        runner.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(review_run.regular_fd(runner.directory / "controller.lock", os.O_CREAT | os.O_RDWR), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            configuration = runner.configuration(args.host, args.allow_tool, args.concurrency)
+            print(review_report.startup(runtime), end="", flush=True)
+            result = runner.execute(configuration)
+        print(result.get("text", json.dumps(result, indent=2)), end="\n")
+        return 0 if result["outcome"] == "complete" else 1
+    except (OSError, ValueError, TypeError, KeyError, storage.LedgerError, subprocess.SubprocessError) as error:
+        print(f"review-runner: {error}; preserve workers and evidence, then resume this manifest or use "
+              "DISPATCH.md's native reconciliation. No discovery restart.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

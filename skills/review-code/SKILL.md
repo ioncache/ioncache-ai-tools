@@ -45,9 +45,10 @@ Use [SETUP.md](SETUP.md) for a new standalone Git review. It composes the shippe
 helpers; never generate a per-run controller or inspect helper implementations
 to discover their interfaces. The caller supplies resolved scope and structured
 judgment inputs; code owns routine preparation and launch records.
-Continue with [DISPATCH.md](DISPATCH.md) for script-owned post-dispatch collection,
-assessment packets, binding and assembly. The caller still uses native tools
-for launches and completion; never generate a per-run bookkeeping controller.
+Continue with [RUNNER.md](RUNNER.md) for code-owned native CLI sessions, scheduling,
+collection, assessment, publication and canonical reporting. Use [DISPATCH.md](DISPATCH.md)
+when the runner is disabled or native execution prerequisites are unavailable.
+Never generate a per-run bookkeeping controller.
 Read detailed contracts only for the current stage or an exceptional case.
 Pinned loop/development requests retain their owning controller's setup.
 Bare invocation runs with defaults; `--help` uses OPTIONS.md without a review.

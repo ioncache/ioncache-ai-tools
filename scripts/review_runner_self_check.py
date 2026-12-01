@@ -1,0 +1,164 @@
+"""Exercise the real controller with offline native outcomes, never a real model."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+import review_assignments
+import review_options
+import review_process
+import review_publication
+import review_run
+import review_runner
+import review_setup
+from review_dispatch_self_check import Fixture
+from review_setup_self_check import source
+
+
+@pytest.fixture
+def native(monkeypatch):
+    profile = {"host": "claude", "executable": "/offline/claude", "version": "fixture",
+               "allow_tools": []}
+    monkeypatch.setattr(review_process, "profile", lambda host, allow=(): profile)
+    return profile
+
+
+def install_launch(monkeypatch, review, *, failure=None, approve=True):
+    launches = []
+
+    def launch(runner, action, configuration):
+        launches.append(action["assignment"])
+        directory = runner.job_directory(action["assignment"])
+        job = review_process.prepare(directory, action, runner.runtime, configuration["profile"])
+        if action["role"] == "category-reviewer":
+            value = review.report(action["assignment"])
+        elif action["role"] == "report-adjudicator":
+            value = {"coverage": "complete", "evidence": ["Offline assessment"], "decisions": []}
+        elif action["role"] == "publication-inspector":
+            packet = review_setup.read(action["packet"])
+            bundle = review_setup.read(packet["inputs"][0])
+            value = {"schema": 1, "input_identity": bundle["identity"], "approved": approve,
+                     "evidence": ["Offline disclosure inspection"]}
+        else:
+            packet = review_setup.read(action["packet"])
+            merge = review_setup.read(packet["inputs"][0])
+            value = {"schema": 1, "input_identity": merge["identity"], "worker": None,
+                     "outcome": "complete", "summary": "Offline reconciliation", "evidence": ["Fixture"],
+                     "decisions": []}
+        review_setup.save(Path(action["result_file"]), value)
+        review_setup.retain(directory / "receipt.json", {
+            "job": job["identity"], "worker": "observed-" + action["assignment"], "model": "fixture-model",
+            "status": "failed" if failure else "completed", "failure_kind": "runtime" if failure else None,
+            "work_started": None, "exit_code": 1 if failure else 0,
+            "started": review_run.now(), "finished": review_run.now(), "error": failure})
+
+    monkeypatch.setattr(review_runner.Runner, "launch", launch)
+    return launches
+
+
+def test_runner_finishes_and_resumes_without_another_control_model_or_launch(source, native, monkeypatch, capsys):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude", "--concurrency", "2"]) == 0
+    first = capsys.readouterr().out
+    assert len(launches) == 5 and len(set(launches)) == 5
+    assert "## Runtime" in first and "### Agents" in first and "handback:" in first
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == first
+    assert len(launches) == 5
+
+
+def test_failure_finishes_incomplete_and_preserves_original_reports(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, failure="Native process failed")
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    assert "Outcome: systemic" in capsys.readouterr().out
+    assert len(launches) == 2
+    assert all(Path(row["result_file"]).exists() for row in review.manifest["launches"])
+
+
+def test_cancel_before_dispatch_abandons_only_never_started_work(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["cancel", review.path]) == 0
+    assert '"terminal_confirmed": false' in capsys.readouterr().out
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    assert not launches
+    assert "Outcome: incomplete" in capsys.readouterr().out
+    assert all(row["status"] == "not-launched"
+               for row in review_run.load(review.manifest["run_log"])["assignments"].values())
+
+
+def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch):
+    review = Fixture(source)
+    runner = review_runner.Runner(review.path)
+    runner.directory.mkdir()
+    configuration = runner.configuration("claude")
+    action = review.manifest["launches"][0]
+    directory = runner.job_directory(action["assignment"])
+    review_process.prepare(directory, action, runner.runtime, native)
+    launches = install_launch(monkeypatch, review)
+    result = runner.execute(configuration)
+    assert result["outcome"] == "unavailable"
+    assert not launches and review_run.load(review.manifest["run_log"])["closed"] is None
+
+
+def test_opt_out_does_not_launch_and_leaves_existing_native_protocol_available(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    original = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**original(), "review-runner": False})
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert '"enabled": false' in capsys.readouterr().out
+    assert not launches
+    assert review_options.read_configuration("review-code", source)["dispatch_enabled"]
+
+
+@pytest.mark.parametrize("host", review_process.HOSTS)
+def test_native_commands_keep_prompt_as_one_argument_without_bypassing_permissions(native, host):
+    job = {"profile": {**native, "host": host}, "selection": {"model": None, "effort": None},
+           "session": "fresh-session", "root": "/source", "private": "/private/review space",
+           "prompt": "Do not execute $(touch bad)"}
+    args = review_process.command(job)
+    assert job["prompt"] in args
+    assert not {"--yolo", "--allow-all-tools", "--dangerously-skip-permissions",
+                "--dangerously-bypass-approvals-and-sandbox"}.intersection(args)
+
+
+def test_missing_terminal_event_is_not_native_success(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps({"type": "system", "subtype": "init", "session_id": "observed"}))
+    assert review_process.observations(path, "claude") == {
+        "worker": "observed", "model": None, "finished": False}
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_publication_requires_separate_identity_bound_judgment_and_never_repeats(
+        source, native, monkeypatch, capsys, approve):
+    review = Fixture(source, ["--post-comments"])
+    commit = review_publication.comments.git(source, "rev-parse", "HEAD").strip()
+    facts = {"eligible": True, "base": commit, "head": commit, "reviewed_commit": commit,
+             "merge_base": commit, "prior_threads": [], "visibility": "PUBLIC",
+             "repository": "fixture/repo", "number": 1, "url": "https://github.com/fixture/repo/pull/1"}
+    monkeypatch.setattr(review_publication, "context", lambda *args: facts)
+    monkeypatch.setattr(review_publication.comments, "context", lambda *args: facts)
+    posted = []
+
+    def post(current, bundle, approved):
+        assert current == facts
+        assert approved == review_publication.comments.bundle_identity(bundle)
+        posted.append(approved)
+        return {"outcome": "posted", "url": facts["url"] + "#pullrequestreview-1"}
+
+    monkeypatch.setattr(review_publication.comments, "post", post)
+    launches = install_launch(monkeypatch, review, approve=approve)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    state = review_run.load(review.manifest["run_log"])
+    assert len(launches) == 6 and len(posted) == int(approve)
+    assert state["posting"]["data"]["outcome"] == ("complete" if approve else "skipped")
+    assert review_runner.main(["run", review.path]) == 0
+    assert len(launches) == 6 and len(posted) == int(approve)

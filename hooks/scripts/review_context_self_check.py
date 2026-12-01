@@ -81,6 +81,27 @@ class ReviewContextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity changed"):
             review_context.resolve(self.payload, "copilot")
 
+    def test_explicit_native_root_assignment_is_isolated_without_restricting_unmarked_roots(self):
+        events = {
+            "copilot": {"type": "user.message", "data": {"content": self.prompt}},
+            "claude": {"type": "user", "message": {"content": self.prompt}},
+            "codex": {"type": "response_item", "payload": {
+                "role": "user", "content": [{"type": "input_text", "text": self.prompt}]}},
+        }
+        for harness, event in events.items():
+            with self.subTest(harness=harness):
+                self.history.write_text(json.dumps(event) + "\n")
+                payload = {"session_id": "native-" + harness, "transcript_path": str(self.history)}
+                self.assertEqual(review_context.resolve(payload, harness)["role"], "category-reviewer")
+                self.history.write_text("{}\n")
+                self.assertIsNone(review_context.resolve({**payload, "session_id": "ordinary"}, harness))
+        self.events = [events["copilot"]]
+        self.write_history()
+        denied = self.tool("write_agent", agentId=None, parentAgentId=None)
+        self.assertEqual(denied["permissionDecision"], "deny")
+        self.assertIsNone(self.tool("create", {"path": str(self.private / "result.json"),
+                                             "file_text": "{}"}, agentId=None, parentAgentId=None))
+
     def test_unmarked_launch_and_root_never_inherit_child_restriction(self):
         self.events[0]["data"]["toolRequests"][0]["arguments"]["prompt"] = "Ordinary implementation work"
         self.write_history()

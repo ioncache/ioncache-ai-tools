@@ -381,14 +381,28 @@ def test_native_assessment_failures_remain_incomplete_without_automatic_replacem
     assert Path(review.manifest["run_log"]).read_bytes() == before
 
 
-def test_pending_claim_gets_a_bounded_followup_action_not_a_replacement_reviewer(review):
+def test_pending_claim_gets_one_independent_validator_and_can_finish_without_rediscovery(review):
     job = review.finish_review("security-initial", candidate={"key": "unsettled"})
     result = review.finish_assessment(job, assessments=[
         {"key": "unsettled", "validation": "pending", "evidence": ["Missing decisive source"]}])
-    assert any(row["action"] == "claim-validation" and row["candidate_keys"] == ["unsettled"]
-               for row in result["actions"])
+    validator = next(row for row in result["actions"] if row.get("role") == "finding-validator")
+    assert validator["selection_role"] == "validator"
     assert not result["progress"]["merge_ready"]
-    assert len(review_run.load(review.manifest["run_log"])["assignments"]) == 3
+    assert len(review_run.load(review.manifest["run_log"])["assignments"]) == 4
+    review.register(validator["assignment"])
+    review.write(validator["assignment"], {
+        "coverage": "complete", "evidence": ["Independent decisive source"],
+        "decisions": [decision({"key": "unsettled", "validation": "invalid"})]})
+    result = review.terminal(validator["assignment"])
+    report = review_setup.read(result["adjudication"])["reports"][0]
+    assert report["assessments"][0]["validation"] == "invalid"
+    assert report["claim_validation"]["assessment"]["assessments"][0]["validation"] == "pending"
+    result = review.finish_assessment(review.finish_review("correctness-initial"))
+    assert result["progress"]["merge_ready"], result
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "complete"
+    assert len([row for row in review_run.load(review.manifest["run_log"])["assignments"].values()
+                if row["role"] == "category-reviewer"]) == 2
 
 
 def test_syntax_recovery_toggle_reevaluates_unprocessed_output_and_preserves_receipts(review, monkeypatch):

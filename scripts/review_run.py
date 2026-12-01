@@ -18,7 +18,7 @@ from review_assignments import derive_packet, digest, require, strings, text, ve
 
 
 ROLES = ("coordinator", "category-reviewer", "report-adjudicator",
-         "finding-validator", "merge-adjudicator")
+         "finding-validator", "merge-adjudicator", "publication-inspector")
 TERMINAL = ("completed", "failed", "cancelled", "not-launched")
 STAGES = ("setup", "adjudication", "final_merge", "posting")
 MAX_BYTES = 64 * 1024 * 1024

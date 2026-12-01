@@ -77,7 +77,9 @@ adjudication and terminal collection; otherwise use flat mode when supported.
 Record the actual native cancellation mechanism, or its absence and consequence.
 If the user's required stopping guarantee is unavailable, do not launch the
 affected workers. Missing independent delegation is not permission for inline
-review or an external CLI runner. Check worker access to assigned private paths.
+review or an improvised runner. The shipped RUNNER.md path uses fresh native CLI
+sessions only when their actual access and lifecycle capabilities are established.
+Check worker access to assigned private paths.
 
 Honor explicit model/effort choices. With effective automatic selection, make
 one bounded evidence-backed choice under host restrictions; defaults require an
@@ -106,6 +108,11 @@ parameters without inventing overrides. Respect each record's `after` dependenci
 for `sweep-first`; otherwise submit independent assignments concurrently within
 actual host limits. A nested coordinator owns the same manifest, not another
 roster. Do not also launch its workers from the parent.
+
+With `review-runner` enabled and native prerequisites established, continue with
+[RUNNER.md](RUNNER.md). It displays startup, executes the manifest and prints the
+canonical final report; do not also launch workers or duplicate its startup text.
+The remaining instructions describe direct native dispatch.
 
 With `review-canonical-output` enabled, display the generated startup text:
 

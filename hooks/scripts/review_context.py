@@ -11,7 +11,7 @@ import tempfile
 from question_history import history_tail
 
 MARKER = "IONCACHE_REVIEW_ASSIGNMENT="
-ROLES = {"category-reviewer", "report-adjudicator", "finding-validator", "merge-adjudicator"}
+ROLES = {"category-reviewer", "report-adjudicator", "finding-validator", "merge-adjudicator", "publication-inspector"}
 
 
 def identity(value):
@@ -24,8 +24,12 @@ def native_identity(data, harness=None):
     harness = harness or data.get("_ioncache_harness", "claude")
     session = data.get("sessionId") or data.get("session_id")
     agent = data.get("agentId") or data.get("agent_id")
-    if not session or not agent:
+    if not session:
         return None
+    if not agent:
+        if data.get("parentAgentId") or data.get("parent_agent_id"):
+            return None
+        agent = "root"
     if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
                for value in (session, agent)):
         raise ValueError("invalid native review identity")
@@ -79,6 +83,13 @@ def packet_context(binding):
 
 
 def copilot_assignment(events, native):
+    if native[2] == "root":
+        for event in events:
+            if event.get("type") == "user.message" and not event.get("agentId"):
+                value = descriptor(event.get("data", {}).get("content"))
+                if value is not None:
+                    return value
+        return None
     start = next((event for event in reversed(events)
                   if event.get("type") == "subagent.started" and event.get("agentId") == native[2]), None)
     if start is None:
@@ -96,7 +107,8 @@ def copilot_assignment(events, native):
 def transcript_assignment(events, native):
     for event in events:
         if native[0] == "claude":
-            if event.get("agentId") != native[2] or event.get("type") != "user":
+            expected = None if native[2] == "root" else native[2]
+            if event.get("agentId") != expected or event.get("type") != "user":
                 continue
             message = event.get("message", {})
             content = message.get("content")

@@ -111,7 +111,7 @@ another worker on a guess.
 
 Use the exact initial `result_file` from the pinned roster, not the example placeholder.
 Canonical roles are `coordinator`, `category-reviewer`, `report-adjudicator`,
-`finding-validator`, and `merge-adjudicator`. Assembly and timing are code,
+`finding-validator`, `merge-adjudicator`, and `publication-inspector`. Assembly and timing are code,
 never agent roles. Non-review assignments may use a category or null, but must
 have `retry_of: null` and distinct assignment/output identities.
 Register dispatched child workers, including nested coordinators. The root

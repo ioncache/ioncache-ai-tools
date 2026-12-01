@@ -2,12 +2,14 @@
 """Collect native review events and prepare next actions without launching workers."""
 
 import argparse
+import copy
 import json
 from pathlib import Path
 import sys
 
 import report_json
 import review_assembly
+import review_assessment
 import review_compare
 import review_assignments as assignments
 import review_ledger as storage
@@ -23,6 +25,7 @@ EVENTS = {"register", "work-started", "terminal", "usage", "abandon"}
 ARCHIVE_ROLES = {
     "category-reviewer": "reviewer", "report-adjudicator": "adjudicator",
     "merge-adjudicator": "adjudicator", "finding-validator": "validator", "coordinator": "coordinator",
+    "publication-inspector": "validator",
 }
 
 
@@ -248,12 +251,13 @@ class Dispatch:
                     review_setup.read(job["packet"]), attempt, report, row["worker"])
                 receipt = assignments.seal({"bound": bound, "json_repairs": repairs, "sha256": identity})
                 review_setup.retain(receipt_path, receipt)
-            complete = review_progress.checked_assessment(bound, attempt) and row["status"] == "completed"
+            review_progress.checked_assessment(bound, attempt)
+            complete = bound["coverage"] == "complete" and row["status"] == "completed"
             outcome = ("complete" if complete else "incomplete") if row["status"] == "completed" else row["status"]
             self.process_result(row, outcome, complete, True)
             self.archive(row, result=True)
             if row["status"] == "completed":
-                return bound
+                return self.validate_claims(attempt, bound)
             self.recover(row, "Native assessment failed or was cancelled; preserve its partial evidence")
         except FileNotFoundError as error:
             if row["status"] in ("failed", "cancelled"):
@@ -264,13 +268,65 @@ class Dispatch:
             self.recover(row, error)
         return None
 
+    def validate_claims(self, attempt, report):
+        pending = [row["key"] for row in report["assessments"] if row["validation"] == "pending"]
+        if not pending:
+            return report
+        subset = copy.deepcopy(attempt)
+        subset["result"]["candidates"] = [
+            row for row in subset["result"]["candidates"] if row["key"] in pending]
+        original_job = review_setup.read(
+            self.path("job", "report-adjudicator-" + assignments.digest(attempt["id"])))
+        inputs = {
+            "attempt": subset, "assessment": report, "keys": pending,
+            "contract": (
+                "Validate only the named pending claims independently against source. Return coverage, evidence "
+                "and decisions using the decision contract below, one per named key. Do not review the category "
+                "again or change other assessments. Unavailable evidence may remain pending. The controller "
+                "preserves the original report coverage and binds your actual native identity."),
+            "decision_contract": review_setup.read(original_job["packet"])[
+                "instruction_set"]["output_contract"],
+        }
+        source = self.retain("validation-input", report, inputs)
+        key = {"attempt": attempt["id"], "assessment": assignments.digest(report)}
+        assignment = "finding-validator-" + assignments.digest(key)
+        created = not self.path("job", assignment).exists()
+        job = self.job("finding-validator", key, [source], category=attempt["packet"]["review_type"])
+        self.launch_action(job, created=created)
+        row = self.state["assignments"][job["assignment"]]
+        if row["terminal"] is None:
+            return report
+        try:
+            if row["status"] != "completed":
+                self.process_result(row, row["status"], False, Path(row["result_file"]).exists())
+                return report
+            draft, repairs, identity = self.original(row)
+            expanded = review_assessment.expand(subset, draft) if self.plan.get("decision_contract") == 1 else draft
+            review_progress.checked_assessment(
+                {**expanded, **review_progress.assessment_binding(subset)}, subset, require_coverage=False)
+            judgments = {item["key"]: item for item in expanded["assessments"]}
+            settled = all(item["validation"] != "pending" for item in judgments.values())
+            bound = {**copy.deepcopy(report), "assessments": [
+                judgments.get(item["key"], item) for item in report["assessments"]],
+                "claim_validation": {"worker": row["worker"], "packet_identity": job["packet_identity"],
+                                     "original_assessment": assignments.digest(report),
+                                     "assessment": report,
+                                     "result_identity": identity, "json_repairs": repairs}}
+            receipt = self.retain("validation", bound, bound)
+            self.process_result(row, "complete" if settled else "incomplete", settled, True)
+            self.archive(row, result=True)
+            return review_setup.read(receipt)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.recover(row, error)
+            return report
+
     def launch_action(self, job, *, created):
         row = self.state["assignments"][job["assignment"]]
         if row["status"] == "reserved":
             self.actions.append({
                 **{key: job[key] for key in ("assignment", "role", "category", "packet", "result_file", "prompt")},
                 "action": "launch-native" if created else "reconcile-native",
-                "selection_role": "lead",
+                "selection_role": "validator" if job["role"] == "finding-validator" else "lead",
                 "recovery": "Use native dispatch only. A retained reservation is not permission to relaunch.",
             })
 
@@ -429,13 +485,6 @@ class Dispatch:
                 self.recover(row, error)
         handoff, adjudication = self.project_handoff(attempts, reports)
         progress = review_progress.progress(self.plan, handoff, adjudication)
-        for report in reports:
-            pending = [row["key"] for row in report["assessments"] if row["validation"] == "pending"]
-            if pending:
-                self.actions.append({"action": "claim-validation", "attempt": report["attempt"],
-                                     "candidate_keys": pending,
-                                     "reason": "Use the existing bounded finding-validation protocol. "
-                                               "Do not repeat discovery or overwrite this assessment."})
         try:
             merge_input = self.prepare_merge(handoff, adjudication, progress, posting)
         except (OSError, ValueError, KeyError, TypeError, storage.LedgerError) as error:

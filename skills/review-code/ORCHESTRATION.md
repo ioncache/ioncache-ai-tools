@@ -20,10 +20,12 @@ exceptions. Only a surrounding workflow may authorize fixes after the handback.
 | Report adjudicator | Independently assess one returned report's coverage and candidates as it arrives. |
 | Finding validator | Resolve specifically assigned new claims, contradictions or evidence gaps. |
 | Merge adjudicator | Reconcile assessed reports and supply final judgments and necessary field changes. |
+| Publication inspector | Check the complete prepared public payload and fallback for disclosure and unsupported claims; never publish or change them. |
 | Report assembler | Code that applies explicit judgments and renders findings, not an agent. |
 | Timing renderer | Code that renders the closed run log, not an agent. |
 
-For standalone runs, [DISPATCH.md](DISPATCH.md) composes the coordinator's
+For standalone runs, [RUNNER.md](RUNNER.md) owns native sessions and lifecycle
+mechanics in code. The direct [DISPATCH.md](DISPATCH.md) fallback composes the coordinator's
 routine collection, record checks, assessment packets and assembly in Python.
 It returns native launch actions, not a new controller agent or an external
 worker runner. Direct protocols below remain available for exceptional cases.
@@ -57,7 +59,9 @@ A script owns scheduling and mechanical record checks, not semantic judgments.
 All reviewers use fresh contexts separate from implementation and from
 other review tasks. An approved controller may invoke this contract, but
 this skill does not authorize building
-or launching an external runner to bypass missing native capabilities.
+or launching an improvised external runner to bypass missing native capabilities.
+The shipped runner is a native CLI adapter, not a way around missing permissions
+or an authorization to replace failed discovery with fresh sessions.
 
 ### Pre-launch readiness
 

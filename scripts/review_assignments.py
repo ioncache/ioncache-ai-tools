@@ -385,6 +385,8 @@ def prepare(request, previous=None):
     partial_consolidation_enabled(request)
     if assembly_enabled(request):
         names.add("ASSEMBLY.md")
+    if request["review_options"].get("effective_post_comments"):
+        names.add("POSTING.md")
     resources = (copy.deepcopy(previous["policy_resources"]) if previous is not None else
                  {name: resource(name) for name in sorted(names)})
     require(names <= resources.keys(),
@@ -920,7 +922,7 @@ def read_json(path):
 
 def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None):
     verify_plan(plan)
-    require(role in ("report-adjudicator", "finding-validator", "merge-adjudicator"),
+    require(role in ("report-adjudicator", "finding-validator", "merge-adjudicator", "publication-inspector"),
             "Assessment packets require one assessment role")
     strings(inputs, "Assessment input paths")
     require(inputs and all(Path(path).is_absolute() for path in inputs),
@@ -941,9 +943,18 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         names.insert(1, "IO.md")
     if role == "merge-adjudicator" and assembly_enabled(plan["request"]):
         names.append("ASSEMBLY.md")
+    if role == "publication-inspector":
+        names = ["PRINCIPLES.md", "POSTING.md"]
     require(set(names) <= plan["policy_resources"].keys(),
             "Saved plan lacks frozen assessment resources; retain its original assessment contract")
     contracts = {
+        "publication-inspector": (
+            "Inspect the complete supplied payload and fallback against the original assessed evidence, "
+            "checking secrets, credentials, personal data, private paths and unsupported claims. "
+            "Do not post, edit findings, change payloads or repeat discovery. Return exactly schema: 1, "
+            "input_identity (the supplied bundle identity), approved (boolean), and evidence "
+            "(nonempty text list explaining approval or refusal). This is one publication judgment, "
+            "not a new code review. The controller alone publishes approved unchanged bytes."),
         "report-adjudicator": (
             "Write one JSON object with attempt, worker, packet_identity, result_identity, coverage, "
             "evidence and assessments. Copy attempt, packet_identity and result_identity only. "
@@ -1052,7 +1063,8 @@ def execution_instructions(role="category-reviewer"):
 def launch_prompt(path, role, *, compact=False):
     packet = read_json(path)
     verify_identity(packet)
-    require(role in ("category-reviewer", "report-adjudicator", "finding-validator", "merge-adjudicator"),
+    require(role in ("category-reviewer", "report-adjudicator", "finding-validator", "merge-adjudicator",
+                     "publication-inspector"),
             "Unknown review role")
     require(packet.get("role", "category-reviewer") == role,
             "Launch role differs from its single-purpose packet")
