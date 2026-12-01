@@ -23,16 +23,23 @@ def enabled(runtime):
 def startup(runtime):
     request = runtime.plan["request"]
     options = request["review_options"]
+    rows = [
+        ("Target", request["target"]),
+        ("Base", request["base"]),
+        ("Snapshot", request["snapshot"]),
+        ("Files", len(request["files"])),
+        ("Required categories", len(runtime.plan["required"])),
+        ("Checks", options.get("effective_checks", options.get("checks", "unavailable"))),
+        ("Run details", "enabled" if options.get("run_details") else "disabled"),
+    ]
+    lines = ["# Review started", "", "| Field | Value |", "| --- | --- |"]
+    for label, value in rows:
+        cell = " ".join(str(value).splitlines()).replace("\\", "\\\\").replace("|", "\\|")
+        lines.append(f"| {label} | {cell} |")
     return "\n".join([
-        "# Review started", "",
-        f"Target: {request['target']}",
-        f"Base: {request['base']}",
-        f"Snapshot: {request['snapshot']}",
-        f"Scope: {len(request['files'])} files; {len(runtime.plan['required'])} required categories.",
-        f"Checks: {options.get('effective_checks', options.get('checks', 'unavailable'))}",
-        f"Run details: {'enabled' if options.get('run_details') else 'disabled'}",
-        "Selection: " + runtime.manifest["selection"]["disclosure"],
-        "Manifest: " + str(runtime.manifest_path),
+        *lines, "", "**Selection**", "",
+        runtime.manifest["selection"]["disclosure"],
+        "", "**Manifest**", "", str(runtime.manifest_path),
     ]) + "\n"
 
 

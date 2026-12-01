@@ -46,15 +46,35 @@ def test_complete_report_is_repeatable_and_keeps_all_required_sections(source, d
         assert "Incomplete coverage" in first
 
 
-def test_startup_is_generated_from_frozen_scope_and_display_choices(source):
-    review = Fixture(source, ["--checks", "source", "--run-details"])
+@pytest.mark.parametrize("details", [True, False])
+def test_startup_is_generated_from_frozen_scope_and_display_choices(source, details):
+    review = Fixture(source, ["--checks", "source", *(["--run-details"] if details else [])])
     runtime = review_dispatch.Dispatch(review.path)
     value = review_report.startup(runtime)
-    assert "Scope: 1 files; 2 required categories." in value
-    assert "Checks: source\nRun details: enabled" in value
+    request = runtime.plan["request"]
+    table, remainder = value.split("\n\n**Selection**\n\n", 1)
+    assert table.splitlines() == [
+        "# Review started", "", "| Field | Value |", "| --- | --- |",
+        "| Target | fixture |",
+        f"| Base | {request['base']} |",
+        f"| Snapshot | {request['snapshot']} |",
+        "| Files | 1 |", "| Required categories | 2 |", "| Checks | source |",
+        f"| Run details | {'enabled' if details else 'disabled'} |",
+    ]
+    assert remainder == (runtime.manifest["selection"]["disclosure"] +
+                         "\n\n**Manifest**\n\n" + str(runtime.manifest_path) + "\n")
     assert value == review_report.startup(runtime)
     with pytest.raises(ValueError, match="not finalized"):
         review_report.document(runtime)
+
+
+def test_startup_table_escapes_cell_boundaries_without_shortening_identifiers(source):
+    runtime = review_dispatch.Dispatch(Fixture(source).path)
+    runtime.plan["request"]["target"] = "pr:97 | branch\\name\r\ncontinued"
+    value = review_report.startup(runtime)
+    assert "| Target | pr:97 \\| branch\\\\name continued |" in value
+    assert f"| Base | {runtime.plan['request']['base']} |" in value
+    assert f"| Snapshot | {runtime.plan['request']['snapshot']} |" in value
 
 
 def test_changed_final_artifact_cannot_be_rendered_as_verified(source):
