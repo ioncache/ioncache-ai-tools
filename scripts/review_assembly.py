@@ -171,6 +171,8 @@ def checked_fields(item, *, complete, posting):
                     type(item.get("introduced")) is bool and type(item.get("sensitive")) is bool,
                     "Missing basis, introduction or disclosure judgment")
     records.require(isinstance(item.get("locations"), list), "Missing finding locations")
+    for value in item["locations"]:
+        location(value)
     for field in ("next_step", "done_when"):
         records.require(field in item, f"Missing {field}; retain null when the judge cannot establish it")
         records.require(item[field] is None or isinstance(item[field], str), f"{field} must be text or null")
@@ -288,9 +290,23 @@ def checked_handback(value):
 
 def location(value):
     if not isinstance(value, dict):
-        return str(value)
-    line = value.get("start_line", value.get("line"))
-    return str(value.get("path", "unknown")) + (f":{line}" if line is not None else "")
+        return records.text(value, "Finding location")
+    fields = {}
+    for name, aliases in (("path", ("path", "file")), ("start", ("start_line", "start", "line")),
+                          ("end", ("end_line", "end"))):
+        supplied = [value[key] for key in aliases if value.get(key) is not None]
+        records.require(not supplied or all(item == supplied[0] for item in supplied),
+                        f"Conflicting finding location {name}; correct the original record")
+        if name != "path":
+            records.require(all(type(item) is int and item > 0 for item in supplied),
+                            "Finding location lines must be positive integers")
+        fields[name] = supplied[0] if supplied else None
+    path = records.text(fields["path"], "Finding location path")
+    start, end = fields["start"], fields["end"]
+    records.require(end is None or start is not None and end >= start,
+                    "Finding location range needs an ordered start and end")
+    return path + (f":{start}" if start is not None else "") + (
+        f"-{end}" if end is not None and end != start else "")
 
 
 def render(handback, *, minimum="Low", known=True, outcome=None):

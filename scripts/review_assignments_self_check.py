@@ -1954,6 +1954,49 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unfinished"):
             review_assembly.prepare(plan, handoff, state["reports"])
 
+    def test_assembly_preserves_observed_location_variants_and_ranges(self):
+        plan, handoff, state, _, judgment = self.assembly_fixture()
+        item = next(report["assessments"][0] for report in state["reports"] if report["assessments"])
+        for location in (
+            {"file": "producer.py", "start": 4, "end": 8},
+            {"file": "producer.py", "start_line": 4, "end_line": 8},
+            {"path": "producer.py", "start": 4, "end": 8},
+            {"path": "producer.py", "line": 4, "end_line": 8},
+            "producer.py:4-8",
+        ):
+            with self.subTest(location=location):
+                item["locations"] = [location]
+                manifest = review_assembly.prepare(plan, handoff, state["reports"])
+                judgment["input_identity"] = manifest["identity"]
+                output = review_assembly.assemble(manifest, judgment)
+                output["attempts"] = handoff["attempts"]
+                rendered = review_assembly.render(output)
+                self.assertIn("| producer.py:4-8 |", rendered)
+                self.assertIn("- Locations: producer.py:4-8", rendered)
+                self.assertNotIn("unknown", rendered)
+                self.assertEqual(item["locations"], [location])
+
+    def test_assembly_requires_repair_for_missing_or_conflicting_location_evidence(self):
+        plan, handoff, state, _, judgment = self.assembly_fixture()
+        item = next(report["assessments"][0] for report in state["reports"] if report["assessments"])
+        for location in (
+            {"start": 4},
+            {"path": "", "start": 4},
+            {"path": "one.py", "file": "other.py"},
+            {"path": "one.py", "start": 4, "end": 2},
+            {"path": "one.py", "start": True},
+            {"path": "one.py", "start": 4, "start_line": 5},
+        ):
+            with self.subTest(location=location), self.assertRaisesRegex(ValueError, "location"):
+                item["locations"] = [location]
+                manifest = review_assembly.prepare(plan, handoff, state["reports"])
+                judgment["input_identity"] = manifest["identity"]
+                review_assembly.assemble(manifest, judgment)
+        item["locations"] = [{"path": "one.py", "start_line": 4, "end_line": 8}]
+        manifest = review_assembly.prepare(plan, handoff, state["reports"])
+        judgment["input_identity"] = manifest["identity"]
+        self.assertEqual(review_assembly.assemble(manifest, judgment)["outcome"], "complete")
+
     def test_assembly_copies_records_and_applies_only_explicit_judgments(self):
         plan, handoff, state, manifest, judgment = self.assembly_fixture()
         originals = copy.deepcopy((handoff, state, manifest, judgment))

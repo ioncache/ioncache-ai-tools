@@ -275,7 +275,11 @@ or uncertain material assessment even with `report_action: None`, also has:
 - `introduced`: `false` when the issue predates the reviewed change.
 - `done_when`: the test or check that shows the correction worked, or `null`
   when none is identified.
-- `locations`: every affected `path:line`, plus affected callers or documentation.
+- `locations`: every affected `path:line` or `path:start-end`, plus affected
+  callers or documentation. Structured records use `path`, optional `start_line`
+  and `end_line`; the renderer also preserves observed `file`, `start`, `end`
+  and `line` aliases. Conflicting aliases, missing paths and invalid ranges need
+  correction, not an `unknown` placeholder. Original records remain unchanged.
 - `sensitive`: whether public disclosure could expose an exploitable weakness
   or personal data. Missing disclosure assessment is not clearance to publish.
 - `public`: a separately disclosure-reviewed presentation with nonempty `title`,
