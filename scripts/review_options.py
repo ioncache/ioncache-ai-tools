@@ -25,7 +25,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
-                        "review-setup")
+                        "review-setup", "review-dispatch")
 
 
 class PostingConflict(ValueError):
@@ -260,6 +260,9 @@ def read_configuration(skill, project=None):
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
         "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
         "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
+        "dispatch_enabled": "review-dispatch" in catalog and "review-dispatch" not in disabled,
+        "report_json_recovery_enabled": "review-report-json-recovery" in catalog and
+        "review-report-json-recovery" not in disabled,
         "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,
         "review_features": {name: name not in disabled for name in catalog
                             if name.startswith("review-") and name not in NON_CATEGORY_FEATURES},

@@ -1,0 +1,19 @@
+{
+  "description": "Sanitized regression shapes observed in earlier review trials; synthetic source paths and identities, not native execution evidence.",
+  "format_recovery": {
+    "selection": "Native model identity was not exposed.",
+    "limitations": {"source": "fixture requirement", "detail": "Retain the complete explanation."},
+    "reference_sources": {"path": "fixture-design.md", "role": "approved requirements"}
+  },
+  "copied_reviewer_identity": {
+    "worker": "source-reviewer",
+    "coverage": "complete",
+    "evidence": ["The original report and its supporting sources were assessed."],
+    "assessments": []
+  },
+  "missing_required_read": {
+    "files": ["app.txt"],
+    "read_log": [],
+    "isolation": "uncontaminated"
+  }
+}

@@ -23,6 +23,11 @@ exceptions. Only a surrounding workflow may authorize fixes after the handback.
 | Report assembler | Code that applies explicit judgments and renders findings, not an agent. |
 | Timing renderer | Code that renders the closed run log, not an agent. |
 
+For standalone runs, [DISPATCH.md](DISPATCH.md) composes the coordinator's
+routine collection, record checks, assessment packets and assembly in Python.
+It returns native launch actions, not a new controller agent or an external
+worker runner. Direct protocols below remain available for exceptional cases.
+
 Serialized legacy `specialist`/`coordinator` finding origins and `adjudicator`
 identity records remain compatibility fields, not extra roles.
 Use [RUN.md](RUN.md)'s canonical role IDs for new lifecycle records.
@@ -136,11 +141,13 @@ evidence and assessment policy. Do not wait for other discovery outcomes.
 Queue these single-purpose assignments under actual host concurrency limits;
 never invent a cap or exceed an approved dispatch allowance.
 For new phases, create the assessment packet with the exact original `--attempt`.
-After collection, use PACKETS.md's `bind-assessment` command and the observed
+DISPATCH.md does this automatically for normal standalone handoffs.
+After collection, it uses PACKETS.md's `bind-assessment` operation and the observed
 native adjudicator identity. Select its bound copy while preserving the original
 leaf output. Do not have a model copy the source reviewer's identity into its own
 worker field or hand-assemble a competing binding.
-Use PACKETS.md's incremental records and readiness command. Once all active
+Direct callers use the same commands and contracts.
+Use the helper's progress projection or PACKETS.md's readiness command. Once all active
 reports have independent assessments, launch a fresh merge adjudicator with
 the prepared assessments and original-report references. Its task is cross-report
 reconciliation, not another bulk-read coverage audit. Integration is evidence to assess, not
@@ -231,7 +238,8 @@ contradictions, or evidence gaps under the role below. Do not repeat every
 completed specialist investigation. Only the review/fix owner records loop
 events; a surrounding controller retains references, not a second competing review history.
 Workers own only their assigned reports.
-Persist and check the final PACKETS.md handoff after adjudication and required
+DISPATCH.md persists and checks the final handoff on its normal assembly path.
+Direct callers must persist and check the final PACKETS.md handoff after adjudication and required
 validation, including their observed identities or explicit nulls. A successful
 earlier category check is not the final check. If record completion is blocked,
 use an allowed new caller-owned handoff file or return incomplete; do not turn

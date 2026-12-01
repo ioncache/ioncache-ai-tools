@@ -46,6 +46,7 @@
     "review-research-cache": true,
     "review-run-log": true,
     "review-setup": true,
+    "review-dispatch": true,
     "review-security": true,
     "review-targeted-checks": true,
     "review-test-coverage": true,

@@ -250,6 +250,24 @@ def verify_receipt(plan, handoff, reports, merge):
     records.require(merge == expected, "Assembled report changed; rebuild from retained inputs and decisions")
 
 
+def consolidate(plan, handoff, state, judgment, *, posting=None, supplemental=None):
+    status = review_progress.progress(plan, handoff, {**state, "merge": None})
+    records.require(status["merge_ready"], "Collect complete independent assessments before final judgment")
+    extra = [] if supplemental is None else supplemental
+    manifest = prepare(plan, handoff, state["reports"], posting=posting, supplemental=extra)
+    value = assemble(manifest, judgment)
+    value.update(phase_id=plan["phase_id"], attempts=copy.deepcopy(handoff["attempts"]) +
+                 [copy.deepcopy(item["attempt"]) for item in extra],
+                 post_sensitive=plan["request"]["review_options"].get("post_sensitive", "private"))
+    if extra:
+        value["merge"]["assembly"]["supplemental"] = extra
+    value["adjudication"] = {**copy.deepcopy(state), "merge": copy.deepcopy(value["merge"])}
+    value["request"] = copy.deepcopy(plan["request"])
+    value["ids"] = review_findings.assign(value["attempts"], [
+        item for item in value["assessments"] if item["validation"] != "pending"])["ids"]
+    return value
+
+
 def checked_handback(value):
     records.require(isinstance(value, dict), "Handback must be an object")
     merge = value.get("merge", {})
@@ -386,18 +404,11 @@ def main(argv=None):
             posting = records.read_json(args.posting) if args.posting else None
             if posting is not None:
                 posting = {key: posting[key] for key in ("base", "reviewed_commit", "merge_base", "prior_threads")}
-            value = prepare(plan, handoff, state["reports"], posting=posting, supplemental=extra)
             if args.command == "assemble":
-                value = assemble(value, records.read_json(args.judgment))
-                value.update(phase_id=plan["phase_id"], attempts=copy.deepcopy(handoff["attempts"]) +
-                             [copy.deepcopy(item["attempt"]) for item in extra],
-                             post_sensitive=plan["request"]["review_options"].get("post_sensitive", "private"))
-                if extra:
-                    value["merge"]["assembly"]["supplemental"] = extra
-                value["adjudication"] = {**copy.deepcopy(state), "merge": copy.deepcopy(value["merge"])}
-                value["request"] = copy.deepcopy(plan["request"])
-                value["ids"] = review_findings.assign(value["attempts"], [
-                    item for item in value["assessments"] if item["validation"] != "pending"])["ids"]
+                value = consolidate(plan, handoff, state, records.read_json(args.judgment),
+                                    posting=posting, supplemental=extra)
+            else:
+                value = prepare(plan, handoff, state["reports"], posting=posting, supplemental=extra)
         print(json.dumps(value, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError) as error:

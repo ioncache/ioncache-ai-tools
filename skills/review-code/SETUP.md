@@ -112,17 +112,17 @@ fresh native worker, using the internal `review-worker` profile when supported.
 The short prompt points to frozen execution instructions in its packet; it does
 not remove continuation, isolation, source accounting or the final record check.
 No category catalog, implementation transcript or other purpose's rules are sent.
-Record native registration and terminal results through RUN.md and RECORDS.md.
+Continue through [DISPATCH.md](DISPATCH.md) for native registration, completion,
+report checking, independent-assessment packets and merge assembly. The helper
+returns next actions; the caller dispatches them through native tools.
 Reservations are not evidence of dispatch. No helper call launches a model.
-
-On each native completion, read PACKETS.md's report-check and incremental
-assessment instructions. Launch the independent report adjudicator immediately,
-subject to actual native capacity; only final reconciliation waits for all
-reports. Load ASSEMBLY.md at merge time and POSTING.md when posting is requested.
-Use RUN.md for lifecycle changes and finalization, not to reconstruct setup.
+Only final reconciliation waits for all independently assessed reports.
+Read PACKETS.md or ASSEMBLY.md for exceptional handoffs and recovery, POSTING.md
+for requested publication, and RUN.md for terminal cleanup and log closure.
 Do not bulk-read the complete coordinator catalog before initial dispatch.
-After adjudication, execute the manifest's `final_source_check` argv instead of
-a separate fingerprint command. It verifies both the worktree and any retained
+The dispatch helper runs the final source check during assembly. On the direct
+fallback path, execute the manifest's `final_source_check` argv instead of a
+separate fingerprint command. It verifies both the worktree and retained
 deletion/link inputs. Changed or unavailable inputs leave coverage incomplete.
 
 ## Resume and failure

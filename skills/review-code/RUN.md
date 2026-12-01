@@ -10,6 +10,9 @@ or attempt name must not reset retry policy inside that run.
 SETUP.md initializes the log and reserves the initial roster. Reuse that log and
 record actual native registrations and outcomes here; do not reserve a second
 roster. Its start time is the observed helper entry, not earlier target resolution.
+DISPATCH.md records native events and composes routine standalone result
+collection and verification. Use this direct interface for exceptional recovery,
+posting records, terminal cleanup and closure; do not duplicate its collected events.
 
 Use the installed plugin's absolute script path. `LOG`, `PLAN`, event files and
 retained evidence below are absolute paths. Create private storage outside the

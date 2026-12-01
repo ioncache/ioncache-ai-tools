@@ -45,6 +45,9 @@ Use [SETUP.md](SETUP.md) for a new standalone Git review. It composes the shippe
 helpers; never generate a per-run controller or inspect helper implementations
 to discover their interfaces. The caller supplies resolved scope and structured
 judgment inputs; code owns routine preparation and launch records.
+Continue with [DISPATCH.md](DISPATCH.md) for script-owned post-dispatch collection,
+assessment packets, binding and assembly. The caller still uses native tools
+for launches and completion; never generate a per-run bookkeeping controller.
 Read detailed contracts only for the current stage or an exceptional case.
 Pinned loop/development requests retain their owning controller's setup.
 Bare invocation runs with defaults; `--help` uses OPTIONS.md without a review.
@@ -120,8 +123,8 @@ pass records as separate contexts. This applies to full and focused reviews.
 
 The helper freezes the category inventory and purpose-specific policy
 into packets; the coordinator need not read the full catalog
-to reproduce them. Load [PACKETS.md](PACKETS.md) when processing returned reports
-or preparing an exceptional scope, not to hand-build routine setup.
+to reproduce them. Load [PACKETS.md](PACKETS.md) for exceptional scopes, direct
+handoffs and recovery, not to hand-build routine setup or collection.
 The assessment workers receive frozen assessment policy; use
 [ASSESSMENT.md](ASSESSMENT.md) for human-report questions. Establish the standards inventory
 before allocating passes. Apply the actionability policy to recommendations
@@ -188,10 +191,11 @@ text rather than target content, and reject submodules and special files.
 Non-Git or required excluded inputs need an explicit alternative identity
 and coverage limitation; never present them as protected by this fingerprint.
 
-Check each returned report with `check-report` immediately. In the default
+DISPATCH.md calls `check-report` for each returned report immediately. In the default
 incremental mode, launch its independent adjudicator while other category
-workers continue; only cross-report merging waits. Follow PACKETS.md's
-incremental record and final-check protocol. Do not add a full validator pass
+workers continue; only cross-report merging waits. The helper composes PACKETS.md's
+incremental record and final-check protocol; direct callers use it unchanged.
+Do not add a full validator pass
 after successful independent adjudication.
 With the default report-assembly setting, follow [ASSEMBLY.md](ASSEMBLY.md):
 the merge adjudicator returns decisions and necessary corrections; the helper copies
