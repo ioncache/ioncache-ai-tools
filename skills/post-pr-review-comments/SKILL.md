@@ -285,10 +285,12 @@ because an unchanged, ready draft is now being posted. Still refresh the posting
 target and any evidence affected by intervening changes.
 
 Keep the existing three-round limit per comment unless the human sets another
-finite limit; revisions or replacement readers do not reset it. At a read or
-round limit, or when a required reader or evidence is unavailable, keep affected
-comments unposted, report the gap, and continue other authorised work. Limits
-never make a failed check pass. Do not silently drop a comment or delete it:
+finite limit; revisions or replacement readers do not reset it. A check that
+succeeds on the last permitted read or round remains valid. At a limit, keep
+comments unposted only if a required check remains incomplete or failed.
+Also withhold comments when a required reader or evidence is unavailable.
+Report any gap and continue other authorised work. Limits never make a failed
+check pass. Do not silently drop a comment or delete it:
 explain a wrong finding and propose removal unless already authorised.
 
 Before presentation, read the final comments together for clarity and repetition,
