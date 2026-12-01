@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 
 import development_manifest as plan
 import development_models as models
@@ -24,7 +25,8 @@ CHECKED_CAPABILITIES = ("native_permissions", "audit_publication")
 REPORT_OUTCOMES = ("complete", "blocked", "waiting")
 DATA_CONTRACTS = {
     "prepare": {"base": ("text", "Actual prepared base commit"),
-                "merged_dependencies": ("text-list", "Observed merged prerequisite PR IDs; may be empty")},
+                "dependency_heads": ("commit-map", "Prerequisite PR ID to accepted published commit; "
+                                     "empty for no dependencies")},
     "implement": {},
     "review": {"ledger": ("text", "Absolute retained review ledger path"),
                "plan": ("text", "Absolute final full-phase plan path"),
@@ -54,7 +56,14 @@ def data_contract(assignment, role):
             return {"disabled": ("true", "Audit publication is disabled")}
         return {name: ("text", "Copy unchanged from the audit helper's validated receipt")
                 for name in ("stage", "code_commit", "bundle", "wiki_commit", "url", "data_url", "index_url", "pr_url")}
-    return DATA_CONTRACTS.get(role, {})
+    fields = dict(DATA_CONTRACTS.get(role, {}))
+    if role in ("draft", "ready") and assignment.get("pr_stack"):
+        fields.update(
+            base_branch=("text", "Observed PR base branch, exactly the planned predecessor branch"),
+            base_commit=("text", "Observed predecessor head, matching this PR's comparison base"),
+            stack=("stack-receipt", "Object with tool (gh-stack|branches), available (boolean), and evidence. "
+                   "Use gh-stack when available; branches is only the unavailable-tool fallback. Never merge."))
+    return fields
 
 
 def report_contract(assignment, role):
@@ -76,6 +85,31 @@ def report_contract(assignment, role):
         "waiting is for preparation prerequisites, not a completed assignment. "
         "Passing this schema is not acceptance; collection still checks effects and retained evidence.\n" +
         (review_check_contract(assignment) if role == "review" else ""))
+
+
+def stack_instructions(assignment, role):
+    if not assignment.get("pr_stack"):
+        return ""
+    if role == "prepare":
+        return (
+            "Prepare this PR from pr_stack.base_commit, targeting pr_stack.base_branch. "
+            "The predecessor is already reviewed and published; do not wait for or perform a merge. "
+            "Fetch its approved remote branch and verify its head before creating the owned worktree. "
+            "Report dependency_heads for every supplied prerequisite, including ancestors in the chain. ")
+    if role not in ("draft", "ready"):
+        return ""
+    return (
+        "Keep this PR based on pr_stack.base_branch and verify base_commit against its observed remote head. "
+        "Inspect gh stack --help and gh stack link --help. When available, use gh stack link with the "
+        "existing PR URLs in pr_stack.prs bottom-to-top order, including this PR's observed URL. "
+        "Pass the approved --remote and --base pr_stack.ultimate_target; use PR URLs, not branch arguments "
+        "that could push branches or create additional PRs. Do not pass --open, restructure an existing "
+        "stack, enable auto-merge, enqueue a merge, or run any merge command. "
+        "Read membership before and after linking; reuse existing membership after a lost reply. "
+        "Only an unavailable gh stack permits the ordinary dependent-PR-chain fallback; do not disguise "
+        "authentication, network or linking failures as tool absence. Retain the error and reconcile "
+        "existing state before retrying. Record stack.available, stack.tool (gh-stack or branches), and "
+        "stack.evidence from the actual probe and linkage; never fabricate the observation. ")
 
 
 def review_check_contract(assignment):
@@ -126,6 +160,9 @@ def acceptance_checks(value, required, *, snapshot=None):
 
 def validate_data(assignment, role, data):
     fields = data_contract(assignment, role)
+    if (role == "prepare" and "dependency_heads" not in data and "merged_dependencies" in data and
+            not assignment.get("pr_stack")):
+        fields = {"base": fields["base"], "merged_dependencies": ("text-list", "Legacy prerequisite IDs")}
     missing = [name for name in fields if name not in data]
     plan.require(not missing, f"Missing {role} data fields: {', '.join(missing)}")
     errors = []
@@ -140,6 +177,16 @@ def validate_data(assignment, role, data):
                      all(isinstance(item, str) and bool(item.strip()) for item in value))
         elif kind == "text":
             valid = isinstance(value, str) and bool(value.strip())
+        elif kind == "commit-map":
+            valid = (isinstance(value, dict) and all(
+                isinstance(key, str) and bool(key.strip()) and isinstance(commit, str) and
+                re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit)
+                for key, commit in value.items()))
+        elif kind == "stack-receipt":
+            valid = (isinstance(value, dict) and set(value) == {"tool", "available", "evidence"} and
+                     type(value["available"]) is bool and
+                     value["tool"] == ("gh-stack" if value["available"] else "branches") and
+                     isinstance(value["evidence"], str) and bool(value["evidence"].strip()))
         else:
             valid = value is True if kind == "true" else value == kind
         if not valid:
@@ -477,8 +524,10 @@ def instructions(assignment, request, executor):
     return (
         f"Perform the bounded {role} assignment in {references}. Read the pinned artifacts and approved "
         "constraints. Before any external effect, inspect actual state and existing reports for replay. "
-        "Do not launch agents, expand the approved plan, or repair the executing plugin. " +
+        "Do not launch agents, expand the approved plan, or repair the executing plugin. "
+        "Never merge PRs or branches, enable auto-merge, or enqueue a merge. " +
         authorization(assignment, role) +
+        stack_instructions(assignment, role) +
         writing_guidance.job_guidance(assignment, request, executor) +
         report_contract(assignment, role) +
         followups.instructions(assignment, role, executor) +

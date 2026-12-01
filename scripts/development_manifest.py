@@ -130,6 +130,23 @@ def dependency_order(records):
         raise ManifestError("Dependency graph contains a cycle") from error
 
 
+def stack_chain(records, key):
+    branches = {item["branch"]: item for item in records.values()}
+    chain = []
+    current = records[key]
+    while current["target"] in branches:
+        parent = branches[current["target"]]
+        require(parent["id"] in current["dependencies"],
+                "A PR targeting another planned branch must declare that PR dependency")
+        require(parent["id"] not in chain and parent["id"] != key, "PR target branches contain a cycle")
+        chain.insert(0, parent["id"])
+        current = parent
+    require(not chain or set(records[key]["dependencies"]) <= set(chain),
+            "An unmerged PR must target a predecessor containing all its dependencies; "
+            "arrange the prerequisite increments into one branch chain before approval")
+    return chain
+
+
 def checks(value):
     require(isinstance(value, list) and bool(value), "Acceptance checks are required")
     names = set()
@@ -196,6 +213,12 @@ def pull_requests(value):
                 re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", item["base"]), "Pin a full base commit")
         checks(item["checks"])
     dependency_order(records)
+    for key in records:
+        stack_chain(records, key)
+    parents = [item["target"] for item in records.values() if item["target"] in branches]
+    require(len(parents) == len(set(parents)),
+            "A planned PR can have only one stacked successor; linearize dependent increments "
+            "or keep independent PRs on their own target before approval")
     roots = [PurePosixPath(item["worktree"]) for item in records.values()]
     require(all(not left.is_relative_to(right) for left in roots for right in roots if left != right),
             "PR worktrees cannot overlap")

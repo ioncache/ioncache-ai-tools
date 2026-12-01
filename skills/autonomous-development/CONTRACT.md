@@ -84,10 +84,33 @@ owned branch. It uses new branches and worktrees, never implicit adoption.
 `base` is a full commit ID. `target` is the intended PR base branch.
 Owned branches cannot equal the default or target branch.
 
-PR dependencies use **wait for human merge**, not automatic stacking or rebasing.
-Preparation verifies the prerequisite PRs are actually merged and pins its
-resulting base, which must descend from the approved base. Waiting PRs do not
-prevent independent increments from proceeding. No force-push is permitted.
+Dependent PRs form unmerged branch chains. Set `target` to the immediate
+predecessor's `branch` and include its ID in `dependencies`; every other PR
+dependency must be an ancestor in that chain. A predecessor has at most one
+stacked successor. Independent chains can share the same ultimate target.
+These relationships use existing schema-1 fields without rewriting approvals.
+`base` remains the known approved ancestor; the not-yet-created predecessor
+commit is resolved from accepted execution evidence, not predicted in the plan.
+
+Preparation follows the predecessor's completed review and publication, not
+its merge. Return `data.base` and `data.dependency_heads`, mapping prerequisite
+PR IDs to their accepted published commits (empty when there are none).
+The controller verifies all those commits are ancestors of the prepared base.
+For a stack, that base must equal the immediate predecessor's accepted commit
+and its fetched remote-tracking ref. It becomes the child's comparison base,
+so task and PR reviews exclude earlier increments. Legacy nonstacked preparation
+receipts with `merged_dependencies` remain readable; their commits must still
+satisfy ancestry checks. The old field is not an instruction to merge.
+
+The generated `pr_stack` context records the ordered members, immediate base
+branch/commit and ultimate target. Stack publication receipts additionally
+include `base_branch`, `base_commit` and
+`stack: {tool: "gh-stack" | "branches", available: boolean, evidence: string}`.
+An available tool requires `gh-stack`, not the fallback. Preserve old stack
+membership and read back the reported base and membership after publication.
+Waiting PRs do not prevent independent increments from proceeding.
+Neither the controller nor any worker ever merges, enables auto-merge or queues
+a merge. There is no merge permission to request. No force-push is permitted.
 
 Each task contains `id`, `pr`, `goal`, `dependencies`, `artifacts`,
 `checks`, `compatibility`, and `completion`. Do not predict an edit allowlist.

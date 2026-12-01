@@ -429,10 +429,53 @@ def prepare_result(state, assignment, data):
     observed = git(root, "rev-parse", "HEAD")
     git(root, "merge-base", "--is-ancestor", pr["base"], observed)
     plan.require(data["base"] == observed, "Preparation must report the actual base")
-    plan.strings(data["merged_dependencies"], empty=True)
-    plan.require(set(data["merged_dependencies"]) == set(pr["dependencies"]),
-                 "Every prerequisite PR must be observed merged before preparation")
-    state["prs"][pr["id"]]["base"] = observed
+    expected = {key: state["prs"][key]["commit"] for key in pr["dependencies"]}
+    if "dependency_heads" in data:
+        plan.require(data["dependency_heads"] == expected,
+                     "Preparation must identify every prerequisite's accepted published commit; "
+                     "correct the receipt from the supplied dependency evidence without repeating work")
+    else:
+        plan.strings(data["merged_dependencies"], empty=True)
+        plan.require(set(data["merged_dependencies"]) == set(expected),
+                     "Preparation must identify every prerequisite; use dependency_heads with "
+                     "the supplied accepted commits, not a merge requirement")
+    for commit in expected.values():
+        git(root, "merge-base", "--is-ancestor", commit, observed)
+    stack = pr_stack(state, pr["id"])
+    if stack:
+        plan.require(observed == stack["base_commit"],
+                     "Create the owned child worktree at the accepted predecessor commit, "
+                     "without adding child changes during preparation")
+        require_stack_target(state, pr, observed)
+    state["prs"][pr["id"]].update(base=observed, dependency_heads=expected)
+
+
+def pr_stack(state, pr_id):
+    if pr_id is None:
+        return None
+    prs = plan.indexed(state["manifest"]["prs"])
+    chain = plan.stack_chain(prs, pr_id)
+    if not chain:
+        return None
+    parent = chain[-1]
+    progress = state["prs"][pr_id]
+    return {"parent": parent, "base_branch": prs[parent]["branch"],
+            "base_commit": progress.get("base", state["prs"][parent].get("commit")),
+            "ultimate_target": prs[chain[0]]["target"],
+            "prs": [{"id": key, "branch": prs[key]["branch"],
+                     "url": state["prs"][key].get("url"),
+                     "commit": state["prs"][key].get("commit")} for key in [*chain, pr_id]]}
+
+
+def require_stack_target(state, pr, commit):
+    root = Path(state["root"])
+    ref = f"refs/remotes/{state['manifest']['repository']['remote']}/{pr['target']}"
+    available = git(root, "for-each-ref", "--format=%(refname)", ref).splitlines()
+    plan.require(ref in available,
+                 "Fetch the predecessor branch from the approved remote, then retry with retained evidence")
+    plan.require(git(root, "rev-parse", ref) == commit,
+                 "Predecessor tracking ref differs from the accepted base. Fetch and inspect its exact "
+                 "remote head; preserve all branches and reconcile changed evidence, never merge")
 
 
 def review_files(root, base):
@@ -608,6 +651,15 @@ def delivery_result(state, assignment, data, settings):
     plan.text(data["evidence"])
     expected = "draft" if assignment["role"] == "draft" else "ready"
     plan.require(data["state"] == expected, "PR state does not match the assignment")
+    stack = pr_stack(state, assignment["pr"])
+    if stack:
+        plan.require(data["base_branch"] == stack["base_branch"] and
+                     data["base_commit"] == stack["base_commit"],
+                     "PR must target its predecessor branch at the reviewed comparison base; "
+                     "inspect and correct the owned PR's base or reconcile changed evidence, never merge")
+        pr = plan.indexed(state["manifest"]["prs"])[assignment["pr"]]
+        require_stack_target(state, pr, stack["base_commit"])
+        progress["stack"] = data["stack"]
     if assignment["role"] == "ready":
         require_ready_evidence(state, assignment["pr"], after["head"])
         require_final_audit(state, assignment["pr"], after["head"], settings)
@@ -742,6 +794,7 @@ def request(state, settings):
             "artifacts": [{**item, "snapshot": str(Path(state["store"]) / "inputs" / item["snapshot"])}
                           for item in manifest["artifacts"]],
             "pr_plan": plan.indexed(manifest["prs"]).get(assignment["pr"]),
+            "pr_stack": pr_stack(state, assignment["pr"]),
             "task_plan": task_details(manifest, assignment["task"]),
             "dependencies": {
                 key: progress_summary(state["prs"][key], settings)

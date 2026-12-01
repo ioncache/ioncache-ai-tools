@@ -26,6 +26,13 @@ same-owner replay, different-owner refusal, lost replies, partial readers,
 counted recovery, native observations, opt-out and Claude compatibility.
 They do not establish host permissions or real publication.
 
+Dependent-PR regressions exercise three unmerged layers through both providers'
+handoffs with isolated Git remotes and simulated PR receipts. Each layer has
+its own review base and diff; the default branch stays unchanged. They also
+exercise correction of wrong PR bases, stack-tool receipts and stale tracking
+refs without merging or resetting attempts. Live `gh stack link` publication
+for this multi-PR path remains unqualified.
+
 ## Native evidence
 
 The inspected runtime and bundled SDK were Copilot CLI 1.0.118-2. Its bundled

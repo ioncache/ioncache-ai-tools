@@ -133,11 +133,16 @@ without taking controller locks or changing state. It is not native run control.
 The launcher checks preflight early and does not wait solely for the host's
 completion notification.
 
-Independent increments can be handed over early. Dependent PRs wait for observed
-human merges; this adapter does not implement stacked-branch maintenance.
+Independent increments can be handed over early. Dependent increments branch
+from and target their predecessor's accepted published branch, so the whole
+chain can be prepared unmerged for separate human review. Each PR is reviewed
+against its pinned predecessor commit, not the combined stack diff.
+Use available `gh stack` support to link existing PRs; otherwise retain ordinary
+dependent PRs. Neither linking nor dependency completion requires a merge.
 Completed reviews precede commits, and a full-PR review precedes readiness.
 Accepted exceptions remain visible. Neither the controller nor its workers may
-approve or merge PRs, force-push, deploy, or silently expand approved scope.
+approve or merge PRs or branches, enable auto-merge, queue merges, force-push,
+deploy, or silently expand approved scope. Merge permission is never requested.
 
 Offline lifecycle checks do not establish native permissions, worker launch,
 result delivery or cancellation on a given host. Execution establishes those

@@ -50,8 +50,8 @@ and use the audit helper's temporary publication repository inside the private
 run store. They may not add audit files to the implementation worktree.
 
 When handing back a development report, return `result_file` and the same
-`outcome` as the report. Preparation waiting for a prerequisite merge returns
-`waiting`, not `complete`.
+`outcome` as the report. Missing prerequisite publication or evidence returns
+`waiting`, not `complete`. An unmerged predecessor is not missing evidence.
 
 ## Script-owned handoffs
 
@@ -124,12 +124,25 @@ try an authorized executable alternative, or return `blocked` with `missing`.
 Only a successful initialized-wiki and authenticated dry-run check establishes
 this capability; PR-body editing remains deferred to `audit-initial`.
 
-`prepare` checks prerequisite PRs are actually merged. If not, return `waiting`
-before creating anything. Resolve the approved target base and preserve the
-relationship to the pinned base. Use the installed `scripts/create-worktree.py`
+For planned PR chains, inspect `gh stack --help` and its non-merging linking
+support during preflight and record observed availability in report evidence.
+Do not install an extension or substitute a merge operation. Publishers recheck
+availability and actual membership before changing stack metadata.
+
+`prepare` checks prerequisite acceptance and published PR heads, not merge status.
+For a dependent PR, use the supplied `pr_stack.base_commit` and
+`pr_stack.base_branch`. Fetch the approved remote branch and verify its head
+matches that accepted commit. Create the child directly from it; do not merge,
+cherry-pick earlier increments or wait for human review. Every prerequisite
+commit must be present in its ancestry. For an independent PR, resolve the
+approved target base and preserve the relationship to the pinned base.
+Use the installed `scripts/create-worktree.py`
 launcher, passing the owned branch, destination, and base. Never use raw worktree
 creation as a shortcut. On replay, inspect and reuse only a checkout proven to
-belong to this assignment. Return `data.base` and `data.merged_dependencies`.
+belong to this assignment. Return `data.base` and `data.dependency_heads`.
+Missing remote refs are recoverable by fetching and correcting the report from
+observed evidence. Changed prerequisite heads require reconciliation, not an
+invented match, overwritten branch or reset allowance.
 
 ## Implementation and review
 
@@ -444,9 +457,30 @@ never amend unless separately approved. Inspect HEAD before retrying after a
 lost response; return `data.commit` for the actual accepted commit.
 
 `draft` pushes only the owned branch without force, then creates or updates its
-draft PR. Reuse the existing write-pr-descriptions skill and preserve intervening
+draft PR against its planned target, including an unmerged predecessor branch.
+Reuse the existing write-pr-descriptions skill and preserve intervening
 human edits. Inspect existing branch and PR state before repeating any operation.
 Never push the default branch or silently create a replacement PR.
+For dependent PRs, use `gh stack` when available. The inspected `github/gh-stack`
+CLI supports `gh stack link` with existing PR URLs in bottom-to-top order,
+`--remote` naming the approved remote and `--base` naming the ultimate target.
+Check the installed command's help before use. Supply PR URLs, not branch names:
+branch arguments may push or create PRs outside this assignment. Do not pass
+`--open`, because readiness belongs to its later assignment.
+Read existing membership before linking and read it back afterward. Reuse an
+already completed link after a lost reply. Do not remove members or reconstruct
+unrelated stacks. When the tool is unavailable, preserve the ordinary chain
+of PRs targeting predecessor branches. A network, authentication or linking
+failure is not tool absence; preserve the error and existing PRs for recovery.
+Never use `gh stack merge`, `gh pr merge`, a merge API, auto-merge or merge queues.
+This skill does not merge branches locally either.
+Record `data.stack` with observed `available`, `tool` and `evidence`.
+Both publication roles verify and report `data.base_branch` and `data.base_commit`
+against the child's pinned comparison base. Do not silently retarget to the
+default branch or include a predecessor's changes in this PR's review delta.
+The installed linking contract is also documented at
+https://docs.github.com/en/pull-requests/reference/stacked-prs-cli-commands.
+
 Both `draft` and `ready` must apply [FOLLOW_UPS.md](FOLLOW_UPS.md): include
 **Known issues not fixed here** from the cumulative inventory, safely publish
 or reuse tickets only within the assignment's authority, and return

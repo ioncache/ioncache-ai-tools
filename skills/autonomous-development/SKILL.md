@@ -14,7 +14,10 @@ for planning, implementation, review, or maintenance of its own source.
 Existing authorized work continues normally without invoking this skill.
 
 Loading this skill does not authorize execution, spending, commits, or publication.
-Humans approve the plan and retain PR approval and merge control. A user question
+Humans approve the plan and retain PR approval and merge control. This skill never
+merges PRs or branches, enables auto-merge, or queues a merge. It neither requests
+nor accepts merge permission; its delivery endpoint is review-ready, unmerged PRs.
+A user question
 makes the questioned controller answer-only for that turn; it does not cancel
 the assignment or stop workers. Hand-backs are not user questions.
 
@@ -67,6 +70,10 @@ repaired, retry the lookup before applying the default intake.
    planning setting below. When it is enabled, make these decisions with
    [PLANNING.md](PLANNING.md): PR slicing, the feature-flag decision, issue
    structure, boundary contracts, prerequisite evidence and conditional candidates.
+   Dependent increments branch from and target their predecessor's accepted,
+   published branch. Prepare the whole chain for separate human review without
+   waiting for merges. Use available `gh stack` support to link the PRs; otherwise
+   retain an ordinary dependent-PR chain.
 5. Read [CONTRACT.md](CONTRACT.md). Produce a human-readable plan and a manifest
    with private snapshots of requirements, design, and plan content. Present the
    normalized interpretation and content identity for approval, or record an

@@ -21,8 +21,9 @@ and cannot be established from available evidence. Keep the effort
 proportional: a small change can answer every question in a few sentences. Do
 not demand a large table for a typo fix or create issues to fill a template.
 
-This guide does not grant host permissions, authorize merging or deployment,
-or activate production flags. Planning a flag never authorizes changing one.
+This guide does not grant host permissions, authorize deployment, or activate
+production flags. This skill never merges PRs or branches. Planning a flag never
+authorizes changing one.
 
 ## Flow
 
@@ -121,13 +122,23 @@ Distinguish implementation dependencies, PR merge dependencies, deployment or
 data prerequisites, and activation dependencies. Do not turn a preferred order
 into a strict dependency, or omit a real one to make a plan look parallel.
 
-Use an explicit acyclic dependency graph for PRs and tasks. Under the packaged
-executor, a cross-PR prerequisite means waiting for its human merge; dependent
-PRs are not stacked or rebased. Reflect those waits in the recommendation and
-the limits. Independent increments can still proceed, though eligibility does
-not promise concurrent implementation. A PR dependency does not prove that a
-migration ran or a flag was enabled, so record operational prerequisites in the
-plan and checks.
+Use an explicit acyclic dependency graph for PRs and tasks. Arrange dependent
+PRs into bottom-to-top branch chains: the first targets the intended base branch,
+and each later PR branches from and targets its predecessor's accepted published
+commit and branch. All PRs remain unmerged for separate human review, and each
+diff contains only that increment. Publication and completed acceptance, not a
+human merge, make a predecessor available to its successor.
+
+Record the predecessor in `dependencies` and its branch in `target`. Every
+prerequisite must be in that predecessor chain. Linearize fan-in or fan-out
+before approval rather than inventing integration merges or putting one PR in
+multiple native stacks. Independent chains can target the same default branch.
+Use `gh stack` when available; the ordinary dependent-PR chain is the fallback
+when it is unavailable. Stack creation or linking never grants merge authority.
+
+Independent increments can still proceed, though eligibility does not promise
+concurrent implementation. A PR dependency does not prove that a migration ran
+or a flag was enabled, so record operational prerequisites in the plan and checks.
 
 A flag can make increments independently mergeable only if the default path
 actually stays compatible. If no safe useful split exists, explain why one PR
@@ -140,13 +151,13 @@ the revision or environment the evidence applies to:
 
 - **Same-PR task prerequisite:** the task's completion and acceptance evidence,
   not a separate merge.
-- **Cross-PR prerequisite:** the intended PR actually merged, with its required
-  changes present in the dependent base. During execution, each PR's `prepare`
-  assignment waits until its prerequisite PRs are merged, then records the base
-  it prepared from ([WORKERS.md](WORKERS.md)). The controller checks the
-  reported merges and that this base descends from the approved one, not that
-  the prerequisite's changes reached it. When a prerequisite targets a
-  different branch, add a check that confirms them in the dependent base.
+- **Cross-PR prerequisite:** the predecessor's completed acceptance, published
+  PR and exact accepted commit, with every prerequisite commit present in the
+  dependent base. Preparation pins that commit without merging anything
+  ([WORKERS.md](WORKERS.md)). The controller checks prerequisite identities,
+  commit ancestry, the immediate predecessor's fetched ref and the prepared
+  base. Publication verifies the reported PR base branch and commit, so the
+  review delta remains the individual increment.
 - **Deployment, data, configuration or activation prerequisite:** evidence of
   the required state in the relevant environment. Merged code alone is not enough.
 
@@ -316,9 +327,9 @@ Generic planning outcomes for common situations:
 | Small cohesive fix | One PR with explicit no-flag reasoning and no child issues, as in the compact record above. |
 | Existing-feature improvement plus a larger new feature | Ship the standalone improvement first when it has value on its own, such as faster search results that help even if a new search mode never ships. State that value and keep the larger feature in later increments. |
 | Additive preparation without immediate user value | A separate PR adding an optional response field is acceptable when old clients ignore it, its purpose for the next increment is concrete, and leaving it unused if the project stops is harmless. Without that compatibility evidence, keep it with its consumer. |
-| Useful slices with strict dependencies | Split increments that each deliver usable behavior, such as a read-only view, then editing, then sharing, even though each waits for the previous human merge. A layer without user value, such as storage alone, needs the additive-preparation evidence above. Show the merge graph and the waits, and size the limits for them. |
+| Useful slices with strict dependencies | Prepare read-only viewing, editing and sharing as successive PRs, each based on the previous branch. Complete the whole unmerged chain for separate review. A layer without user value, such as storage alone, needs the additive-preparation evidence above. Record the branch chain and size the review and publication limits for every increment. |
 | Producer and consumer in separate increments | Record the shared interface, defaults and error behavior in the design, with producer contract checks and consumer compatibility checks. Implementation paths stay hints, and several tasks can share one issue. |
-| Closed, cancelled or partial prerequisite | A prerequisite issue closed as completed is checked for its merged PR in the dependent base and, for a migration, evidence it ran in the target environment. One closed as not planned leaves the dependency unmet until equivalent evidence or a justified revision replaces it. |
+| Closed, cancelled or partial prerequisite | Verify the actual accepted prerequisite commit and its presence in the dependent base, not an issue's closed status. A migration also needs evidence it ran in the target environment. A cancelled prerequisite stays unresolved until equivalent evidence or a justified revision replaces it; never merge it to force progress. |
 | Investigation can eliminate an increment | A proposed compatibility adapter is a conditional candidate. If the existing supported API already serves the consumer, record that evidence, remove the adapter and its edge before approval, and keep the decision in the design. |
 | New evidence changes an approved increment | Keep the active manifest and completed work. Record a scope-revision proposal for the existing approval process, continue unaffected authorized work, and do not invent skipped or conditional tasks or a blanket pause. |
 | Existing suitable runtime flag | Use it for incomplete user-facing behavior: explain that the disabled path preserves current behavior without new writes or calls, how staged activation and rollback work, and when the flag and old path are removed. |
