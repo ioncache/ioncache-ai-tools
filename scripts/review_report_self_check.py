@@ -1,0 +1,91 @@
+"""Canonical presentation from real offline dispatch and finalized records."""
+
+import copy
+
+import pytest
+
+import review_assignments
+import review_dispatch
+import review_options
+import review_report
+import review_run
+from review_dispatch_self_check import Fixture
+from review_setup_self_check import source
+
+
+def finalized(source, argv=(), partial=False):
+    review = Fixture(source, argv)
+    for key in ("security-initial", "correctness-initial"):
+        result = review.finish_assessment(review.finish_review(key),
+                                          coverage="incomplete" if partial else "complete")
+    result = review.finish_merge(result)
+    outcome = next(row["outcome"] for row in result["actions"] if row["action"] == "finalize")
+    review_run.record(review.manifest["run_log"], {"id": "skip", "type": "posting", "data": {
+        "outcome": "skipped", "receipt_file": None, "source": "Publication was not requested."}})
+    review_run.finalize(review.manifest["run_log"], "close", outcome)
+    return review
+
+
+@pytest.mark.parametrize("details,partial", [(False, False), (True, False), (True, True)])
+def test_complete_report_is_repeatable_and_keeps_all_required_sections(source, details, partial, capsys):
+    review = finalized(source, ["--run-details"] if details else [], partial)
+    assert review_report.main(["report", review.path]) == 0
+    first = capsys.readouterr().out
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == first
+    assert [line for line in first.splitlines() if line.startswith("## ")] == [
+        "## Scope", "## Findings", "## Known issues not fixed here",
+        "## Execution and limitations", "## Publication", "## Runtime",
+        "## Artifacts"]
+    assert ("### Agents" in first) is details
+    assert ("### Timeline" in first) is details
+    assert "Total elapsed:" in first
+    assert "handback: " in first and "timing: " + review.manifest["run_log"] in first
+    assert f"Outcome: {'incomplete' if partial else 'complete'}" in first
+    if partial:
+        assert "Incomplete coverage" in first
+
+
+def test_startup_is_generated_from_frozen_scope_and_display_choices(source):
+    review = Fixture(source, ["--checks", "source", "--run-details"])
+    runtime = review_dispatch.Dispatch(review.path)
+    value = review_report.startup(runtime)
+    assert "Scope: 1 files; 2 required categories." in value
+    assert "Checks: source\nRun details: enabled" in value
+    assert value == review_report.startup(runtime)
+    with pytest.raises(ValueError, match="not finalized"):
+        review_report.document(runtime)
+
+
+def test_changed_final_artifact_cannot_be_rendered_as_verified(source):
+    review = finalized(source)
+    state = review_run.load(review.manifest["run_log"])
+    from pathlib import Path
+    Path(state["verification"]["files"]["assembly_file"]["path"]).write_text("{}")
+    with pytest.raises(ValueError, match="changed"):
+        review_dispatch.Dispatch(review.path)
+
+
+def test_opt_out_retains_records_and_other_reporting(source, monkeypatch, capsys):
+    review = finalized(source)
+    original = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**original(), "review-canonical-output": False})
+    assert review_report.main(["report", review.path]) == 0
+    assert '"enabled": false' in capsys.readouterr().out
+    runtime = review_dispatch.Dispatch(review.path)
+    assert runtime.config["timing_enabled"]
+    assert runtime.state["closed"]["outcome"] == "complete"
+
+
+def test_missing_assembly_is_incomplete_not_a_clean_report(source):
+    value = review_report.document(review_dispatch.Dispatch(finalized(source).path))
+    value["handback"] = {"error": "Native merge did not complete"}
+    value["outcome"] = "incomplete"
+    value = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
+    assert "not a clean review" in review_report.render(value)
+    changed = copy.deepcopy(value)
+    changed["outcome"] = "complete"
+    changed = review_assignments.seal({key: item for key, item in changed.items() if key != "identity"})
+    with pytest.raises(ValueError, match="lacks an assembled"):
+        review_report.render(changed)

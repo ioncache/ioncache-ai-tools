@@ -107,7 +107,15 @@ for `sweep-first`; otherwise submit independent assignments concurrently within
 actual host limits. A nested coordinator owns the same manifest, not another
 roster. Do not also launch its workers from the parent.
 
-Show `selection.disclosure`, then pass each generated prompt unchanged to a
+With `review-canonical-output` enabled, display the generated startup text:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_report.py" startup "/private/launches.json"
+```
+
+It includes `selection.disclosure`; do not replace it with a custom introduction.
+With that setting disabled, show `selection.disclosure` directly.
+Then pass each generated prompt unchanged to a
 fresh native worker, using the internal `review-worker` profile when supported.
 The short prompt points to frozen execution instructions in its packet; it does
 not remove continuation, isolation, source accounting or the final record check.

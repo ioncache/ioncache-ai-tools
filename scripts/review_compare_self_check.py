@@ -138,3 +138,47 @@ def test_opt_out_does_not_read_inputs_or_write_output(source, monkeypatch, tmp_p
     assert compare.main(["--project", str(source), "compare", "missing.json", "--matches", "missing.json",
                          "--output", str(output)]) == 0
     assert not output.exists()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("content", "different governing requirement"),
+    ("applicability", "different applicable scope"),
+    ("exceptions", ["different exception"]),
+    ("ranges", [{"start": 2, "end": 3}]),
+])
+def test_governing_source_drift_is_detected_even_with_the_same_code(source, field, value):
+    review = Fixture(source)
+    plan = copy.deepcopy(review.plan)
+    governing = {"source": str(source / "CONTEXT.md"), "source_identity": "whole-file",
+                 "content": "original requirement", "applicability": "all changes",
+                 "exceptions": [], "ranges": [{"start": 1, "end": 3}], "category": "correctness"}
+    plan["registry"]["correctness"]["project_sources"] = [records.project_source(governing)]
+    empty = {"active": {}, "attempts": []}
+    left = compare.snapshot("left", records.seal({k: v for k, v in plan.items() if k != "identity"}),
+                            empty, {"reports": [], "merge": None})
+    governing[field] = value
+    plan["registry"]["correctness"]["project_sources"] = [records.project_source(governing)]
+    right = compare.snapshot("right", records.seal({k: v for k, v in plan.items() if k != "identity"}),
+                             empty, {"reports": [], "merge": None})
+    mapping = {"schema": 1, "snapshots": {row["run"]: row["identity"] for row in (left, right)}, "issues": []}
+    result = compare.compare([left, right], mapping)
+    assert "governing_sources" in result["context_differences"]
+    assert result["comparability"]["status"] == "different"
+    assert "snapshot" not in result["context_differences"]
+
+
+def test_new_and_legacy_comparisons_keep_missing_inputs_unverified():
+    left, right = captured("left", "one"), captured("right", "two")
+    for key in ("governing_sources", "review_inputs", "options", "observed_execution"):
+        right["context"].pop(key)
+    right = records.seal({key: item for key, item in right.items() if key != "identity"})
+    result = compare.compare([left, right], matches(left, right))
+    assert "governing_sources" in result["comparability"]["unavailable"]["right"]
+    assert "observed_execution" in result["comparability"]["unavailable"]["left"]
+
+
+def test_display_options_are_captured_outside_feature_configuration(source):
+    review = Fixture(source, ["--run-details"])
+    value = compare.snapshot("run", review.plan, {"active": {}, "attempts": []}, {"reports": [], "merge": None})
+    assert value["context"]["options"]["run_details"] is True
+    assert "run_details" not in value["context"]["configuration"]

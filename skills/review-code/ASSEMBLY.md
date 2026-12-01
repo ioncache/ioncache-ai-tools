@@ -151,7 +151,22 @@ Changed inputs need renewed judgment of affected records, not repeated discovery
 Repair a malformed decision or missing field through the existing same-purpose
 worker; never silently fall back to unvalidated content or discard originals.
 
-Render the local findings without a model rewriting them:
+For standalone SETUP.md runs with `review-canonical-output` enabled, close the
+run log under RUN.md and render the complete local response:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_report.py" report "/private/launches.json"
+```
+
+Deliver that output unchanged. It includes scope, findings, selection and
+limitations, publication status, runtime and full artifact paths. Do not append,
+summarize or reformat those sections. `--format json` exposes the same sealed
+document for a code-owned display. Rendering does not prove that a host's later
+model-written chat answer is identical; retain the generated artifact as the
+authoritative report when direct display is unavailable.
+
+For direct/legacy callers or the independent canonical-output opt-out, render
+the local findings without a model rewriting them:
 
 ```sh
 python3 -B "/absolute/plugin/scripts/review_assembly.py" report \

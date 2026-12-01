@@ -33,9 +33,42 @@ def ref(value):
     return tuple(records.text(value[key], key) for key in ("attempt", "key"))
 
 
+def context(plan):
+    request = plan["request"]
+    options = request["review_options"]
+    sources = {}
+    for category, entry in sorted(plan.get("registry", {}).items()):
+        sources[category] = {
+            "enabled": entry["enabled"],
+            "instructions": [item["identity"] for item in entry["sources"]],
+            "project": [source_identity(item, request.get("root")) for item in entry["project_sources"]],
+        }
+    return {
+        **{key: copy.deepcopy(request[key]) for key in ("target", "base", "snapshot", "files")},
+        "configuration": copy.deepcopy(options["configuration"]),
+        "roles": copy.deepcopy(options.get("roles")),
+        "policy_identity": records.digest({
+            name: item["identity"] for name, item in plan.get("policy_resources", {}).items()}),
+        "governing_sources": sources if "registry" in plan else None,
+        "review_inputs": {key: copy.deepcopy(request.get(key)) for key in (
+            "objective", "kind", "constraints", "exclusions", "language_inventory", "premises")},
+        "options": {key: copy.deepcopy(value) for key, value in options.items()
+                    if key not in ("configuration", "roles", "specified", "option_sources", "resume")},
+        "observed_execution": None,
+    }
+
+
+def source_identity(value, root):
+    result = copy.deepcopy(value)
+    result.pop("content", None)
+    source = Path(result["source"])
+    if root and source.is_relative_to(Path(root)):
+        result["source"] = str(source.relative_to(root))
+    return result
+
+
 def snapshot(run, plan, handoff, adjudication):
     records.verify_identity(plan)
-    request = plan["request"]
     active = {key for values in handoff["active"].values() for key in values}
     discoveries, judgments, unkeyed, seen = [], [], [], set()
     for attempt in handoff["attempts"]:
@@ -77,10 +110,7 @@ def snapshot(run, plan, handoff, adjudication):
     records.require(len(identities) == len(set(identities)), "Repeated stage assessment reference")
     return records.seal({
         "schema": 1, "run": records.text(run, "Run identity"),
-        "context": {**{key: copy.deepcopy(request[key]) for key in ("target", "base", "snapshot", "files")},
-                    "configuration": copy.deepcopy(request["review_options"]["configuration"]),
-                    "roles": copy.deepcopy(request["review_options"].get("roles")),
-                    "policy_identity": records.digest(plan.get("policy_resources", {}))},
+        "context": context(plan),
         "discoveries": sorted(discoveries, key=lambda row: ref(row["ref"])),
         "judgments": sorted(judgments, key=lambda row: (row["stage"], ref(row["ref"]))),
         "unkeyed": unkeyed,
@@ -163,12 +193,17 @@ def compare(snapshots, matches):
                     {"run": identity[0], "ref": candidate["ref"]}
                     for identity, candidate in occurrences if candidate["active"] and identity not in assessed]
         issues.append(row)
-    contexts = {key: {run: value["context"][key] for run, value in by_run.items()}
-                for key in next(iter(by_run.values()))["context"]}
+    keys = sorted({key for value in by_run.values() for key in value["context"]})
+    contexts = {key: {run: value["context"].get(key) for run, value in by_run.items()} for key in keys}
     drift = {key: value for key, value in contexts.items()
              if len({json.dumps(item, sort_keys=True) for item in value.values()}) > 1}
+    unavailable = {run: sorted(key for key in ("governing_sources", "review_inputs", "options",
+                                             "observed_execution") if value["context"].get(key) is None)
+                   for run, value in by_run.items()}
     return {
         "schema": 1, "snapshots": matches["snapshots"], "context_differences": drift,
+        "comparability": {"status": "different" if drift else "unverified" if any(unavailable.values())
+                          else "recorded-inputs-match", "unavailable": unavailable},
         "issues": sorted(issues, key=lambda row: row["issue"]),
         "unmatched": [{"run": identity[0], **copy.deepcopy(row)} for identity, row in sorted(candidates.items())
                       if identity not in selected],

@@ -293,14 +293,17 @@ def location(value):
     return str(value.get("path", "unknown")) + (f":{line}" if line is not None else "")
 
 
-def render(handback, *, minimum="Low", known=True):
+def render(handback, *, minimum="Low", known=True, outcome=None):
     checked_handback(handback)
+    records.require(outcome in (None, "complete", "incomplete", "systemic") and
+                    (outcome != "complete" or handback["outcome"] == "complete"),
+                    "Display outcome cannot upgrade incomplete assembly")
     resolved = [item for item in handback["assessments"] if item["validation"] != "pending"]
     numbered = review_findings.assign(handback["attempts"], resolved)
     severity = {"High": 0, "Medium": 1, "Low": 2}
     all_findings = [item for item in numbered["findings"] if item["report_action"] != "None"]
     findings = [item for item in all_findings if severity[item["severity"]] <= severity[minimum]]
-    lines = [f"Review outcome: {handback['outcome']}", "",
+    lines = [f"Review outcome: {outcome or handback['outcome']}", "",
              handback["merge"]["assembly"]["judgment"]["summary"], ""]
     for gap in handback["merge"]["assembly"].get("coverage", {}).get("gaps", []):
         lines += [f"Incomplete coverage ({gap['attempt']}): " + "; ".join(gap["evidence"]), ""]

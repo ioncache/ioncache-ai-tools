@@ -186,6 +186,12 @@ Use unique agent IDs for every physical attempt; do not merge retries.
 
 ## Final display and recovery
 
+Standalone canonical reports use `review_report.py report` under ASSEMBLY.md.
+That renderer selects compact or expanded timing from the frozen `run_details`
+option and includes the result directly. Do not append another timing section.
+The commands below remain available for independent timing inspection and
+direct/legacy callers.
+
 Resolve the helper relative to this installed skill. From the consuming
 project, render the compact summary:
 

@@ -51,6 +51,13 @@ severity, priority level, action, disposition, materiality and recorded reason
 codes, retaining the original prose reasons and evidence. Differences inside
 one run remain visible alongside cross-run differences. Missing values are not
 agreement. Context differences are reported, not silently normalized away.
+The context includes governing project-source content identities, category,
+applicability, exceptions and selected ranges, category instruction identities,
+language inventory, constraints, exclusions and normalized display/check options.
+Sources inside the reviewed root use root-relative names for comparison.
+Missing historical context stays unavailable. `comparability` distinguishes
+different recorded inputs from unverified equivalence; it is not an execution
+gate. Equal requested models never establish equal observed execution.
 These records measure consistency of captured decisions, not correctness or
 future model reproducibility.
 
