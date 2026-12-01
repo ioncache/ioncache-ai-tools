@@ -29,6 +29,7 @@
     "review-code-complexity": true,
     "review-comments": true,
     "review-correctness": true,
+    "review-claim-sources": true,
     "review-design-coherence": true,
     "review-documentation": true,
     "review-incremental-adjudication": true,

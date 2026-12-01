@@ -81,6 +81,12 @@ class ReviewAssignmentTests(unittest.TestCase):
                 "active": {item["packet"]["review_type"]: [item["id"]] for item in attempts},
                 "other_workers": [{"role": "adjudicator", "worker": "fixture-adjudicator"}]}
 
+    def claim_sources_fixture(self, report, paths=None):
+        report["coverage"]["claim_sources"] = [
+            {"key": item["key"], "paths": list(paths or report["coverage"]["files"]),
+             "status": "complete", "reason": "Offline fixture traces the producer and consumer"}
+            for item in report["candidates"]]
+
     def packet(self, plan, name, files=None):
         return assignments.derive_packet(plan, "security", name, str(self.scratch / f"{name}.json"), files)
 
@@ -259,7 +265,8 @@ class ReviewAssignmentTests(unittest.TestCase):
         for role in ("report-adjudicator", "finding-validator", "merge-adjudicator"):
             with self.subTest(role=role):
                 packet = assignments.assessment_packet(
-                    plan, role, role, str(self.scratch / f"{role}-result.json"), inputs)
+                    plan, role, role, str(self.scratch / f"{role}-result.json"), inputs,
+                    attempt=self.attempt(plan["packets"]["correctness"]) if role == "report-adjudicator" else None)
                 self.assertEqual(packet["instruction_set"]["sources"][0], principles)
                 self.assertIn(plan["policy_resources"]["IO.md"], packet["instruction_set"]["sources"])
                 self.assertFalse(any("/categories/" in item["source"]
@@ -712,6 +719,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         report["limitations"] = "Native model identity is not exposed"
         report["candidates"] = [{"key": "retained-finding", "evidence": ["consumer.py:12"],
                                  "uncertainty": "Source-supported inference"}]
+        self.claim_sources_fixture(report)
         handoff["attempts"].append(replacement)
         handoff["active"]["security"] = [replacement["id"]]
         original = copy.deepcopy(handoff)
@@ -884,6 +892,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         report["coverage"]["reference_sources"] = {"path": "consumer.py:12", "use": "Evidence"}
         report["limitations"] = "No model launched by this offline fixture"
         report["candidates"] = [{"key": "original-observation", "evidence": ["consumer.py:12"]}]
+        self.claim_sources_fixture(report)
         assignment = {"id": "A1", "root": str(self.root), "store": str(store),
                       "report_json_recovery_enabled": True}
         jobs = [{"role": "reviewer", "packet": item["packet"], "result_file": item["packet"]["result_file"]}
@@ -1478,6 +1487,170 @@ class ReviewAssignmentTests(unittest.TestCase):
                                 for candidate in attempt["result"]["candidates"]],
                 "evidence": ["Offline assessment of complete coverage"]}
 
+    def test_assessment_binding_uses_native_producer_without_rewriting_leaf_evidence(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["correctness"])
+        packet = assignments.assessment_packet(
+            plan, "report-adjudicator", "assess-correctness",
+            str(self.scratch / "assessment.json"), [attempt["packet"]["result_file"]],
+            attempt=attempt)
+        draft = self.report_assessment(attempt)
+        draft["worker"] = attempt["worker"]
+        draft["extension"] = {"private_evidence": ["Retain unfamiliar substantive fields"]}
+        original = copy.deepcopy(draft)
+        bound = review_progress.bind_assessment(packet, attempt, draft, "native-adjudicator")
+        self.assertEqual(bound["worker"], "native-adjudicator")
+        self.assertEqual(bound["source_assessment"]["reported_worker"], attempt["worker"])
+        self.assertEqual(bound["source_assessment"]["result_identity"], assignments.digest(original))
+        self.assertEqual(bound["extension"], original["extension"])
+        self.assertEqual(bound["assessments"], original["assessments"])
+        self.assertEqual(draft, original)
+        self.assertTrue(review_progress.checked_assessment(bound, attempt))
+        with self.assertRaisesRegex(ValueError, "reused"):
+            review_progress.bind_assessment(packet, attempt, draft, attempt["worker"])
+        changed = copy.deepcopy(attempt)
+        changed["result"]["limitations"].append("Changed after assignment")
+        with self.assertRaisesRegex(ValueError, "binding"):
+            review_progress.bind_assessment(packet, changed, draft, "native-adjudicator")
+
+    def test_assessment_binding_cli_preserves_originals_and_unknown_identity(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["privacy"])
+        packet = assignments.assessment_packet(
+            plan, "report-adjudicator", "assess-privacy", str(self.scratch / "assessment.json"),
+            [attempt["packet"]["result_file"]], attempt=attempt)
+        draft = {"coverage": "complete", "evidence": ["Assessed original report"], "assessments": []}
+        paths = [self.scratch / name for name in ("packet.json", "attempt.json", "assessment.json")]
+        for path, value in zip(paths, (packet, attempt, draft)):
+            path.write_text(json.dumps(value))
+        before = [path.read_bytes() for path in paths]
+        result = run_main(assignments, ["bind-assessment", *map(str, paths), "--unknown-worker"], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bound = json.loads(result.stdout)
+        self.assertIsNone(bound["worker"])
+        self.assertEqual(bound["attempt"], attempt["id"])
+        self.assertEqual(bound["packet_identity"], attempt["packet"]["identity"])
+        self.assertTrue(review_progress.checked_assessment(bound, attempt))
+        self.assertEqual([path.read_bytes() for path in paths], before)
+
+    def test_claim_sources_close_before_submission_in_the_original_worker(self):
+        import review_work
+
+        for name in (*self.request["files"], "runtime.py", "planning.md"):
+            (self.root / name).write_text("source\n")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        draft = self.attempt(packet)["result"]
+        draft["candidates"] = [{"key": "envelope"}]
+        draft["coverage"]["rejected_hypotheses"] = [
+            {"key": "budget", "reason": "Positive manifest limits were assumed sufficient"}]
+        owned_reads = [{"path": name, "start": 1, "end": 1, "evidence": "Actual source read"}
+                       for name in self.request["files"]]
+        review_work.checkpoint(packet, {"reads": owned_reads})
+        with self.assertRaisesRegex(ValueError, "Unaccounted claim sources"):
+            review_work.write_report(packet, draft)
+        claims = [
+            {"key": "envelope", "paths": ["producer.py", "consumer.py", "runtime.py"],
+             "status": "open", "reason": "Trace the wrapper that supplies the actual native envelope"},
+            {"key": "budget", "paths": ["producer.py", "planning.md"], "status": "open",
+             "reason": "Check the planning producer, not only the positive-limit validator"},
+        ]
+        rejected = draft["coverage"].pop("rejected_hypotheses")
+        review_work.checkpoint(packet, {"claim_sources": claims, "rejected_hypotheses": rejected})
+        resumed = review_work.status(json.loads(json.dumps(packet)))
+        self.assertEqual(set(resumed["pending"]), {"runtime.py", "planning.md"})
+        self.assertEqual(resumed["open_claims"], ["envelope", "budget"])
+        self.assertEqual(resumed["rejected_hypotheses"], rejected)
+        with self.assertRaisesRegex(ValueError, "Unfinished claim sources"):
+            review_work.write_report(packet, draft)
+        for claim in claims:
+            claim["status"] = "complete"
+        review_work.checkpoint(packet, {"claim_sources": claims})
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads"):
+            review_work.write_report(packet, draft)
+        self.assertFalse(Path(packet["result_file"]).exists())
+        review_work.checkpoint(packet, {"reads": [
+            {"path": name, "start": 1, "end": 1, "evidence": "Read the actual supporting source"}
+            for name in ("runtime.py", "planning.md")]})
+        report = review_work.write_report(packet, draft)
+        self.assertTrue(assignments.check_result(packet, report)["structurally_complete"])
+        development_jobs.validate({}, {"role": "reviewer", "packet": packet}, report)
+        self.assertEqual(report["candidates"], draft["candidates"])
+        self.assertEqual(report["coverage"]["rejected_hypotheses"], rejected)
+        self.assertEqual(report["coverage"]["claim_sources"], claims)
+
+    def test_open_claims_remain_partial_and_caller_exclusions_do_not_waive_claim_sources(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("source\n")
+        packet = assignments.prepare(self.request)["packets"]["performance"]
+        draft = self.attempt(packet, outcome="partial")["result"]
+        draft["candidates"] = [{"key": "budget"}]
+        claim = {"key": "budget", "paths": [], "status": "open",
+                 "reason": "The planning producer is not identified yet"}
+        review_work.checkpoint(packet, {"claim_sources": [claim], "reads": [
+            {"path": name, "start": 1, "end": 1, "evidence": "Actual source read"}
+            for name in self.request["files"]]})
+        partial = review_work.write_report(packet, draft)
+        self.assertEqual(partial["outcome"], "partial")
+        self.assertEqual(partial["coverage"]["claim_sources"], [claim])
+        development_jobs.validate({}, {"role": "reviewer", "packet": packet}, partial)
+        claim.update(paths=["planning.md"], status="complete", reason="Located the documented planning producer")
+        review_work.checkpoint(packet, {"callers": ["planning.md"], "claim_sources": [claim],
+                                       "caller_exclusions": [{"path": "planning.md",
+                                                              "reason": "Mistaken exclusion fixture"}]})
+        self.assertIn("planning.md", review_work.status(packet)["unavailable"])
+        draft["outcome"] = "complete"
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: planning.md"):
+            review_work.write_report(packet, draft)
+        self.assertEqual(json.loads(Path(packet["result_file"]).read_text()), partial)
+        (self.root / "planning.md").write_text("actual requirement\n")
+        review_work.checkpoint(packet, {"reads": [
+            {"path": "planning.md", "start": 1, "end": 1, "evidence": "Actual requirement read"}]})
+        self.assertEqual(review_work.write_report(packet, draft)["outcome"], "complete")
+
+    def test_resumed_phases_keep_legacy_claim_and_assessment_contracts(self):
+        plan = assignments.prepare(self.request)
+        old = copy.deepcopy(plan)
+        old["read_contract"] = 1
+        old.pop("assessment_contract")
+        for category, packet in old["packets"].items():
+            old["packets"][category] = assignments.seal({
+                key: value for key, value in packet.items() if key not in ("identity", "claim_sources_required")})
+        old = assignments.seal({key: value for key, value in old.items() if key != "identity"})
+        resumed = assignments.prepare(self.request, old)
+        self.assertEqual(resumed["packets"], old["packets"])
+        attempt = self.attempt(resumed["packets"]["correctness"])
+        attempt["result"]["candidates"] = [{"key": "legacy-evidence"}]
+        self.assertTrue(assignments.check_report(resumed, attempt)["structurally_complete"])
+        assessment = assignments.assessment_packet(
+            resumed, "report-adjudicator", "legacy", str(self.scratch / "legacy.json"),
+            [attempt["packet"]["result_file"]])
+        self.assertNotIn("assessment_binding", assessment)
+        fresh = self.attempt(plan["packets"]["correctness"])
+        fresh["result"]["candidates"] = [{"key": "new-evidence"}]
+        with self.assertRaisesRegex(ValueError, "Unaccounted claim sources"):
+            assignments.check_report(plan, fresh)
+        with self.assertRaisesRegex(ValueError, "Supply --attempt"):
+            assignments.assessment_packet(
+                plan, "report-adjudicator", "new", str(self.scratch / "new.json"),
+                [fresh["packet"]["result_file"]])
+
+    def test_claim_source_opt_out_is_frozen_and_keeps_existing_read_requirements(self):
+        plan = assignments.prepare(self.request)
+        disabled = copy.deepcopy(self.request)
+        disabled["review_options"]["configuration"]["claim_sources_enabled"] = False
+        with self.assertRaisesRegex(ValueError, "claim-source contract requires a new phase"):
+            assignments.prepare(disabled, plan)
+        opted_out = assignments.prepare(disabled)
+        attempt = self.attempt(opted_out["packets"]["correctness"])
+        attempt["result"]["candidates"] = [{"key": "source-supported-claim"}]
+        self.assertTrue(assignments.check_report(opted_out, attempt)["structurally_complete"])
+        self.assertIsNotNone(attempt["packet"]["progress_file"])
+        attempt["result"]["coverage"]["read_log"].pop()
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads"):
+            assignments.check_report(opted_out, attempt)
+
     def adjudication_fixture(self, plan, handoff):
         reports = [self.report_assessment(attempt) for attempt in handoff["attempts"]]
         merge = {
@@ -1534,6 +1707,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         handoff["attempts"][0]["result"]["candidates"] = [{"key": "must-assess"}]
+        self.claim_sources_fixture(handoff["attempts"][0]["result"])
         state = self.adjudication_fixture(plan, handoff)
         self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
         for defect in ("omitted", "extra", "pending", "coverage", "merge-reuse", "unregistered", "evidence-changed"):
@@ -1615,6 +1789,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         handoff = self.handoff(plan)
         for attempt in handoff["attempts"][:3]:
             attempt["result"]["candidates"] = [{"key": attempt["id"], "origin": "specialist"}]
+            self.claim_sources_fixture(attempt["result"])
         state = self.adjudication_fixture(plan, handoff)
         state["merge"] = None
         for report in state["reports"]:
@@ -1960,6 +2135,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         packet = self.packet(plan, "validated-new-finding")
         attempt = self.attempt(packet)
         attempt["result"]["candidates"] = [{"key": "new-key", "origin": "specialist"}]
+        self.claim_sources_fixture(attempt["result"])
         assessment = self.report_assessment(attempt)
         assessment["worker"] = attempt["worker"]
         assessment["assessments"][0] = {**copy.deepcopy(manifest["records"][0]["assessment"]), "key": "new-key"}
@@ -2015,6 +2191,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         attempt = next(item for item in handoff["attempts"] if item["packet"]["review_type"] == "integration")
         result = attempt["result"]
         result["candidates"] = [{"key": "transport-envelope", "origin": "specialist"}]
+        self.claim_sources_fixture(result, ["producer.py", "consumer.py", "runtime/launch.js"])
         result["coverage"].update(
             boundary_coverage="Trace the actual native envelope, not just the intermediate helper output.",
             boundary_traces=[{
@@ -2057,6 +2234,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         attempt = self.attempt(plan["packets"]["integration"])
         report = attempt["result"]
         report["candidates"] = [{"key": "contract-gap"}]
+        self.claim_sources_fixture(report)
         report["coverage"]["boundary_traces"] = [{
             "boundary": "Producer to consumer", "producer": "producer.py", "consumer": "consumer.py",
             "via": [], "candidate_keys": ["contract-gap"],
@@ -2086,6 +2264,7 @@ class ReviewAssignmentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     assignments.check_report(plan, broken)
         report["candidates"] = []
+        report["coverage"]["claim_sources"] = []
         report["coverage"].update(boundary_traces=[], boundary_coverage="No relevant runtime boundaries.")
         self.assertTrue(assignments.check_report(plan, attempt)["structurally_complete"])
 

@@ -227,6 +227,7 @@ remain after synchronization finishes.
 | `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
 | `review-run-log` | Keep code-owned private lifecycle records and finalized timing evidence; disabling optional logging does not permit rediscovery or premature timing |
 | `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
+| `review-claim-sources` | Require source accounting for candidates and rejected hypotheses before reviewer completion; disabling it removes the structured accounting requirement, not necessary supporting reads or independent assessment |
 | `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
 | `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |
 | `review-post-comments` | Publishing review-code findings to the PR with `--post-comments`; when disabled the review still runs and reports that posting was off |

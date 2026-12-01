@@ -50,6 +50,24 @@ With the progress helper, register known supporting paths using
 `{"callers": ["path/to/caller"]}` before reading them. Registration establishes
 pending work, not a completed read. Keep discovering additional necessary paths;
 the helper cannot identify undiscovered callers.
+When `claim_sources_required` is true, keep a `claim_sources` entry for each
+candidate and each rejected hypothesis. Before accepting or rejecting a claim,
+identify the source of its requirement and the source of the actual behavior.
+For a wrapper or transport claim, follow the real runtime producer and consumer.
+For an allowance or configuration claim, include the planning/configuration
+producer, not only a validator that accepts its output. These are examples of
+tracing your own claim, not additional review categories.
+Each entry has `key`, `paths`, `status` (`open` or `complete`) and `reason`
+explaining why those sources settle the relevant boundary. Record open questions
+as open entries even before you know the paths. The progress helper retains
+them and adds their paths to pending reads. Mark complete only after resolving
+the source question, not just opening the files. A rejection is a conclusion
+needing evidence too. Keep it as a candidate, or under
+`coverage.rejected_hypotheses` with a stable `key` and `reason`; do not duplicate
+the same key in both lists. Checkpoint the latter with `rejected_hypotheses`.
+Before submission, check that each conclusion reaches the actual source
+boundary and that its paths have whole-file reads. This is part of your current
+assignment, not another agent, review pass or conversation.
 Correct a mistaken worklist entry with a source-grounded `caller_exclusions`
 record as described in PACKETS.md; retain the reason, never waive an owned file
 or a caller still needed by the claim.
@@ -164,6 +182,7 @@ placeholders with the packet values and your actual observations:
     "ambient_sources": [],
     "reference_sources": [],
     "caller_files": [],
+    "claim_sources": [],
     "context_conflicts": []
   },
   "limitations": ["<actual limitations, or use an empty array>"],
@@ -194,6 +213,10 @@ Do not fill a missing record by assumption. A helper cannot prove that text
 was actually read or understood. Before submitting, compare both the owned
 inventory and discovered caller worklist against actual reads. Finish omissions
 within this assignment before calling the report complete.
+When the packet requires claim accounting, the precheck also requires entries
+for all candidates and rejected hypotheses, no open traces and full reads for their paths.
+It cannot establish that the chosen sources are sufficient; independent
+adjudication still checks that judgment.
 
 Before returning, run the caller-supplied record-only precheck on your draft.
 Standalone callers supply `review_assignments.py check-result PACKET RESULT`;

@@ -148,6 +148,15 @@ this worklist separately from completed reads and adds it to the final report.
 Recorded `caller_exclusions` retain reasons for correcting mistaken planned
 callers; they do not remove owned-file or boundary-trace read requirements.
 Registration never certifies that all relevant callers were discovered.
+Packets with `claim_sources_required` also require a `coverage.claim_sources`
+entry for every candidate and every `coverage.rejected_hypotheses` key.
+Each entry records `key`, `paths`, `status` (`open` or `complete`) and a `reason`
+connecting the requirement and actual behavior to the chosen source boundary.
+All declared paths require whole-file reads; complete reports cannot contain
+open or unaccounted claims. Rejected hypotheses outside `candidates` retain
+their key and reason, including through progress checkpoints. This adds source
+accounting within the original category assignment, not another audit or worker.
+It does not prove that no necessary source was missed.
 
 Diagnose and repair format-only errors under PACKETS.md before declaring an
 assignment incomplete. Preserve the original and an auditable corrected copy;

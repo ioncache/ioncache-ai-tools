@@ -86,6 +86,7 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertTrue(defaults["configuration"]["incremental_adjudication_enabled"])
         self.assertTrue(defaults["configuration"]["report_assembly_enabled"])
         self.assertTrue(defaults["configuration"]["partial_consolidation_enabled"])
+        self.assertTrue(defaults["configuration"]["claim_sources_enabled"])
         self.assertEqual(options("--checks", "source")["effective_checks"], "source")
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
                             {"review-targeted-checks": False})
@@ -117,8 +118,14 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertFalse(strict["configuration"]["partial_consolidation_enabled"])
         self.assertTrue(strict["configuration"]["report_assembly_enabled"])
         self.assertTrue(strict["configuration"]["work_progress_enabled"])
+        self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
+                            {"review-claim-sources": False})
+        claims_off = options()
+        self.assertFalse(claims_off["configuration"]["claim_sources_enabled"])
+        self.assertTrue(claims_off["configuration"]["work_progress_enabled"])
+        self.assertTrue(claims_off["configuration"]["incremental_adjudication_enabled"])
         for name in ("review-targeted-checks", "review-incremental-adjudication", "review-report-assembly",
-                     "review-work-progress", "review-partial-consolidation"):
+                     "review-work-progress", "review-partial-consolidation", "review-claim-sources"):
             self.assertNotIn(name, aggregate["configuration"]["review_features"])
 
     def test_explicit_fallback_and_strategy(self):

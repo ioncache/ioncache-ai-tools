@@ -25,6 +25,7 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" launch-prompt \
   "/private/packet.json" --role category-reviewer
 python3 -B "/absolute/plugin/scripts/review_assignments.py" assessment-packet "/private/plan.json" \
   --role report-adjudicator --assignment "assess-security" --result-file "/private/assess-security.json" \
+  --attempt "/private/security-attempt.json" \
   --input "/private/security-packet.json" --input "/private/security-result.json"
 ```
 
@@ -164,13 +165,18 @@ python3 -B "/absolute/plugin/scripts/review_work.py" report "/private/packet.jso
 ```
 
 `checkpoint` accepts a JSON object on stdin with optional `reads`, `callers`,
-`caller_exclusions`, `candidates` and `notes`. For example:
+`caller_exclusions`, `claim_sources`, `rejected_hypotheses`, `candidates` and
+`notes`. For example:
 
 ```json
 {
   "callers": ["src/native-caller.py"],
   "reads": [{"path": "src/example.py", "start": 1, "end": 80, "evidence": "Actual untruncated view of lines 1-80"}],
   "candidates": [{"key": "stable-draft-key", "evidence": "Retained claim and source references"}],
+  "claim_sources": [
+    {"key": "stable-draft-key", "paths": ["src/example.py", "src/native-caller.py"],
+     "status": "open", "reason": "Trace the actual runtime wrapper before deciding the claim."}
+  ],
   "notes": ["Next: trace the caller before deciding whether this candidate is valid."]
 }
 ```
@@ -188,8 +194,15 @@ boundary endpoints. Re-add a caller if later evidence makes it necessary.
 Candidate updates replace only that stable key; omitted candidates and notes
 remain available. Complete each retained candidate's actual evidence and final
 disposition rather than losing it during compaction.
+Claim-source and rejected-hypothesis updates also merge by stable key and survive
+compaction. Each rejected hypothesis has `key` and `reason`; unknown extension
+fields are preserved. A source entry has `key`, `paths`, `status` and `reason`.
+Open entries may have no known paths yet; complete entries need source paths.
+Those paths join the pending read inventory even when not listed in `callers`.
+An exclusion cannot waive a path still referenced by a claim; correct that
+claim's boundary with source evidence if it was mistaken.
 `status` returns remaining ranges, unavailable/changed sources, completed
-read-log entries and this worker's retained drafts. It never reads siblings.
+read-log entries, open claims and this worker's retained drafts. It never reads siblings.
 Unavailable sources remain incomplete while other work and the saved evidence
 stay accessible. Restoring the original source permits the same work to continue.
 
@@ -199,6 +212,14 @@ result checker before writing the exact result destination. Missing required
 reads cannot produce a complete report. A genuinely partial report remains
 partial and returns exit 1; malformed inputs return exit 2. A successful
 record check proves structure, not comprehension or native completion.
+New plans freeze `read_contract: 2` and `claim_sources_required`, enabled by
+default through `review-claim-sources`. Disabling it removes structured claim
+accounting, not necessary caller reads, checkpointing or independent assessment.
+Changing it requires a new phase; do not reinterpret a submitted report.
+With claim accounting enabled, every candidate and rejected hypothesis needs a
+closed source entry and whole-file reads for its paths before completion. The original reviewer settles
+these questions before returning; no new model or review stage is involved.
+Resumed plans keep their older frozen contract rather than acquiring new fields.
 Checkpoint and report writes print compact receipts by default, preserving the
 full evidence on disk rather than repeatedly echoing drafts into context.
 `status` restores the full state; `--details` requests full output after a write.
@@ -212,6 +233,11 @@ do not authorize legacy replacement behavior in a live run.
 Use `assessment-packet` for report adjudicators, finding validators and merge
 adjudicators. It freezes only common principles, IO.md and assessment policies, never
 category discovery instructions. Supply only that role's required input paths.
+New plans also freeze `assessment_contract: 1`. For a report adjudicator,
+`--attempt` supplies the exact original attempt to check and bind. The helper
+puts only its attempt ID and original packet/result identities in
+`assessment_binding`; do not hand-build another binding record carrying the
+reviewer's identity as the adjudicator's `worker`.
 The helper rejects another worker's private progress as an assessment input;
 use its finalized report and source evidence instead.
 Persist its returned packet, then use `launch-prompt` with the matching role.
@@ -383,14 +409,11 @@ incomplete while other authorized work continues.
 
 With `configuration.incremental_adjudication_enabled`, keep a caller-owned
 private `adjudication.json` with exactly `reports` (initially `[]`) and `merge`
-(initially `null`). Each report adjudicator returns:
+(initially `null`). A report adjudicator with an `assessment_binding` packet
+returns the semantic result, without copying identity bookkeeping:
 
 ```json
 {
-  "attempt": "<assessed attempt id>",
-  "worker": null,
-  "packet_identity": "<original packet identity>",
-  "result_identity": "<digest of the original parsed report>",
   "coverage": "complete",
   "evidence": ["<actual compliance assessment and limitations>"],
   "assessments": [
@@ -400,10 +423,37 @@ private `adjudication.json` with exactly `reports` (initially `[]`) and `merge`
 ```
 
 Candidate assessments include the full CONTRACTS.md assessment fields; the
-minimal shape above shows the mechanically checked binding. Include every
+minimal shape above is not a replacement for them. Native development reports
+also need their required `outcome` and `summary`. Include every
 candidate, including rejections. Empty findings still require an independently
 assessed coverage record. Use `coverage: incomplete` for missing work and
 `validation: pending` for required unfinished validation.
+
+After native collection, bind the original output using the prepared packet
+and original attempt:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_assignments.py" bind-assessment \
+  "/private/assess-security-packet.json" "/private/security-attempt.json" \
+  "/private/assess-security.json" --worker "<observed native adjudicator ID>" \
+  > "/private/assess-security-bound.json"
+```
+
+Use `--unknown-worker` instead when the host exposes no native identity.
+Code supplies `attempt`, `packet_identity`, `result_identity` and `worker`,
+then checks all original candidate keys. It retains substantive fields unchanged
+and adds `source_assessment` with the assessment-packet identity, original
+parsed-output identity and the child's reported worker value. The native
+producer observation owns `worker`, even if the child copied the source
+reviewer's ID. Never invent that observation. Conflicting original-report
+bindings still fail instead of rebinding evidence to a different report.
+The helper writes JSON only to stdout; preserve the original file and native
+archive, and select the bound copy in `adjudication.json`. This is record
+assembly, not another agent or semantic correction.
+Older packets without `assessment_binding` keep their original result format:
+`attempt`, `worker`, `packet_identity` and `result_identity` remain in the leaf
+record. In that format, `worker` means the adjudicator's own observed identity
+or null, never the source reviewer.
 
 Retain observed native identities as `adjudicator` entries in `other_workers`
 too, once per worker, including the final merge worker. Unknown identities

@@ -11,7 +11,9 @@ import stat
 import sys
 import tempfile
 
-from review_assignments import check_result, private_result, require, seal, strings, text, verify_identity
+from review_assignments import (
+    check_result, claim_source_rows, private_result, require, seal, strings, text, verify_identity,
+)
 from review_run import decode, regular_fd
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -81,9 +83,15 @@ def load(packet):
 
 def checkpoint(packet, update):
     require(isinstance(update, dict) and
-            update.keys() <= {"reads", "callers", "caller_exclusions", "candidates", "notes"},
-            "Checkpoint accepts only reads, callers, caller_exclusions, candidates and notes")
+            update.keys() <= {"reads", "callers", "caller_exclusions", "claim_sources",
+                              "rejected_hypotheses", "candidates", "notes"},
+            "Checkpoint accepts only reads, callers, caller_exclusions, claim_sources, "
+            "rejected_hypotheses, candidates and notes")
     value = load(packet)
+    claims = {row["key"]: row for row in value.get("claim_sources", [])}
+    for row in claim_source_rows(update.get("claim_sources", [])):
+        claims[row["key"]] = copy.deepcopy(row)
+    value["claim_sources"] = list(claims.values())
     callers = strings(update.get("callers", []), "Supporting caller worklist")
     value["callers"] = list(dict.fromkeys([*value.get("callers", []), *callers]))
     exclusions = update.get("caller_exclusions", [])
@@ -121,6 +129,15 @@ def checkpoint(packet, update):
         require(isinstance(candidate, dict), "Draft candidate must be an object")
         retained[text(candidate.get("key"), "Stable draft candidate key")] = candidate
     value["candidates"] = list(retained.values())
+    rejected = update.get("rejected_hypotheses", [])
+    require(isinstance(rejected, list), "Rejected hypotheses must be a list")
+    retained = {row["key"]: row for row in value.get("rejected_hypotheses", [])}
+    for row in rejected:
+        require(isinstance(row, dict), "Rejected hypotheses must be objects")
+        key = text(row.get("key"), "Rejected hypothesis key")
+        text(row.get("reason"), "Rejected hypothesis reason")
+        retained[key] = copy.deepcopy(row)
+    value["rejected_hypotheses"] = list(retained.values())
     for note in strings(update.get("notes", []), "Continuation notes"):
         if note not in value["notes"]:
             value["notes"].append(note)
@@ -145,7 +162,9 @@ def missing(lines, ranges):
 def status(packet):
     value = load(packet)
     pending, read_log, unavailable = {}, [], {}
-    names = dict.fromkeys([*packet.get("scope_files", []), *value.get("callers", []), *value["reads"]])
+    claims = value.get("claim_sources", [])
+    names = dict.fromkeys([*packet.get("scope_files", []), *value.get("callers", []), *value["reads"],
+                          *(path for row in claims for path in row["paths"])])
     for name in names:
         row = value["reads"].get(name)
         try:
@@ -164,6 +183,8 @@ def status(packet):
     return {"packet_identity": packet["identity"], "pending": pending, "unavailable": unavailable,
             "read_log": read_log, "caller_files": value.get("callers", []),
             "caller_exclusions": value.get("caller_exclusions", []),
+            "claim_sources": claims, "open_claims": [row["key"] for row in claims if row["status"] == "open"],
+            "rejected_hypotheses": value.get("rejected_hypotheses", []),
             "candidates": value["candidates"], "notes": value["notes"]}
 
 
@@ -176,6 +197,15 @@ def write_report(packet, draft):
         *progress["caller_files"]]))
     if progress["caller_exclusions"]:
         result["coverage"]["caller_exclusions"] = progress["caller_exclusions"]
+    claims = {row["key"]: row for row in progress["claim_sources"]}
+    for row in claim_source_rows(result["coverage"].get("claim_sources", [])):
+        claims[row["key"]] = copy.deepcopy(row)
+    if claims:
+        result["coverage"]["claim_sources"] = list(claims.values())
+    rejected = {row["key"]: row for row in progress["rejected_hypotheses"]}
+    rejected.update({row["key"]: row for row in result["coverage"].get("rejected_hypotheses", [])})
+    if rejected:
+        result["coverage"]["rejected_hypotheses"] = list(rejected.values())
     candidates = {row["key"]: row for row in progress["candidates"]}
     candidates.update({row["key"]: row for row in result["candidates"]})
     result["candidates"] = list(candidates.values())
@@ -214,7 +244,8 @@ def main(argv=None):
                      "read_count": sum(row["how"] == "whole" for row in
                                        value.get("read_log", value.get("coverage", {}).get("read_log", []))),
                      "candidate_count": len(value["candidates"]),
-                     **({"pending": value["pending"], "unavailable": value["unavailable"]}
+                     **({"pending": value["pending"], "unavailable": value["unavailable"],
+                         "open_claims": value["open_claims"]}
                         if args.command == "checkpoint" else {"outcome": value["outcome"]})}
         print(json.dumps(value, indent=2))
         return exit_code

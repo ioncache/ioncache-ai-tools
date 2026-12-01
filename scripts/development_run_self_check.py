@@ -27,6 +27,7 @@ import development_handoff as handoffs
 import review_assignments as assignments
 import review_assembly
 import review_options
+import review_progress
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import pytest
@@ -3324,7 +3325,7 @@ class DevelopmentRunTests(unittest.TestCase):
             candidate = results[job["result_file"]]
             if check_envelope and number == 1:
                 self.assertIn("meaningful nonempty text", job["prompt"])
-                self.assertIn("packet_identity, result_identity", job["prompt"])
+                self.assertIn("owner binds them with bind-assessment", job["prompt"])
                 self.assertIn("assessments is []", job["prompt"])
                 path = self.store / "invalid-adjudicator.json"
                 before = (self.store / "RUN.json").read_bytes()
@@ -3378,21 +3379,28 @@ class DevelopmentRunTests(unittest.TestCase):
         adjudication = {"reports": [], "merge": None}
         if incremental:
             requests, results = [], {}
+            bindings = {}
             for index, attempt in enumerate(handoff["attempts"]):
                 path = str(scratch / f"assessment-{index}.json")
                 results[path] = {
                     "outcome": "complete", "summary": "Complete plain-text coverage; no candidates to assess.",
-                    "attempt": attempt["id"], "worker": None, "packet_identity": attempt["packet"]["identity"],
-                    "result_identity": assignments.digest(attempt["result"]), "coverage": "complete",
+                    "coverage": "complete",
                     "assessments": [], "evidence": [f"PRIVATE-ASSESSMENT-{index}: checked original whole-file reads"],
                 }
+                packet = assignments.assessment_packet(
+                    phase, "report-adjudicator", f"assessment-{index}", path,
+                    [attempt["packet"]["result_file"]], attempt=attempt)
+                bindings[path] = (packet, attempt)
                 requests.append({"role": "adjudicator", "result_file": path,
-                                 "prompt": "Report adjudicator: assess only this original report: " +
-                                 json.dumps(attempt)})
+                                 "prompt": "Report adjudicator: use only this frozen packet: " +
+                                 json.dumps(packet)})
             stages = [requests[:1], requests[1:]] if staged else [requests]
             for stage in stages:
                 owner, reports = self.collect_review_stage(owner, stage, results, check_envelope=True)
-                adjudication["reports"].extend(reports)
+                for request, report in zip(stage, reports):
+                    packet, attempt = bindings[request["result_file"]]
+                    adjudication["reports"].append(
+                        review_progress.bind_assessment(packet, attempt, report, None))
             inputs = review_assembly.prepare(phase, handoff, adjudication["reports"])
             judgment = {"schema": 1, "input_identity": inputs["identity"], "worker": None,
                         "outcome": "complete", "summary": "Every category is covered; no findings to reconcile.",

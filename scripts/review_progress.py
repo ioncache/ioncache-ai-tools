@@ -1,10 +1,40 @@
 """Check incremental assessment handoffs without launching or waiting for workers."""
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
 import review_assignments as records
+
+
+def assessment_binding(attempt):
+    return {"attempt": attempt["id"], "packet_identity": attempt["packet"]["identity"],
+            "result_identity": records.digest(attempt["result"])}
+
+
+def bind_assessment(packet, attempt, draft, worker):
+    records.verify_identity(packet)
+    records.verify_identity(packet["instruction_set"])
+    records.verify_identity(attempt["packet"])
+    records.require(packet.get("role") == "report-adjudicator", "Bind only a report-adjudicator result")
+    binding = assessment_binding(attempt)
+    records.require(packet.get("assessment_binding") == binding,
+                    "Assessment binding changed; retain the original assigned report and packet")
+    records.require(isinstance(draft, dict), "Assessment result must be an object")
+    for key, value in binding.items():
+        records.require(key not in draft or draft[key] == value,
+                        f"Assessment binding conflicts at {key}; establish which report was assessed")
+    records.require(worker is None or isinstance(worker, str) and bool(worker.strip()),
+                    "Supply an observed native adjudicator identity or --unknown-worker")
+    records.require(worker is None or worker != attempt["worker"], "Assessment reused a reviewer context")
+    records.require("source_assessment" not in draft, "Bind the original leaf output, not an already bound copy")
+    result = {**copy.deepcopy(draft), **binding, "worker": worker,
+              "source_assessment": {"packet_identity": packet["identity"],
+                                    "result_identity": records.digest(draft),
+                                    "reported_worker": draft.get("worker")}}
+    checked_assessment(result, attempt, require_coverage=False)
+    return result
 
 
 def candidate_keys(result):

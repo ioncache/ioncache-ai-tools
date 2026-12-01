@@ -23,7 +23,12 @@ purpose. Those packets describe the workers' contracts; they are not additional
 discovery instructions for the adjudicator. Matching category labels and valid
 bug reports do not establish that the assigned review was performed.
 Every category must read supporting callers necessary to its own claims and
-applicability. `boundary_traces_required: false` removes only the integration
+applicability. In packets with `claim_sources_required`, use the final report's
+claim-to-source accounting, including rejected hypotheses, to assess whether
+its stated boundary actually supports the conclusion. A closed status and
+matching read receipts do not certify that judgment. Do not require this new
+record shape from older frozen packets or request another audit worker.
+`boundary_traces_required: false` removes only the integration
 record-shape requirement; it does not waive those reads. Conversely, an unchanged
 caller is not automatically required for every category because another category
 needed it. Name the missing file or edge, the affected changed contract or claim,
@@ -75,6 +80,10 @@ work yourself, waive a read prohibition, or rewrite the original report.
 Assess format-only repairs against the preserved original report. A schema
 mismatch alone does not invalidate otherwise complete review work. Use the
 PACKETS.md recovery path without rewriting findings or filling evidence gaps.
+For an `assessment_binding` packet, return coverage, evidence and assessments,
+not copied worker or report identity fields. Code binds the original attempt
+and observed adjudicator identity afterward, preserving your original output.
+The source reviewer's identity is never your own identity.
 
 Return the compliance decision and evidence to the caller. The caller removes
 rejected attempts from the active map, without rewriting their original reports,

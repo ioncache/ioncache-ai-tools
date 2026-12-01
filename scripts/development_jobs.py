@@ -247,8 +247,11 @@ def instructions(assignment, request, executor):
                  "native completion is the handoff notification.\n" if role != "fixer" else "") +
                 ("Native adjudicator report: include outcome (complete, partial, failed or blocked) and "
                  "summary (meaningful nonempty text explaining the coverage judgment and limitations). "
-                 "A Report adjudicator retains attempt, worker, packet_identity, result_identity, coverage, "
-                 "evidence and assessments with every original candidate key. A clean report still needs "
+                 "A Report adjudicator returns coverage, evidence and assessments with every original "
+                 "candidate key. For an assessment_binding packet, omit attempt, worker, packet_identity "
+                 "and result_identity: the owner binds them with bind-assessment after native collection. "
+                 "For a legacy packet retain its binding fields, with worker as your own identity or null, "
+                 "never the original reviewer's identity. A clean report still needs "
                  "outcome, summary and coverage evidence when assessments is []. Never invent findings "
                  "or evidence to satisfy the envelope. A Merge adjudicator preserves the supplied merge "
                  "contract and its bindings; with code assembly, return the complete judgment envelope "

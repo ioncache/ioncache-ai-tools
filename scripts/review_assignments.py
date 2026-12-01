@@ -56,8 +56,10 @@ def verify_plan(plan):
             "Unsupported phase plan; retain original history and use a counted new phase "
             "for the changed instruction/applicability contract; other authorized work remains available")
     read_contract = plan.get("read_contract", 0)
-    require(type(read_contract) is int and read_contract in (0, 1),
+    require(type(read_contract) is int and read_contract in (0, 1, 2),
             "Unsupported read contract; retain original history and use a counted new phase")
+    require(type(plan.get("assessment_contract", 0)) is int and
+            plan.get("assessment_contract", 0) in (0, 1), "Unsupported assessment binding contract")
     execution = plan.get("execution_contract", 0)
     require(type(execution) is int and execution in (0, 1), "Unsupported execution contract")
     require(isinstance(plan.get("phase_id"), str) and
@@ -76,9 +78,12 @@ def verify_plan(plan):
     for category, packet in plan["packets"].items():
         require(packet["instruction_set"] == instruction_set(plan["registry"][category], resources),
                 "Packet differs from frozen instruction resources")
-        if read_contract == 1:
+        if read_contract >= 1:
             require(packet.get("boundary_traces_required") is (category == "integration"),
                     "Packet differs from the frozen boundary-read contract")
+        if read_contract >= 2:
+            require(packet.get("claim_sources_required") is claim_sources_enabled(plan["request"]),
+                    "Packet differs from the frozen claim-source contract")
 
 
 def resource(name, resources=None):
@@ -262,6 +267,8 @@ def freeze_existing(registry, previous, request):
             "Changed report assembly contract requires a new phase")
     require(partial_consolidation_enabled(request) == partial_consolidation_enabled(previous["request"]),
             "Changed partial consolidation contract requires a new phase")
+    require(claim_sources_enabled(request) == claim_sources_enabled(previous["request"]),
+            "Changed claim-source contract requires a new phase")
     require(request["review_options"]["configuration"].get("incremental_adjudication_enabled", True) ==
             previous["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True),
             "Changed adjudication topology requires a new phase")
@@ -302,6 +309,12 @@ def partial_consolidation_enabled(request):
     value = request["review_options"]["configuration"].get("partial_consolidation_enabled", False)
     require(type(value) is bool, "partial_consolidation_enabled must be boolean")
     return value and assembly_enabled(request)
+
+
+def claim_sources_enabled(request):
+    value = request["review_options"]["configuration"].get("claim_sources_enabled", True)
+    require(type(value) is bool, "claim_sources_enabled must be boolean")
+    return value
 
 
 def progress_file(request, filename):
@@ -357,7 +370,8 @@ def prepare(request, previous=None):
     require(names <= resources.keys(),
             "New instruction resources require a counted new phase; retain original history")
     phase_id = previous["phase_id"] if previous is not None else uuid4().hex
-    read_contract = previous.get("read_contract", 0) if previous is not None else 1
+    read_contract = previous.get("read_contract", 0) if previous is not None else 2
+    assessment_contract = previous.get("assessment_contract", 0) if previous is not None else 1
     execution_contract = previous.get("execution_contract", 0) if previous is not None else 1
     applicability = technical_applicability(request, registry)
     required_categories = []
@@ -380,7 +394,8 @@ def prepare(request, previous=None):
             "context": request.get("category_context", {}).get(
                 key, {"history": [], "settled_decisions": []}),
             "checks": checks,
-            "boundary_traces_required": read_contract == 1 and key == "integration",
+            "boundary_traces_required": read_contract >= 1 and key == "integration",
+            **({"claim_sources_required": claim_sources_enabled(request)} if read_contract >= 2 else {}),
             "premises": request.get("premises", []),
             "research": {
                 "directory": private_result(request, Path(request["scratch_directory"]) / "research"),
@@ -391,6 +406,7 @@ def prepare(request, previous=None):
                any("progress_file" in item for item in previous["packets"].values()) else {}),
         })
     return seal({"schema": PLAN_SCHEMA, "phase_id": phase_id, "read_contract": read_contract,
+                 "assessment_contract": assessment_contract,
                  "execution_contract": execution_contract,
                  "policy_resources": resources,
                  "request": request, "registry": registry,
@@ -544,11 +560,48 @@ def boundary_reads(packet, result, *, complete):
     return paths
 
 
+def claim_source_rows(value):
+    require(isinstance(value, list), "Claim sources must be a list")
+    keys = []
+    for row in value:
+        require(isinstance(row, dict), "Claim source entries must be objects")
+        keys.append(text(row.get("key"), "Claim source key"))
+        strings(row.get("paths"), "Claim source paths")
+        text(row.get("reason"), "Claim source reasoning")
+        require(row.get("status") in ("open", "complete"), "Claim source status must be open or complete")
+        require(row["status"] != "complete" or row["paths"],
+                "A complete claim source trace needs actual source paths")
+    strings(keys, "Claim source keys")
+    return value
+
+
+def claim_reads(packet, result, *, complete):
+    if not packet.get("claim_sources_required", False):
+        return []
+    coverage = result["coverage"]
+    rejected = coverage.get("rejected_hypotheses", [])
+    require(isinstance(rejected, list) and all(isinstance(row, dict) for row in rejected),
+            "Rejected hypotheses must be objects with stable keys")
+    keys = strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
+    rows = claim_source_rows(coverage.get("claim_sources", []))
+    traced = {row["key"] for row in rows}
+    require(traced <= set(keys), "Claim sources name an unknown candidate or rejected hypothesis")
+    require(not complete or set(keys) <= traced,
+            "Unaccounted claim sources: " + ", ".join(sorted(set(keys) - traced)) +
+            "; trace each claim's requirement and behavior before submitting this same assignment")
+    pending = [row["key"] for row in rows if row["status"] != "complete"]
+    require(not complete or not pending,
+            "Unfinished claim sources: " + ", ".join(pending) +
+            "; finish these source questions in this assignment, without restarting discovery")
+    return [path for row in rows for path in row["paths"]]
+
+
 def checked_reads(packet, result, *, complete):
     coverage = result["coverage"]
     callers = strings(coverage.get("caller_files", []), "Supporting caller files")
     required = list(dict.fromkeys([
-        *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete)]))
+        *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete),
+        *claim_reads(packet, result, complete=complete)]))
     records = coverage.get("read_log")
     require(isinstance(records, list), "coverage.read_log needs one record per owned file")
     reads = {}
@@ -839,7 +892,7 @@ def read_json(path):
     return json.loads(Path(path).read_text())
 
 
-def assessment_packet(plan, role, assignment, filename, inputs):
+def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None):
     verify_plan(plan)
     require(role in ("report-adjudicator", "finding-validator", "merge-adjudicator"),
             "Assessment packets require one assessment role")
@@ -849,6 +902,13 @@ def assessment_packet(plan, role, assignment, filename, inputs):
     require(not any(Path(path).name.endswith(".progress.json") or
                     Path(path).resolve().name.endswith(".progress.json") for path in inputs),
             "Do not supply another worker's private progress; use its final report and source evidence")
+    binding = None
+    if role == "report-adjudicator" and plan.get("assessment_contract", 0) == 1:
+        require(attempt is not None, "Supply --attempt with the original attempt for code-owned assessment binding")
+        check_report(plan, attempt)
+        from review_progress import assessment_binding
+
+        binding = assessment_binding(attempt)
     names = ["PRINCIPLES.md", "ASSESSMENT.md", "assessment/COMMON.md",
              "assessment/DOCUMENTATION.md", "assessment/TESTS.md"]
     if "IO.md" in plan["policy_resources"]:
@@ -860,8 +920,9 @@ def assessment_packet(plan, role, assignment, filename, inputs):
     contracts = {
         "report-adjudicator": (
             "Write one JSON object with attempt, worker, packet_identity, result_identity, coverage, "
-            "evidence and assessments. Copy exact binding values from the supplied inputs; never guess "
-            "an identity. Assess every original candidate key, including rejected claims. An empty "
+            "evidence and assessments. Copy attempt, packet_identity and result_identity only. "
+            "worker is your own observed identity or null, never the original reviewer's identity. "
+            "Assess every original candidate key, including rejected claims. An empty "
             "assessments list still requires a coverage judgment and evidence. Coverage is complete "
             "or incomplete; candidate validation is valid, invalid, uncertain or pending."),
         "finding-validator": (
@@ -874,10 +935,21 @@ def assessment_packet(plan, role, assignment, filename, inputs):
             "necessary field changes. Otherwise return the final assessments and snapshot-bound "
             "merge receipt. Never rewrite unchanged evidence or invent public finding IDs."),
     }
+    if binding is not None:
+        contracts[role] = (
+            "Write one JSON object with coverage, evidence and assessments. The caller's bind-assessment "
+            "helper supplies attempt, packet_identity, result_identity and the observed assessor worker. "
+            "Do not copy those fields from inputs or identify yourself as the source reviewer. "
+            "Assess every original candidate key, including rejections. An empty assessments list "
+            "still requires coverage and evidence. Coverage is complete or incomplete; validation is "
+            "valid, invalid, uncertain or pending. Preserve additional substantive fields. "
+            "For a native development job also include outcome and a meaningful summary; those "
+            "transport fields do not change the caller-owned identity binding.")
     request = plan["request"]
     return seal({
         **{key: request[key] for key in ("root", "base", "snapshot", "objective", "constraints")},
         "role": role, "assignment": text(assignment, "Assignment"),
+        **({"assessment_binding": binding} if binding is not None else {}),
         "result_file": private_result(request, filename), "inputs": inputs,
         "checks": check_policy(request),
         "research": {"directory": private_result(request, Path(request["scratch_directory"]) / "research"),
@@ -959,6 +1031,14 @@ def main():
     assessment_parser.add_argument("--assignment", required=True)
     assessment_parser.add_argument("--result-file", required=True)
     assessment_parser.add_argument("--input", action="append", required=True)
+    assessment_parser.add_argument("--attempt")
+    bind_parser = commands.add_parser("bind-assessment")
+    bind_parser.add_argument("packet")
+    bind_parser.add_argument("attempt")
+    bind_parser.add_argument("result")
+    identity = bind_parser.add_mutually_exclusive_group(required=True)
+    identity.add_argument("--worker", help="Observed native adjudicator identity, not the original reviewer")
+    identity.add_argument("--unknown-worker", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "prepare":
@@ -977,7 +1057,13 @@ def main():
             return 0
         elif args.command == "assessment-packet":
             value = assessment_packet(read_json(args.plan), args.role, args.assignment,
-                                      args.result_file, args.input)
+                                      args.result_file, args.input,
+                                      attempt=read_json(args.attempt) if args.attempt else None)
+        elif args.command == "bind-assessment":
+            from review_progress import bind_assessment
+
+            value = bind_assessment(read_json(args.packet), read_json(args.attempt),
+                                    read_json(args.result), args.worker)
         else:
             value = check(read_json(args.plan), read_json(args.handoff),
                           read_json(args.adjudication) if args.adjudication else None)
