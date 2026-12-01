@@ -105,6 +105,9 @@ receipts and draft evidence, not messages or shared conclusions. It is never
 another worker's input and never establishes native completion. Keep the packet
 and progress path available through native compaction; the assignment continues
 without redispatch. Completed results remain immutable after collection.
+All new leaf packets freeze IO.md, including report adjudicators, finding
+validators and merge adjudicators. Another worker's packet grants no access to
+its progress, drafts or transcript.
 Include the whole candidate-file inventory for each category and any
 capacity-only owned subset. A language-specific assignment also carries its
 frozen technical-applicability decision and matching paths; the full plan retains
@@ -137,6 +140,14 @@ candidate keys. Every declared path needs a whole-file read, not only the change
 inventory. The worker closes this worklist and uses its supplied record precheck
 before submission. Mechanical success cannot prove that an undiscovered caller
 was unnecessary; independent assessment still checks the real boundaries.
+The flag controls only integration's structured trace records. Necessary
+supporting-caller reads apply to every category within its own purpose.
+`coverage.caller_files` lists identified supporting paths; each listed file
+needs a whole-file receipt for a complete result. The progress helper retains
+this worklist separately from completed reads and adds it to the final report.
+Recorded `caller_exclusions` retain reasons for correcting mistaken planned
+callers; they do not remove owned-file or boundary-trace read requirements.
+Registration never certifies that all relevant callers were discovered.
 
 Diagnose and repair format-only errors under PACKETS.md before declaring an
 assignment incomplete. Preserve the original and an auditable corrected copy;
@@ -173,12 +184,15 @@ The report file contains this entire record; its returned path is only a
 handoff pointer. Reading a path or a short completion message is not reading
 the result. File handoff does not relax the review's read-only target boundary.
 When delegating validation, send the assignment-to-file map, not retyped
-findings. The adjudicator reads the complete original reports, any format-repair records,
+findings. Report and aggregate adjudicators read the complete original reports, any format-repair records,
 and their frozen assignment packets
 within the caller's constraints, assessing actual purpose and applicability
 under ASSESSMENT.md as well as finding validity. Hook approval checks authority,
 not the truth of report contents;
 it never substitutes for adjudication.
+In assembly-enabled phases, the merge adjudicator reads all prepared assessments
+and consults originals for specific reconciliation gaps under ASSEMBLY.md,
+without repeating completed report-level coverage audits.
 Include caller-observed native worker identities in that map; do not infer
 missing launches from a child's unobservable identity. Unknown native visibility
 is a disclosed limitation, not proof of reuse. Source-supported inferred

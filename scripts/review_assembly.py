@@ -54,6 +54,18 @@ def prepare(plan, handoff, reports, *, posting=None, supplemental=None):
     records.verify_plan(plan)
     records.require(records.assembly_enabled(plan["request"]),
                     "Report assembly is not enabled for this frozen phase; use its original merge contract")
+    partial = records.partial_consolidation_enabled(plan["request"])
+    coverage = None
+    if partial:
+        status = review_progress.progress(plan, handoff, {"reports": reports, "merge": None})
+        records.require(status["merge_ready"], "Collect settled independent report assessments before assembly")
+        coverage = {
+            "complete": status["coverage_complete"],
+            "incomplete_attempts": status["incomplete_attempts"],
+            "gaps": [{"attempt": item["attempt"], "evidence": copy.deepcopy(item["evidence"])}
+                     for item in sorted(reports, key=lambda item: item["attempt"])
+                     if item["attempt"] in status["incomplete_attempts"]],
+        }
     supplemental = supplemental_records(plan, handoff, reports, [] if supplemental is None else supplemental)
     attempts = {item["id"]: item for item in handoff["attempts"]}
     selected = list(reports)
@@ -66,7 +78,8 @@ def prepare(plan, handoff, reports, *, posting=None, supplemental=None):
     for report in selected:
         attempt = attempts.get(report.get("attempt"))
         records.require(attempt is not None, "Assessment references an unknown attempt")
-        records.require(review_progress.checked_assessment(report, attempt), "Report assessment is unfinished")
+        records.require(review_progress.checked_assessment(report, attempt, require_coverage=not partial),
+                        "Report assessment is unfinished")
         for worker in (report["worker"], attempt["worker"]):
             if worker is not None:
                 workers.add(worker)
@@ -84,6 +97,7 @@ def prepare(plan, handoff, reports, *, posting=None, supplemental=None):
         "report_identities": sorted(records.digest(item) for item in reports),
         "supplemental_identities": sorted(records.digest(item) for item in supplemental),
         "workers": sorted(workers), "records": rows, "posting": copy.deepcopy(posting),
+        **({"coverage": coverage} if coverage is not None else {}),
     })
 
 
@@ -165,6 +179,7 @@ def checked_fields(item, *, complete, posting):
 
 def assemble(manifest, judgment):
     source, decisions = decisions_for(manifest, judgment)
+    incomplete_coverage = manifest.get("coverage", {}).get("complete") is False
     result = {key: {**copy.deepcopy(value), **copy.deepcopy(decisions[key].get("changes", {}))}
               for key, value in source.items()}
     canonical, keys = {}, set()
@@ -209,14 +224,18 @@ def assemble(manifest, judgment):
                             result[value].get("material") is True for value in targets),
                         "Relationships must name retained material findings")
         item["related_keys"] = [result[value]["key"] for value in targets]
-        checked_fields(item, complete=judgment["outcome"] == "complete", posting=manifest["posting"])
+        checked_fields(item, complete=judgment["outcome"] == "complete",
+                       posting=None if incomplete_coverage else manifest["posting"])
     assessments = [result[key] for key in sorted(result)]
-    return {"outcome": judgment["outcome"], "assessments": assessments,
+    outcome = "incomplete" if incomplete_coverage else judgment["outcome"]
+    return {"outcome": outcome, "assessments": assessments,
             "merge": {"worker": judgment["worker"], "snapshot": manifest["snapshot"],
                       "plan_identity": manifest["plan_identity"],
                       "report_identities": manifest["report_identities"],
-                      "evidence": copy.deepcopy(judgment["evidence"]), "outcome": judgment["outcome"],
+                      "evidence": copy.deepcopy(judgment["evidence"]), "outcome": outcome,
                       "assembly": {"judgment": copy.deepcopy(judgment), "assessments": copy.deepcopy(assessments),
+                                   **({"coverage": copy.deepcopy(manifest["coverage"])}
+                                      if "coverage" in manifest else {}),
                                    "posting": copy.deepcopy(manifest["posting"])}}}
 
 
@@ -257,7 +276,10 @@ def render(handback, *, minimum="Low", known=True):
     all_findings = [item for item in numbered["findings"] if item["report_action"] != "None"]
     findings = [item for item in all_findings if severity[item["severity"]] <= severity[minimum]]
     lines = [f"Review outcome: {handback['outcome']}", "",
-             handback["merge"]["assembly"]["judgment"]["summary"], "",
+             handback["merge"]["assembly"]["judgment"]["summary"], ""]
+    for gap in handback["merge"]["assembly"].get("coverage", {}).get("gaps", []):
+        lines += [f"Incomplete coverage ({gap['attempt']}): " + "; ".join(gap["evidence"]), ""]
+    lines += [
              "| ID | Location | Issue | Severity | Priority | Action | Confidence |",
              "| --- | --- | --- | --- | --- | --- | --- |"]
     for item in findings:

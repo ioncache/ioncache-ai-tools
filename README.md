@@ -113,6 +113,8 @@ durations, a timeline, and recorded waits; missing measurements stay explicit.
 Reviewers use isolated, file-based handoffs and shared source-only research,
 not agent messages. The category roster is never rerun as recovery; only
 immediate startup failures qualify for a bounded retry. Timing renders last.
+Settled findings can be consolidated despite assessed coverage gaps, but the
+report stays incomplete, names those gaps and cannot be posted.
 
 ### Skills
 

@@ -187,6 +187,10 @@ With the default report-assembly setting, follow [ASSEMBLY.md](ASSEMBLY.md):
 the merge adjudicator returns decisions and necessary corrections; the helper copies
 unchanged records, applies those decisions, and renders the findings. Do not
 have a model regenerate complete assessments or rewrite the rendered report.
+With partial consolidation enabled, settled findings can still be merged when
+an adjudicator identifies missing category coverage. The result stays incomplete
+and lists those gaps; it cannot be posted or establish development acceptance.
+Do not launch validators merely to repeat the gap diagnosis or rerun reviewers.
 Diagnose and repair formatting errors through
 PACKETS.md without discarding completed analysis, rerunning discovery or spending
 a replacement round. Preserve originals and report any unrecoverable failure's
@@ -195,7 +199,8 @@ exact cause and attempted recovery.
 Run the packet helper's structural check, then check the returned handback
 against the request, required assignments, worker
 identities, instruction-set identities, and final snapshot. Schedule fresh
-validation for adjudicator-originated findings, gaps, or contradictions.
+validation for adjudicator-originated findings or disputed claim evidence.
+Record missing original coverage without treating validation as replacement discovery.
 Preserve rejected candidates for a calling loop. Mechanical checks are not
 semantic validation. Do not repeat completed specialist investigations merely
 because their adjudicated results returned to the caller.

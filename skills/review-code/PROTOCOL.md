@@ -46,11 +46,24 @@ unchanged callers to your read worklist as you discover them. A documentation
 example, serializer or validator is not necessarily the actual runtime endpoint:
 follow its callers through any wrapping, dispatch and consumption relevant to
 your category. Keep this worklist distinct from completed-read evidence.
+With the progress helper, register known supporting paths using
+`{"callers": ["path/to/caller"]}` before reading them. Registration establishes
+pending work, not a completed read. Keep discovering additional necessary paths;
+the helper cannot identify undiscovered callers.
+Correct a mistaken worklist entry with a source-grounded `caller_exclusions`
+record as described in PACKETS.md; retain the reason, never waive an owned file
+or a caller still needed by the claim.
+`boundary_traces_required: false` waives only the integration-specific report
+shape, never necessary caller reads. Other categories trace only contracts
+relevant to their own purpose, not every runtime edge in the repository.
 When `progress_file` is supplied, use the caller's absolute `review_work.py`
 helper to persist actual returned read ranges, candidates and next steps after
 each bounded batch. Checkpoint before moving to the next large read, not only
 when writing the final report. Record only text actually received and inspected;
 requested ranges and truncated output do not establish completed reads.
+Checkpoint/report commands print compact receipts, not your growing draft.
+Use `status` after compaction to recover the full state; `--details` also
+prints full state after a write when genuinely needed.
 On compaction, recover the packet and your own progress and continue the missing
 ranges and open traces in this same assignment. Compaction, an estimated token
 budget, elapsed time or anticipated context pressure is not failure or permission
@@ -88,6 +101,8 @@ The target is read-only. Write only the assigned private result and progress fil
 disposable files that a permitted check creates outside the reviewed tree, such
 as a self-check's temporary directory. Never write the reviewed tree or another
 worker's report.
+Never read another worker's checkpoint, draft or private notes. A path exposed
+in another packet is not permission to open it; follow the frozen IO.md contract.
 The progress helper may atomically replace its own checkpoint using temporary
 files beside it. Supply checkpoint JSON on stdin to avoid extra scratch files.
 Its file hashes and range union preserve your claims, not proof of comprehension.
@@ -148,6 +163,7 @@ placeholders with the packet values and your actual observations:
     "isolation": "unknown",
     "ambient_sources": [],
     "reference_sources": [],
+    "caller_files": [],
     "context_conflicts": []
   },
   "limitations": ["<actual limitations, or use an empty array>"],

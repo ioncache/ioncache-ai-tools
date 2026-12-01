@@ -186,6 +186,40 @@ class ReviewAssignmentTests(unittest.TestCase):
             review_work.status(escaped)
         self.assertFalse((self.root / "forbidden.json").exists())
 
+    def test_caller_worklist_survives_compaction_and_prevents_premature_completion(self):
+        import review_work
+
+        for name in [*self.request["files"], "native.py"]:
+            (self.root / name).write_text("source\n")
+        packet = assignments.prepare(self.request)["packets"]["documentation"]
+        review_work.checkpoint(packet, {"callers": ["typo.py"], "reads": [
+            {"path": name, "start": 1, "end": 1, "evidence": "Inspected source"}
+            for name in self.request["files"]]})
+        self.assertIn("typo.py", review_work.status(packet)["unavailable"])
+        exclusion = {"path": "typo.py", "reason": "Corrected the filename against the native producer import"}
+        review_work.checkpoint(packet, {"callers": ["native.py"], "caller_exclusions": [exclusion]})
+        resumed = review_work.status(json.loads(json.dumps(packet)))
+        self.assertEqual(resumed["pending"], {"native.py": [[1, 1]]})
+        draft = self.attempt(packet)["result"]
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: native.py"):
+            review_work.write_report(packet, draft)
+        self.assertFalse(Path(packet["result_file"]).exists())
+        review_work.checkpoint(packet, {"reads": [
+            {"path": "native.py", "start": 1, "end": 1, "evidence": "Inspected actual native producer"}]})
+        report = review_work.write_report(packet, draft)
+        self.assertEqual(report["coverage"]["caller_files"], ["native.py"])
+        self.assertEqual(report["coverage"]["caller_exclusions"], [exclusion])
+        self.assertTrue(assignments.check_result(packet, report)["structurally_complete"])
+        report["coverage"]["read_log"] = [
+            row for row in report["coverage"]["read_log"] if row["path"] != "native.py"]
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: native.py"):
+            assignments.check_result(packet, report)
+        review_work.checkpoint(packet, {"callers": ["producer.py"], "caller_exclusions": [
+            {"path": "producer.py", "reason": "Fixture tries to waive an owned-file read"}]})
+        (self.root / "producer.py").write_text("changed source\n")
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads: producer.py"):
+            review_work.write_report(packet, draft)
+
     def test_progress_cli_uses_stdin_and_recovers_unchanged_external_caller_evidence(self):
         import review_work
 
@@ -197,16 +231,22 @@ class ReviewAssignmentTests(unittest.TestCase):
         path = self.scratch / "packet.json"
         path.write_text(json.dumps(packet))
         update = {"reads": [{"path": str(caller), "start": 1, "end": 1,
-                             "evidence": "Actual read of an explicitly allowed unchanged caller"}]}
+                             "evidence": "Actual read of an explicitly allowed unchanged caller"}],
+                  "candidates": [{"key": "retained", "evidence": "PRIVATE-DRAFT-" * 1000}]}
         stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(update).encode()))
         with patch("review_work.sys.stdin", stdin), patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(review_work.main(["checkpoint", str(path), "--input", "-"]), 0)
-        self.assertEqual(json.loads(output.getvalue())["read_log"][0]["path"], str(caller))
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["read_count"], 1)
+        self.assertEqual(receipt["progress_file"], packet["progress_file"])
+        self.assertNotIn("read_log", receipt)
+        self.assertNotIn("PRIVATE-DRAFT-", output.getvalue())
         saved = Path(packet["progress_file"]).read_bytes()
         for item in packet, {"packet": packet}:
             path.write_text(json.dumps(item))
-            with patch("sys.stdout", new_callable=io.StringIO):
+            with patch("sys.stdout", new_callable=io.StringIO) as restored:
                 self.assertEqual(review_work.main(["status", str(path)]), 0)
+            self.assertEqual(json.loads(restored.getvalue())["candidates"], update["candidates"])
         self.assertEqual(Path(packet["progress_file"]).read_bytes(), saved)
 
     def test_assessment_launches_share_principles_not_category_instructions(self):
@@ -214,12 +254,14 @@ class ReviewAssignmentTests(unittest.TestCase):
         principles = plan["policy_resources"]["PRINCIPLES.md"]
         for packet in plan["packets"].values():
             self.assertEqual(packet["instruction_set"]["sources"][0], principles)
+            self.assertIn(plan["policy_resources"]["IO.md"], packet["instruction_set"]["sources"])
         inputs = [str(self.scratch / "source-report.json")]
         for role in ("report-adjudicator", "finding-validator", "merge-adjudicator"):
             with self.subTest(role=role):
                 packet = assignments.assessment_packet(
                     plan, role, role, str(self.scratch / f"{role}-result.json"), inputs)
                 self.assertEqual(packet["instruction_set"]["sources"][0], principles)
+                self.assertIn(plan["policy_resources"]["IO.md"], packet["instruction_set"]["sources"])
                 self.assertFalse(any("/categories/" in item["source"]
                                      for item in packet["instruction_set"]["sources"]))
                 path = self.scratch / f"{role}-packet.json"
@@ -229,6 +271,10 @@ class ReviewAssignmentTests(unittest.TestCase):
                 self.assertEqual(marker, {"packet": str(path), "role": role})
                 with self.assertRaisesRegex(ValueError, "role differs"):
                     assignments.launch_prompt(str(path), "category-reviewer")
+                with self.assertRaisesRegex(ValueError, "private progress"):
+                    assignments.assessment_packet(
+                        plan, role, role, str(self.scratch / f"{role}-result.json"),
+                        [plan["packets"]["correctness"]["progress_file"]])
         with self.assertRaisesRegex(ValueError, "inside private"):
             assignments.assessment_packet(plan, "finding-validator", "escape",
                                           str(self.root / "result.json"), inputs)
@@ -1561,9 +1607,10 @@ class ReviewAssignmentTests(unittest.TestCase):
                 development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], original)
 
-    def assembly_fixture(self):
+    def assembly_fixture(self, *, partial=False):
         self.request["review_options"]["configuration"].update(
-            incremental_adjudication_enabled=True, report_assembly_enabled=True)
+            incremental_adjudication_enabled=True, report_assembly_enabled=True,
+            partial_consolidation_enabled=partial)
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         for attempt in handoff["attempts"][:3]:
@@ -1589,6 +1636,87 @@ class ReviewAssignmentTests(unittest.TestCase):
                     "decisions": [{"record": row["ref"], "reason": "Assessment stands"}
                                   for row in manifest["records"]]}
         return plan, handoff, state, manifest, judgment
+
+    def test_incomplete_coverage_consolidates_without_acceptance_posting_or_rediscovery(self):
+        plan, handoff, state, _, judgment = self.assembly_fixture(partial=True)
+        original = copy.deepcopy(handoff["attempts"])
+        report = state["reports"][0]
+        report.update(coverage="incomplete", evidence=["Missing supporting caller native.py"])
+        progress = review_progress.progress(plan, handoff, state)
+        self.assertTrue(progress["merge_ready"], progress)
+        self.assertFalse(progress["coverage_complete"])
+        posting = {"base": plan["request"]["base"], "reviewed_commit": "c" * 40,
+                   "merge_base": "b" * 40, "prior_threads": []}
+        manifest = review_assembly.prepare(plan, handoff, state["reports"], posting=posting)
+        self.assertEqual(manifest["coverage"]["incomplete_attempts"], [report["attempt"]])
+        judgment["input_identity"] = manifest["identity"]
+        output = review_assembly.assemble(manifest, judgment)
+        self.assertEqual(output["outcome"], "incomplete")
+        state["merge"] = output["merge"]
+        checked = assignments.check(plan, handoff, state)
+        self.assertFalse(checked["structurally_complete"])
+        self.assertTrue(checked["adjudication"]["consolidated"])
+        self.assertIn("coverage remains incomplete", " ".join(checked["errors"]))
+        output["attempts"] = handoff["attempts"]
+        rendered = review_assembly.render(output)
+        self.assertIn("Review outcome: incomplete", rendered)
+        self.assertIn("Missing supporting caller native.py", rendered)
+        self.assertIn("The producer omits a required value.", rendered)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            review_assembly.post_input(output, {})
+        self.assertEqual(handoff["attempts"], original)
+        for name, value in (("plan", plan), ("handoff", handoff), ("adjudication", state),
+                            ("judgment", judgment), ("posting", posting)):
+            (self.scratch / f"{name}.json").write_text(json.dumps(value))
+        args = [str(self.scratch / f"{name}.json") for name in ("plan", "handoff", "adjudication")]
+        posting_args = ["--posting", str(self.scratch / "posting.json")]
+        prepared = run_main(review_assembly, ["prepare", *args, *posting_args], cwd=self.root)
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        assembled = run_main(review_assembly, ["assemble", *args, str(self.scratch / "judgment.json"), *posting_args],
+                             cwd=self.root)
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        final = json.loads(assembled.stdout)
+        self.assertEqual(final["outcome"], "incomplete")
+        self.assertEqual(final["attempts"], original)
+        self.assertTrue(final["ids"])
+        complete_check = run_main(assignments, [
+            "check", args[0], args[1], "--adjudication", args[2]], cwd=self.root)
+        self.assertEqual(complete_check.returncode, 1)
+        self.assertTrue(json.loads(complete_check.stdout)["adjudication"]["consolidated"])
+        state["merge"]["outcome"] = "complete"
+        self.assertFalse(review_progress.progress(plan, handoff, state)["consolidated"])
+        state["merge"] = None
+        report["assessments"][0]["validation"] = "pending"
+        self.assertFalse(review_progress.progress(plan, handoff, state)["merge_ready"])
+        with self.assertRaisesRegex(ValueError, "assessments"):
+            review_assembly.prepare(plan, handoff, state["reports"])
+
+    def test_incomplete_final_judgment_does_not_claim_missing_original_coverage(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture(partial=True)
+        judgment["outcome"] = "incomplete"
+        judgment["decisions"][0]["changes"] = {
+            "validation": "pending", "report_action": "None", "reason": "New conflicting claim evidence"}
+        state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+        checked = assignments.check(plan, handoff, state)
+        self.assertFalse(checked["structurally_complete"])
+        self.assertTrue(checked["adjudication"]["consolidated"])
+        self.assertTrue(checked["adjudication"]["coverage_complete"])
+        self.assertIn("claim-validation gaps", " ".join(checked["errors"]))
+        self.assertNotIn("coverage remains incomplete", " ".join(checked["errors"]))
+
+    def test_partial_consolidation_opt_out_is_frozen_and_preserves_complete_reviews(self):
+        plan, handoff, state, manifest, judgment = self.assembly_fixture(partial=True)
+        state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+        self.assertTrue(assignments.check(plan, handoff, state)["structurally_complete"])
+        changed = copy.deepcopy(self.request)
+        changed["review_options"]["configuration"]["partial_consolidation_enabled"] = False
+        with self.assertRaisesRegex(ValueError, "requires a new phase"):
+            assignments.prepare(changed, plan)
+        plan, handoff, state, _, _ = self.assembly_fixture()
+        state["reports"][0]["coverage"] = "incomplete"
+        self.assertFalse(review_progress.progress(plan, handoff, state)["merge_ready"])
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            review_assembly.prepare(plan, handoff, state["reports"])
 
     def test_assembly_copies_records_and_applies_only_explicit_judgments(self):
         plan, handoff, state, manifest, judgment = self.assembly_fixture()

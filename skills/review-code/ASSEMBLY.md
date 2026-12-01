@@ -6,8 +6,11 @@ duplicates and contradictions, and owns final severity, priority and action.
 Code constructs the report. Do not ask the merge adjudicator to reproduce complete
 assessment records, evidence arrays, coverage summaries or report identities.
 
-This changes neither discovery nor independent report assessment. Keep reading
-the original reports and assessments required by the adjudication contract.
+This changes neither discovery nor independent report assessment. Read every
+prepared assessment, then consult original reports and source for a specific
+cross-report conflict, missing support or necessary correction. Do not repeat
+each report adjudicator's coverage audit or adequate premise research. Original
+reports remain available by reference, not a mandatory second bulk-read pass.
 Do not replace verification with agreement, shorten evidence, change category
 coverage, or add another model pass. Posting-specific fields still belong to
 the merge adjudicator, not category reviewers or earlier report adjudicators.
@@ -36,6 +39,21 @@ workers chose the same issue key. These references are not public finding IDs.
 The input identity covers the selected records, phase, snapshot and posting
 context. Keep this file unchanged throughout judgment.
 
+With the default `review-partial-consolidation` setting, `merge_ready` means all
+original reports passed structural checks and every candidate has a settled
+independent assessment, not that all assessed category coverage is complete.
+The prepared `coverage` record retains incomplete attempts and their original
+coverage evidence. Consolidate these findings without rerunning reviewers or
+having validators fill missing discovery. Pending candidate validation, missing
+reports, invalid bindings and incomplete attempt history still prevent merging.
+
+An incomplete coverage record forces the assembled review outcome to
+`incomplete`, even when the merge judgment is complete. Render and deliver that
+report with its gaps; it cannot establish development acceptance or be posted.
+Do not prepare posting-only fields for this known-incomplete report, even when
+the original posting context is retained in the input.
+Do not launch another merge merely because the final completeness check exits 1.
+
 ## Judge output
 
 Write one decision for every input record, including rejected and duplicate
@@ -62,6 +80,9 @@ in `summary` and `evidence`. The required shape is:
 Use `worker: null` only for unexposed native identity. The caller retains its
 own observed identity under the existing worker contract. The merge adjudicator must be
 independent of every supplied discovery, assessment and supplemental validator.
+`outcome` describes whether this judgment is finished. Code retains any original
+coverage gaps independently; a finished judgment cannot turn them into complete
+review coverage. Keep the summary explicit about those limitations.
 
 Omitted `changes` means keep the assessment fields unchanged. To reject,
 reprioritize or correct an assessment, add `changes` containing only the
@@ -91,8 +112,8 @@ canonical records. Explicitly select existing nonempty relationships too;
 the helper must not guess how they survive deduplication. Public numbering
 and relationship formatting remain code-owned.
 
-When `posting` is present, provide missing or corrected `anchor`, `suggestion`,
-`prior_thread`, `effort` and `fix_steps` in `changes` for reportable canonical
+When `posting` is present and coverage is not incomplete, provide missing or
+corrected `anchor`, `suggestion`, `prior_thread`, `effort` and `fix_steps` in `changes` for reportable canonical
 records. Explicit nulls remain valid where CONTRACTS.md allows them. The
 helper must not invent an anchor, suggestion, sensitivity or correction.
 Do not copy unchanged titles, summaries or evidence into the decision.
@@ -170,5 +191,9 @@ fresh judgment over the updated inputs, not a fresh discovery roster.
 frozen for the phase. Disabled assembly or aggregate adjudication retains the
 existing full-assessment merge contract. Older phases without the setting
 remain on that contract; do not relabel their receipts or reset consumed work.
+`review-partial-consolidation` is separately enabled by default and frozen for
+new phases. Disabled or absent in a saved phase, it preserves the requirement
+for complete assessed coverage before assembly. It has no effect without
+incremental report assembly.
 Assembly failures leave original evidence and other authorized work available.
 Successful structural checks prove neither semantic truth nor a live speedup.

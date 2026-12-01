@@ -22,6 +22,13 @@ report against its frozen packet, including applicability and the single assigne
 purpose. Those packets describe the workers' contracts; they are not additional
 discovery instructions for the adjudicator. Matching category labels and valid
 bug reports do not establish that the assigned review was performed.
+Every category must read supporting callers necessary to its own claims and
+applicability. `boundary_traces_required: false` removes only the integration
+record-shape requirement; it does not waive those reads. Conversely, an unchanged
+caller is not automatically required for every category because another category
+needed it. Name the missing file or edge, the affected changed contract or claim,
+and why the original evidence cannot establish it. Do not reject coverage merely
+because a related file exists or a different tracing style was used.
 For packets requiring boundary traces, assess their actual endpoints and
 coverage explanation, not just the presence of read-log entries. A validator
 and a documentation example can still omit the runtime producer that wraps
@@ -50,7 +57,9 @@ scope breach.
 Compaction alone does not invalidate coverage. Assess the original final report
 and its source references, not how many context windows the worker used. A
 progress file or successful range union is not proof that the source was
-understood. Missing final reads remain incomplete; never ask for a category
+understood. Never open another worker's checkpoint, private draft or transcript,
+even when an original packet exposes its path. Follow the frozen IO.md contract.
+Missing final reads remain incomplete; never ask for a category
 rerun or fill those reads with an adjudicator's investigation.
 
 Assess reported isolation breaches without restarting discovery. Reading a
@@ -73,6 +82,13 @@ only after representation errors have been repaired or explicitly diagnosed as
 unrecoverable. Missing or noncompliant work does not authorize fresh category
 reviewers. Retain precise incomplete coverage. Adjudicator source inspection and another
 category's findings cannot replace the missing independent assignment.
+Where partial consolidation is enabled, assess each original candidate despite
+a coverage gap. Mark coverage incomplete and settle each candidate as valid,
+invalid or uncertain on its own evidence; use pending only for unfinished
+candidate validation, not as a synonym for incomplete coverage. The merge may
+consolidate settled findings, but cannot repair or erase the gap. Additional
+validation is for a disputed finding, not a second audit confirming already
+documented missing discovery.
 
 ## Human report
 

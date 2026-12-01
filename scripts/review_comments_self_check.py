@@ -383,6 +383,13 @@ class DisclosureTests(unittest.TestCase):
         excluded = build(finding("COR1", summary="Like COR9 but worse."), finding("COR9"), exclude=("COR9",))
         self.assertIn("names findings that are not posted: COR9", excluded["rejections"][0]["reason"])
 
+    def test_invalid_related_ids_are_rejected_before_building_payloads(self):
+        for related in ("COR2", [None], ["not-an-id"], ["COR2", "COR2"], ["COR1"]):
+            with self.subTest(related=related), self.assertRaisesRegex(ValueError, "related must list"):
+                build(finding(related=related), finding("COR2"))
+        result = build(finding(related=["COR2"]), finding("COR2"))
+        self.assertIn("Same fix as COR2.", result["payload"]["comments"][0]["body"])
+
     def test_private_paths_are_rejected_but_generic_paths_are_allowed(self):
         with tempfile.TemporaryDirectory() as temp:
             root, out = Path(temp) / "repo", Path(temp) / "session" / "out"

@@ -24,7 +24,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-report-json-recovery", "review-records", "review-incremental-adjudication",
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
-                        "review-work-progress")
+                        "review-work-progress", "review-partial-consolidation")
 
 
 class PostingConflict(ValueError):
@@ -252,6 +252,8 @@ def read_configuration(skill):
         "targeted_checks_enabled": "review-targeted-checks" in catalog and "review-targeted-checks" not in disabled,
         "timing_enabled": "review-timing" in catalog and "review-timing" not in disabled,
         "report_assembly_enabled": "review-report-assembly" in catalog and "review-report-assembly" not in disabled,
+        "partial_consolidation_enabled": "review-partial-consolidation" in catalog and
+        "review-partial-consolidation" not in disabled,
         "research_cache_enabled": "review-research-cache" in catalog and "review-research-cache" not in disabled,
         "run_log_enabled": "review-run-log" in catalog and "review-run-log" not in disabled,
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,

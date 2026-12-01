@@ -137,6 +137,9 @@ language somewhere does not apply that language's rules to every candidate.
 New packets set `boundary_traces_required` for integration. This is part of that
 category's coverage contract, not an additional review purpose or an instruction
 to run probes. Its existing category opt-out still removes the assignment.
+False waives only this record shape, not supporting-caller reads needed by any
+category. Record identified callers in `coverage.caller_files`; complete results
+require whole-file receipts for all those paths.
 The plan's `read_contract: 1` freezes this requirement, including for categories
 enabled later in the phase. Saved schema-4 plans without this marker retain
 contract 0; resume does not retrofit requirements onto their old instructions
@@ -160,11 +163,12 @@ python3 -B "/absolute/plugin/scripts/review_work.py" checkpoint "/private/packet
 python3 -B "/absolute/plugin/scripts/review_work.py" report "/private/packet.json" --input -
 ```
 
-`checkpoint` accepts a JSON object on stdin with optional `reads`, `candidates`
-and `notes`. For example:
+`checkpoint` accepts a JSON object on stdin with optional `reads`, `callers`,
+`caller_exclusions`, `candidates` and `notes`. For example:
 
 ```json
 {
+  "callers": ["src/native-caller.py"],
   "reads": [{"path": "src/example.py", "start": 1, "end": 80, "evidence": "Actual untruncated view of lines 1-80"}],
   "candidates": [{"key": "stable-draft-key", "evidence": "Retained claim and source references"}],
   "notes": ["Next: trace the caller before deciding whether this candidate is valid."]
@@ -174,6 +178,13 @@ and `notes`. For example:
 Use actual one-based inclusive returned ranges, not requested ranges; `0..0`
 represents a verified empty file. Overlaps are unioned. Additional necessary
 callers can use absolute paths when already allowed by the assignment.
+Register known caller paths before reading them. The durable worklist remains
+pending through compaction until actual full-file receipts cover it.
+To correct a typo or a caller proven irrelevant, supply
+`caller_exclusions: [{"path": "old/path", "reason": "source-grounded explanation"}]`.
+The helper removes that planned caller and retains the decision history in the
+checkpoint and final coverage. This cannot waive owned files or declared
+boundary endpoints. Re-add a caller if later evidence makes it necessary.
 Candidate updates replace only that stable key; omitted candidates and notes
 remain available. Complete each retained candidate's actual evidence and final
 disposition rather than losing it during compaction.
@@ -188,6 +199,9 @@ result checker before writing the exact result destination. Missing required
 reads cannot produce a complete report. A genuinely partial report remains
 partial and returns exit 1; malformed inputs return exit 2. A successful
 record check proves structure, not comprehension or native completion.
+Checkpoint and report writes print compact receipts by default, preserving the
+full evidence on disk rather than repeatedly echoing drafts into context.
+`status` restores the full state; `--details` requests full output after a write.
 The original worker must finish its reads and native precheck before returning;
 after native completion/collection, do not revise the archived result or launch
 a replacement as supposed compaction recovery.
@@ -196,8 +210,10 @@ New plans freeze `execution_contract: 1`: after work begins, no new category
 reviewer may replace it. Historical contract-0 records remain inspectable but
 do not authorize legacy replacement behavior in a live run.
 Use `assessment-packet` for report adjudicators, finding validators and merge
-adjudicators. It freezes only common principles and assessment policies, never
+adjudicators. It freezes only common principles, IO.md and assessment policies, never
 category discovery instructions. Supply only that role's required input paths.
+The helper rejects another worker's private progress as an assessment input;
+use its finalized report and source evidence instead.
 Persist its returned packet, then use `launch-prompt` with the matching role.
 The generated marker must be the native prompt's first line. The marked launch
 lets supported hooks bind the actual child to its exact packet and run cache;
@@ -408,7 +424,12 @@ python3 -B "/absolute/plugin/scripts/review_progress.py" \
 them now, even if other categories are missing or running. Track in-flight
 assessment handles in the caller's existing assignment map so repeated
 readiness checks do not launch duplicate work. `merge_ready` requires all
-required coverage and report assessments; only then launch final merge.
+structurally usable original reports and settled independent candidate assessments.
+With partial consolidation enabled, assessed coverage gaps do not block merging;
+`coverage_complete` remains false. Otherwise coverage must also be complete.
+Only then launch final merge. `consolidated` records a checked assembly even when
+coverage gaps keep `complete` false. Deliver that incomplete report without
+rerunning discovery, posting it or treating it as development acceptance.
 The helper writes nothing and launches no agents. An unfinished result is
 progress, not a new permission fence or grounds to discard completed work.
 

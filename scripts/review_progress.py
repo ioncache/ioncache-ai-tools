@@ -16,7 +16,7 @@ def candidate_keys(result):
     return set(keys)
 
 
-def checked_assessment(record, attempt):
+def checked_assessment(record, attempt, *, require_coverage=True):
     records.require(isinstance(record, dict), "Report assessment must be an object")
     records.require(isinstance(attempt["result"], dict), "Assessment needs the original returned report")
     records.require(record.get("packet_identity") == attempt["packet"]["identity"] and
@@ -36,7 +36,7 @@ def checked_assessment(record, attempt):
                         "Invalid assessment validation")
         records.require(bool(records.strings(item.get("evidence"), "Candidate assessment evidence")),
                         "Each assessment needs evidence")
-    return record["coverage"] == "complete" and all(
+    return (not require_coverage or record["coverage"] == "complete") and all(
         item["validation"] != "pending" for item in assessments)
 
 
@@ -74,6 +74,7 @@ def progress(plan, handoff, state):
             else:
                 workers.add(worker)
     missing = records.active_coverage(plan, handoff["active"], indexed, errors, diagnostics)
+    partial = records.partial_consolidation_enabled(plan["request"])
     active = {key for keys in handoff["active"].values() for key in keys}
     selected = {key: attempt for key, attempt in indexed.items() if key in active}
     complete = {}
@@ -83,7 +84,7 @@ def progress(plan, handoff, state):
             records.require(key in selected, "Assessment must name a current active attempt")
             observe_worker(record, workers, declared)
             attempt = indexed[key]
-            ready = checked_assessment(record, attempt)
+            ready = checked_assessment(record, attempt, require_coverage=not partial)
             records.require(key not in complete, "Duplicate active report assessment")
             complete[key] = (ready, records.digest(record))
         except (KeyError, TypeError, ValueError) as error:
@@ -92,9 +93,13 @@ def progress(plan, handoff, state):
              if isinstance(attempt["result"], dict) and not attempt["result_error"] and key not in complete]
     enabled = records.enabled_categories(plan["request"], plan["registry"])
     unresolved = [key for key in enabled if plan["technical_applicability"][key]["status"] == "unknown"]
+    incomplete = sorted(record["attempt"] for record in state["reports"]
+                        if isinstance(record, dict) and record.get("attempt") in complete and
+                        record.get("coverage") != "complete")
+    coverage_complete = not missing and not unresolved and not incomplete
     merge_ready = (not errors and not missing and not unresolved and handoff["history_complete"] is True and
                    set(complete) == active and all(item[0] for item in complete.values()))
-    merged = False
+    merged, consolidated = False, False
     if state["merge"] is not None:
         try:
             merge = state["merge"]
@@ -113,9 +118,13 @@ def progress(plan, handoff, state):
 
                 verify_receipt(plan, handoff, state["reports"], merge)
             merged = merge["outcome"] == "complete"
+            consolidated = True
         except (KeyError, TypeError, ValueError) as error:
             errors.append(str(error))
-    return {"ready": ready, "merge_ready": merge_ready, "complete": merged and not errors,
+    return {"ready": ready, "merge_ready": merge_ready,
+            "coverage_complete": coverage_complete and set(complete) == active,
+            "incomplete_attempts": incomplete, "consolidated": consolidated and not errors,
+            "complete": merged and coverage_complete and not errors,
             "errors": errors, "limitations": diagnostics,
             "evidence_limit": "Record checks cannot prove semantic assessment or native overlap."}
 

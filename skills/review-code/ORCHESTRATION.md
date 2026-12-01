@@ -134,9 +134,15 @@ Queue these single-purpose assignments under actual host concurrency limits;
 never invent a cap or exceed an approved dispatch allowance.
 Use PACKETS.md's incremental records and readiness command. Once all active
 reports have independent assessments, launch a fresh merge adjudicator with
-the original reports and assessments. Integration is evidence to assess, not
+the prepared assessments and original-report references. Its task is cross-report
+reconciliation, not another bulk-read coverage audit. Integration is evidence to assess, not
 a pass for either adjudicator to perform.
 Send partial evidence if blocked, but retain missing assignments as incomplete.
+When partial consolidation is enabled and `merge_ready` is true, an assessed
+coverage gap does not prevent merging settled findings. Deliver the resulting
+incomplete report with its original gaps; do not run a gap-only validator,
+restart discovery, claim complete acceptance or post it. Missing reports and
+pending candidate assessments still require their own honest incomplete outcome.
 Nested mode uses the same pipeline. The `review-incremental-adjudication` opt-out
 retains aggregate adjudication after discovery, with the same coverage,
 independence and evidence requirements.
@@ -162,6 +168,9 @@ only its assigned report, not another worker's report, source, or the ledger.
 When the packet supplies `progress_file`, also allow that exact single-writer
 checkpoint and the helper's atomic replacement files beside it. No worker reads
 another worker's progress. This is durable assignment state, not communication.
+New packets freeze IO.md for category reviewers and every assessment role.
+Input packets can expose progress paths as provenance, never as permission to
+read them. The assessment-packet helper rejects explicit checkpoint inputs.
 The coordinator may prepare assignment maps and single-purpose instruction
 records within the caller-assigned scratch directory. Once dispatched,
 shared request and instruction records are immutable.
@@ -395,8 +404,10 @@ Both modes use a fresh, separately assigned adjudicator. Its one purpose is
 evidence adjudication, not another discovery, standards, or integration pass.
 It receives the assessment policy and original pass records, not a bundle of
 standards-review assignments. It cannot launch workers or take over missing
-passes. Read each report before examining the source evidence needed to
-assess it. Missing or truncated files are incomplete handoffs, not empty
+passes. At report or aggregate assessment, read each original report before
+examining the source evidence needed to assess it. The separate assembly-enabled
+merge stage starts from prepared assessments, following ASSEMBLY.md's targeted
+reconciliation contract. Missing or truncated files are incomplete handoffs, not empty
 findings. Verify assignment, purpose, instruction-set, worker, and snapshot
 identities, including that distinct assignments used distinct contexts. Apply
 ASSESSMENT.md's assignment-compliance check to the work actually reported,

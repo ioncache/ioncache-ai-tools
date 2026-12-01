@@ -80,9 +80,22 @@ def load(packet):
 
 
 def checkpoint(packet, update):
-    require(isinstance(update, dict) and update.keys() <= {"reads", "candidates", "notes"},
-            "Checkpoint accepts only reads, candidates and notes")
+    require(isinstance(update, dict) and
+            update.keys() <= {"reads", "callers", "caller_exclusions", "candidates", "notes"},
+            "Checkpoint accepts only reads, callers, caller_exclusions, candidates and notes")
     value = load(packet)
+    callers = strings(update.get("callers", []), "Supporting caller worklist")
+    value["callers"] = list(dict.fromkeys([*value.get("callers", []), *callers]))
+    exclusions = update.get("caller_exclusions", [])
+    require(isinstance(exclusions, list), "Caller exclusions must be a list")
+    for exclusion in exclusions:
+        require(isinstance(exclusion, dict) and set(exclusion) == {"path", "reason"},
+                "A caller exclusion needs its path and source-grounded reason")
+        name = text(exclusion["path"], "Excluded caller path")
+        text(exclusion["reason"], "Caller exclusion reason")
+        require(name in value["callers"], "Exclude only a registered caller; retain owned-file requirements")
+        value["callers"].remove(name)
+        value.setdefault("caller_exclusions", []).append(copy.deepcopy(exclusion))
     reads = update.get("reads", [])
     require(isinstance(reads, list), "Read receipts must be a list")
     for receipt in reads:
@@ -132,7 +145,7 @@ def missing(lines, ranges):
 def status(packet):
     value = load(packet)
     pending, read_log, unavailable = {}, [], {}
-    names = dict.fromkeys([*packet.get("scope_files", []), *value["reads"]])
+    names = dict.fromkeys([*packet.get("scope_files", []), *value.get("callers", []), *value["reads"]])
     for name in names:
         row = value["reads"].get(name)
         try:
@@ -149,7 +162,8 @@ def status(packet):
             read_log.append({"path": name, "how": "whole",
                              "evidence": "; ".join(row["evidence"]) + "; sha256:" + observed["sha256"]})
     return {"packet_identity": packet["identity"], "pending": pending, "unavailable": unavailable,
-            "read_log": read_log,
+            "read_log": read_log, "caller_files": value.get("callers", []),
+            "caller_exclusions": value.get("caller_exclusions", []),
             "candidates": value["candidates"], "notes": value["notes"]}
 
 
@@ -157,6 +171,11 @@ def write_report(packet, draft):
     progress = status(packet)
     result = copy.deepcopy(draft)
     result["coverage"]["read_log"] = progress["read_log"]
+    result["coverage"]["caller_files"] = list(dict.fromkeys([
+        *strings(result["coverage"].get("caller_files", []), "Supporting caller files"),
+        *progress["caller_files"]]))
+    if progress["caller_exclusions"]:
+        result["coverage"]["caller_exclusions"] = progress["caller_exclusions"]
     candidates = {row["key"]: row for row in progress["candidates"]}
     candidates.update({row["key"]: row for row in result["candidates"]})
     result["candidates"] = list(candidates.values())
@@ -170,6 +189,7 @@ def main(argv=None):
     parser.add_argument("command", choices=("status", "checkpoint", "report"))
     parser.add_argument("packet", type=Path)
     parser.add_argument("--input", type=Path)
+    parser.add_argument("--details", action="store_true", help="Print full state after writes; status always does")
     args = parser.parse_args(argv)
     try:
         packet = read_json(args.packet)
@@ -186,9 +206,18 @@ def main(argv=None):
             else:
                 update = read_json(args.input)
             value = (checkpoint if args.command == "checkpoint" else write_report)(packet, update)
+        exit_code = int(args.command == "report" and
+                        (value["outcome"] != "complete" or value["coverage"]["isolation"] == "contaminated"))
+        if args.command != "status" and not args.details:
+            value = {"packet_identity": packet["identity"], "result_file": packet["result_file"],
+                     "progress_file": packet["progress_file"],
+                     "read_count": sum(row["how"] == "whole" for row in
+                                       value.get("read_log", value.get("coverage", {}).get("read_log", []))),
+                     "candidate_count": len(value["candidates"]),
+                     **({"pending": value["pending"], "unavailable": value["unavailable"]}
+                        if args.command == "checkpoint" else {"outcome": value["outcome"]})}
         print(json.dumps(value, indent=2))
-        return int(args.command == "report" and
-                   (value["outcome"] != "complete" or value["coverage"]["isolation"] == "contaminated"))
+        return exit_code
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"review-work: {error}; preserve your evidence and continue the same assignment. "
               "Do not restart discovery or fabricate read receipts.", file=sys.stderr)
