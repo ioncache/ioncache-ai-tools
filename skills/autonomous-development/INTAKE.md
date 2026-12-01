@@ -50,3 +50,9 @@ A bare invocation, a clarified objective and a finished plan are not execution
 approval. Keep the existing approved-input, permission and finite-limit
 requirements before any initialization or launch. This guide adds no tool hook,
 question marker, task state or persistent approval state.
+
+When presenting a stacked plan, explain and resolve the optional
+`restack_owned_branches` permission with the other initial permissions.
+It covers only owned-child updates with exact expected-head leases after parent
+corrections, never merging or unrestricted force. Do not infer it from bare
+invocation or ordinary push approval.

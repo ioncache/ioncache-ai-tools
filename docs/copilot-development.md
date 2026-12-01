@@ -84,6 +84,12 @@ regressions for deterministic normalization and same-worker acceptance previews.
 Those changes were not substituted into the completed trial's pinned executor;
 their live-host behavior still needs a new authorized trial.
 
+The draft-first lifecycle and its command runner, publication observation,
+focused evidence chain and journaled child refresh have offline regression
+coverage, including generated Claude and Copilot job boundaries. They have not
+completed a new native qualification run. The earlier publication trial used the
+previous lifecycle and does not establish intervention-free draft-first delivery.
+
 The tested APIs were `defineWorkflow`, `joinSession`, `ctx.agent`, `ctx.step`,
 `ctx.pause`, and the session's start/wait/detail/pause/resume/cancel operations.
 Steps are best-effort at-least-once; agent identity is memoized from canonical

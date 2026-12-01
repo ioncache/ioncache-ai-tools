@@ -476,7 +476,7 @@ def restart(folder, state, record, job, key, assignment):
     # The helper cannot tell a restart from an accidental second launch, which
     # would leave two workers running. Roles with external effects keep the
     # strict refusal, so a commit, push, PR or publication is never repeated.
-    plan.require(job["role"] not in run.REVIEW_DEPENDENT_ROLES,
+    plan.require(job["role"] not in run.lifecycle.EXTERNAL_ROLES,
                  f"Worker already started, and {job['role']} has external effects, so a restart cannot "
                  "continue it. Return this limitation; the launcher inspects its report and remote "
                  "effects, then collects it or retires it with shutdown evidence for a counted retry.")

@@ -129,10 +129,10 @@ support during preflight and record observed availability in report evidence.
 Do not install an extension or substitute a merge operation. Publishers recheck
 availability and actual membership before changing stack metadata.
 
-`prepare` checks prerequisite acceptance and published PR heads, not merge status.
+`prepare` checks verified prerequisite publication and PR heads, not review or merge status.
 For a dependent PR, use the supplied `pr_stack.base_commit` and
 `pr_stack.base_branch`. Fetch the approved remote branch and verify its head
-matches that accepted commit. Create the child directly from it; do not merge,
+matches that published commit. Create the child directly from it; do not merge,
 cherry-pick earlier increments or wait for human review. Every prerequisite
 commit must be present in its ancestry. For an independent PR, resolve the
 approved target base and preserve the relationship to the pinned base.
@@ -149,9 +149,24 @@ invented match, overwritten branch or reset allowance.
 `implement` makes the changes required by the approved task, including discovered
 dependencies and tests, runs the specified checks, and
 records evidence. Do not stage, commit, push, or change acceptance requirements.
-Keep compatibility and flag-disabled behavior intact. Return empty `data`;
+Keep compatibility and flag-disabled behavior intact. Return the supplied
+snapshot-bound `data.verification` scopes and check receipts;
 the controller independently fingerprints the actual change. Legacy `paths`
 are not an edit allowlist. Preserve unrelated user work and explicit scope limits.
+
+When `check_runner_enabled` is true, use the pinned executor's
+`scripts/development_operations.py checks STORE --assignment ID`.
+It executes the exact approved commands and working directories, retains bounded
+output privately, and returns `verification` and `verification_receipt`.
+Copy those fields into `data`; separately write `verification_assessment`
+against each approved expected result. Exit zero is not a semantic assessment.
+The same operation covers review-owner, final verification and refresh checks.
+Its default timeout is 600 seconds per command; `--timeout` accepts up to 3600.
+Failed, interrupted, unavailable or source-changing checks cannot pass.
+Repair the source or environment and rerun checks on the current snapshot,
+without repeating unchanged category reviews. When the helper is disabled,
+execute the approved checks and retain the same exact manual verification
+receipts; other acceptance requirements remain active.
 
 The generated implementer prompt includes the shared writing contract and
 canonical category standards from the pinned executor. Resolve actual language,
@@ -198,10 +213,14 @@ For an existing legacy ledger, stop its workers and use `migrate` before
 continuing; never initialize a replacement to relocate history.
 Use the supplied `comparison_base`: the original
 pre-implementation HEAD for a task or the prepared base for a full PR.
-The post-commit PR review is a distinct assignment, not a continuation of the
-task review. Initialize its own ledger and full phase against the committed
-snapshot. Identical file contents do not preserve snapshot identity when
-HEAD/index change. Retain task evidence without relabeling it as PR coverage.
+Lifecycle-2 runs have no task reviews. Review the published draft once, starting
+with a full baseline and the assignment's `--completion-policy`. Under focused
+completion, retain that baseline and return every ordered correction plan/handoff
+in `data.corrections`; each needs affected-category coverage, separate impact
+validation and adjudication. Publication, content-preserving commits and owner
+restarts alone do not require another full review. Changed applicability or
+unproven impact needs additional coverage, not fabricated acceptance.
+Legacy lifecycle-1 PR reviews remain distinct from their task reviews.
 The controller rejects a ledger already completed by another assignment.
 Check and submit completion before exiting: enabled review prechecking returns
 acceptance errors while this owner can still correct the report or dispatch
@@ -396,8 +415,9 @@ recorded `start_fix`. File hints do not fence necessary discovered dependencies.
 It runs relevant checks without staging or committing and preserves unrelated edits.
 After `fix_done`, prepare the focused plan from the saved correction delta and
 persist it through the internal stop/resume checkpoint before dispatch.
-Dispatch independent category-specific correction review and adjudication, then
-complete full-scope confirmation within the original allowances. Follow the
+Dispatch independent category-specific correction review, impact validation and
+adjudication. Under focused completion, finish with that evidence chain.
+Only full completion requires a final full-scope confirmation within the original allowances. Follow the
 shared ledger's interrupted-fix reconciliation rules; do not invent a new edit
 or fabricate focused completion to verify an already-applied correction.
 
@@ -414,6 +434,32 @@ overlap the native host cannot provide. A pre-adjudication check is not the fina
 Unknown native identities remain null and disclosed, not invented or treated as
 proven context reuse. Structural success does not prove semantic completeness.
 
+When `review_materialization_enabled` is true, generate the handoff from
+collected archives instead of copying reports. Save a selection object containing
+`active` (the chosen category result paths) and `other_reports` (the independent
+adjudicator/validator result paths). This selection is the owner's coverage
+decision, not a result inferred by the helper. Require those independent reports
+to name `phase_identity` and `snapshot` from the frozen phase.
+Run the pinned executor's helper:
+
+```sh
+python3 "/private/run/executor/scripts/development_review.py" "/private/run" \
+  --assignment A0007 --plan "/private/run/reports/A0007/phase.json" \
+  --selection "/private/run/reports/A0007/selection.json" \
+  --checks "/private/run/reports/A0007/checks.json"
+```
+
+For a full phase, `checks.json` is the recorded ledger check list, with exact
+`name`, `result` and `evidence` fields. A focused phase omits `--checks`.
+The helper returns immutable-content paths for the checked handoff and
+`review_done` or `fixes_reviewed` payload. Supply your actor/reason when applying
+that payload to the ledger. Finding and disposition judgments remain separate.
+All matching started attempts stay in history; original bytes, repairs and
+unknown identities are preserved. Missing, changed, cross-phase or stale evidence
+requires recovery from its original archive, never another discovery pass just
+to reconstruct bookkeeping. Older packets without phase identity use the existing
+manual handoff protocol. Disabling materialization leaves that protocol available.
+
 Before completion, run every approved task or PR check and preserve its exact
 `name`, including syntax and build checks. Command text is not a substitute for
 the declared name. Record all required results before advancing the ledger.
@@ -428,8 +474,11 @@ unavailable or unexecuted check into a pass. This report correction does not
 repeat category reviews, reopen the ledger or refund any allowance.
 
 When complete, the owner writes the development report with `data.ledger`,
-`data.plan`, and `data.handoff`: paths to the ledger and the final full phase's
-frozen plan and checked handoff. Keep both JSON files in the run's private reports.
+`data.plan`, and `data.handoff`: paths to the ledger and the required full
+phase's frozen plan and checked handoff. Focused completion keeps the original
+full baseline here and returns ordered correction plans/handoffs in
+`data.corrections`. Full-confirmation completion uses the final full phase.
+Keep all JSON evidence in the run's private reports.
 When incremental adjudication is enabled, include `data.adjudication`, the
 private JSON file used by the final check. Acceptance rechecks its bindings.
 Persistent progress retains the full identity-bound assessment and merge records.
@@ -451,10 +500,11 @@ development preparation, never a completed review pass.
 
 ## Commit, publication, and evidence
 
-`commit` checks completed acceptance before staging only the approved changes.
+`commit` checks snapshot-bound task verification or, after PR review, completed
+review acceptance before staging only the approved changes.
 Preserve unrelated files and existing commits. Use project commit conventions,
 never amend unless separately approved. Inspect HEAD before retrying after a
-lost response; return `data.commit` for the actual accepted commit.
+lost response; return `data.commit` for the actual committed snapshot.
 
 `draft` pushes only the owned branch without force, then creates or updates its
 draft PR against its planned target, including an unmerged predecessor branch.
@@ -475,21 +525,38 @@ failure is not tool absence; preserve the error and existing PRs for recovery.
 Never use `gh stack merge`, `gh pr merge`, a merge API, auto-merge or merge queues.
 This skill does not merge branches locally either.
 Record `data.stack` with observed `available`, `tool` and `evidence`.
-Both publication roles verify and report `data.base_branch` and `data.base_commit`
+The `draft`, `publish` and `ready` roles verify and report `data.base_branch` and `data.base_commit`
 against the child's pinned comparison base. Do not silently retarget to the
 default branch or include a predecessor's changes in this PR's review delta.
 The installed linking contract is also documented at
 https://docs.github.com/en/pull-requests/reference/stacked-prs-cli-commands.
 
-Both `draft` and `ready` must apply [FOLLOW_UPS.md](FOLLOW_UPS.md): include
+The `draft`, `publish`, `draft-status` and `ready` roles apply [FOLLOW_UPS.md](FOLLOW_UPS.md): include
 **Known issues not fixed here** from the cumulative inventory, safely publish
 or reuse tickets only within the assignment's authority, and return
 `data.follow_up_issues` with observed links or explicit unfiled reasons.
 Do not turn a ticket failure into a blocked development result.
 
-`audit-initial` and `audit-final` follow [AUDIT.md](AUDIT.md). If the assignment
+`publish` pushes the accepted correction commit without force to the existing
+draft. `verify` then runs all supplied task/PR checks, including required CI,
+for that exact published head and returns `data.verification`. Failed or pending
+checks leave the draft incomplete; earlier check receipts are not substitutes.
+
+`refresh` is limited to the assigned owned child and pinned dependency heads.
+Keep the original head at its assigned backup ref, rebase only child commits,
+run every required check and publish with the exact expected-head lease. Never
+refresh a rejected lease, overwrite concurrent remote work or change another
+branch. Preserve stack membership; use available `gh stack` support where needed.
+Return the pinned previous head and actual refreshed head/base. The following
+review includes any conflict resolution.
+
+`draft-status` reports incomplete work on the existing draft without pushing
+attempted corrections, replacing the PR or marking ready. Distinguish published
+code from local attempts and unfiled issues from successfully created tickets.
+
+`audit-initial`, `audit-incomplete` and `audit-final` follow [AUDIT.md](AUDIT.md). If the assignment
 reports audit publication disabled, return `data: {"disabled": true}` without
-exporting or publishing. Otherwise, verify the accepted implementation commit
+exporting or publishing. Otherwise, verify the published code commit
 is pushed to the existing PR's owned branch, then export, inspect and publish
 the permitted audit bundle. Return the helper's exact receipt as `data`.
 Only these workers may publish audit pages, update the wiki index and edit the
@@ -500,8 +567,10 @@ On failure preserve exports, existing wiki pages/rows, PR text and diagnostics; 
 blocked or recover the same operation from observed state without duplicating it.
 
 `ready` verifies current code, checks, review evidence, artifact freshness, and
-PR head. Push any accepted final correction commit without force, update the
-description/evidence, and mark ready. Never approve, merge, deploy, or activate
+PR head. Lifecycle-2 corrections are already published and verified; update the
+description/evidence and mark ready without pushing another revision.
+Legacy lifecycle-1 readiness still publishes its accepted final commit.
+Never approve, merge, deploy, or activate
 production flags. Publication data includes `commit`, `url`, `state` (`draft`
 or `ready`), and `evidence` identifying the actual observed remote state.
 When audit publication is enabled, verify the retained final receipt and its PR

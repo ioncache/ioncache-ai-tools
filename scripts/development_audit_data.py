@@ -8,6 +8,29 @@ import review_assignments
 from development_audit_render import first_sentence, human_title
 
 
+def lifecycle_details(state, assignment, snapshot):
+    if state.get("lifecycle", 1) == 1:
+        return {}
+    progress = state["prs"][assignment["pr"]]
+    status = {"audit-initial": "not_started", "audit-final": "accepted"}.get(assignment["role"])
+    if assignment["role"] == "audit-incomplete":
+        status = "accepted" if progress.get("accepted") == snapshot else "incomplete"
+    if status is None:
+        reviewed = any(item["role"] == "review" and item["pr"] == assignment["pr"]
+                       for item in state["history"])
+        status = "accepted" if progress.get("accepted") else "incomplete" if reviewed else "not_started"
+    result = {"review_status": status}
+    if assignment["role"] != "archive":
+        result["comparison_base"] = progress["published"]["base"]
+    if status == "incomplete":
+        attempted = assignment["before"]
+        result["attempted_review"] = {
+            "code_commit": attempted["head"], "snapshot": plan.digest(plan.encode(attempted)),
+            "matches_published": assignment["role"] != "archive" and attempted == snapshot,
+        }
+    return result
+
+
 def category(value, categories):
     if value in categories or review_assignments.PROJECT_ID.fullmatch(value):
         return value

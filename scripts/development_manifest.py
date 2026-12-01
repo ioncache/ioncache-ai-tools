@@ -15,7 +15,11 @@ EXECUTION_ADAPTERS = {
 ROLE_PERMISSIONS = {"preflight": ("commit", "push", "create_pr", "mark_ready"),
                     "commit": ("commit",), "draft": ("push", "create_pr"),
                     "ready": ("push", "mark_ready"), "evidence": ("screenshots",),
+                    "publish": ("push",),
+                    "draft-status": ("create_pr",),
+                    "refresh": ("commit", "push", "restack_owned_branches"),
                     "audit-initial": ("publish_audit", "push", "create_pr"),
+                    "audit-incomplete": ("publish_audit", "push", "create_pr"),
                     "audit-final": ("publish_audit", "push", "create_pr")}
 
 
@@ -265,7 +269,7 @@ def validate(manifest, folder):
     for value in manifest["limits"].values():
         require(type(value) is int and value > 0, "Limits must be positive integers")
     permission_names = "commit push create_pr mark_ready screenshots"
-    for name in ("publish_audit", "create_follow_up_issues"):
+    for name in ("publish_audit", "create_follow_up_issues", "restack_owned_branches"):
         if isinstance(manifest["permissions"], dict) and name in manifest["permissions"]:
             permission_names += " " + name
     fields(manifest["permissions"], permission_names)

@@ -124,9 +124,9 @@ into a strict dependency, or omit a real one to make a plan look parallel.
 
 Use an explicit acyclic dependency graph for PRs and tasks. Arrange dependent
 PRs into bottom-to-top branch chains: the first targets the intended base branch,
-and each later PR branches from and targets its predecessor's accepted published
+and each later PR branches from and targets its predecessor's verified published
 commit and branch. All PRs remain unmerged for separate human review, and each
-diff contains only that increment. Publication and completed acceptance, not a
+diff contains only that increment. Verified draft publication, not review or a
 human merge, make a predecessor available to its successor.
 
 Record the predecessor in `dependencies` and its branch in `target`. Every
@@ -135,6 +135,14 @@ before approval rather than inventing integration merges or putting one PR in
 multiple native stacks. Independent chains can target the same default branch.
 Use `gh stack` when available; the ordinary dependent-PR chain is the fallback
 when it is unavailable. Stack creation or linking never grants merge authority.
+
+Deliver eligible drafts before independent review, then review from base to tip.
+Resolve `restack_owned_branches` at initial approval: parent corrections may
+require an owned child rebase and an exact expected-head lease. This separate,
+optional permission never authorizes merges, unrestricted force or default-branch
+updates. Without it, preserve stale-base drafts and report the limitation.
+Include final published-head checks and bounded incomplete-reporting work in
+assignment limits, rather than spending every assignment on review retries.
 
 Independent increments can still proceed, though eligibility does not promise
 concurrent implementation. A PR dependency does not prove that a migration ran
@@ -149,10 +157,10 @@ is preferable.
 For each real prerequisite, name the required outcome, its evidence source, and
 the revision or environment the evidence applies to:
 
-- **Same-PR task prerequisite:** the task's completion and acceptance evidence,
+- **Same-PR task prerequisite:** the task's snapshot-bound checks and commit evidence,
   not a separate merge.
-- **Cross-PR prerequisite:** the predecessor's completed acceptance, published
-  PR and exact accepted commit, with every prerequisite commit present in the
+- **Cross-PR prerequisite:** the predecessor's verified published
+  PR and exact published commit, with every prerequisite commit present in the
   dependent base. Preparation pins that commit without merging anything
   ([WORKERS.md](WORKERS.md)). The controller checks prerequisite identities,
   commit ancestry, the immediate predecessor's fetched ref and the prepared

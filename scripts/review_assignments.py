@@ -245,11 +245,20 @@ def validate_context(request, registry):
     if request["kind"] == "full":
         require(correction is None, "A full review must not inherit a focused correction delta")
         return
-    require(isinstance(correction, dict) and set(correction) == {"before", "after", "delta"},
+    require(isinstance(correction, dict) and
+            {"before", "after", "delta"} <= correction.keys() <= {"before", "after", "delta", "impact"},
             "A focused request needs correction before, after and delta")
     text(correction["before"], "Correction before snapshot")
     require(correction["after"] == request["snapshot"], "Correction after snapshot mismatch")
     require(isinstance(correction["delta"], list), "Correction delta must contain the complete diff records")
+    if "impact" in correction:
+        impact = correction["impact"]
+        require(isinstance(impact, dict) and set(impact) == {"status", "files", "evidence"},
+                "Correction impact needs status, files and evidence")
+        require(impact["status"] in ("complete", "unknown"), "Invalid correction impact status")
+        require(set(strings(impact["files"], "Affected files")) == set(request["files"]),
+                "Affected files must match the focused candidate inventory")
+        require(bool(strings(impact["evidence"], "Impact evidence")), "Impact evidence is required")
 
 
 def freeze_existing(registry, previous, request):
@@ -422,6 +431,7 @@ def prepare(request, previous=None):
             **{k: request[k] for k in required - {"review_options", "scratch_directory", "files"}},
             **({"run_id": request["run_id"]} if "run_id" in request else {}),
             "candidate_files": request["files"], "scope_files": request["files"],
+            "phase_id": phase_id,
             "review_type": key, "assignment": f"{key}-initial",
             "instruction_set": instruction_set(entry, resources),
             **({"source_batches_enabled": source_batches_enabled(request)} if previous is None or

@@ -70,7 +70,7 @@ repaired, retry the lookup before applying the default intake.
    planning setting below. When it is enabled, make these decisions with
    [PLANNING.md](PLANNING.md): PR slicing, the feature-flag decision, issue
    structure, boundary contracts, prerequisite evidence and conditional candidates.
-   Dependent increments branch from and target their predecessor's accepted,
+   Dependent increments branch from and target their predecessor's verified,
    published branch. Prepare the whole chain for separate human review without
    waiting for merges. Use available `gh stack` support to link the PRs; otherwise
    retain an ordinary dependent-PR chain.
@@ -99,8 +99,13 @@ repaired, retry the lookup before applying the default intake.
      destination.
    - An instruction to implement with the required permissions names `commit`,
      PR publication and the presented plan's model choices and finite limits.
-     It does not name `publish_audit`, `create_follow_up_issues` or
-     `screenshots`.
+     It does not name `publish_audit`, `create_follow_up_issues`,
+     `restack_owned_branches` or `screenshots`.
+   - Explain `restack_owned_branches` separately: parent corrections may require
+     rebasing an already-published owned child and updating only that branch
+     with an exact expected-head lease. Omission means false. It never allows
+     merges, unrestricted force, default-branch updates or replacing concurrent
+     remote work. Resolve this once during plan approval, not every turn.
    - Ask about anything it does not name, with the explanations below for audit
      and follow-up publication, and about content changed outside the
      authorization's scope.
@@ -344,8 +349,14 @@ work, and evidence references. A runtime success is not acceptance. Include a
 list in the final report, following [FOLLOW_UPS.md](FOLLOW_UPS.md). Use the
 cumulative `progress.known_issues`, not only the last review's action count.
 Ticket failures remain visible but do not add readiness gates. Mark a PR
-ready only for its verified revision. Never approve or merge it, force-push,
-push the default branch, deploy, or change production flags.
+ready only for its verified revision. Never approve or merge it, use unrestricted
+force, push the default branch, deploy, or change production flags. Only an
+approved `refresh` assignment may update an owned child with the exact
+expected-head lease specified in `CONTRACT.md`.
+New runs deliver eligible verified drafts before independent review, then use
+one full baseline plus validated correction reviews. Exhausted work retains its
+draft and findings, uses bounded incomplete reporting, and does not stop eligible
+independent work or become accepted.
 When audit publication is approved and enabled, publish initial evidence after
 creating the draft PR and final evidence before readiness. Update one readable
 wiki page per PR; preserve prior versions in wiki history and retained receipts.

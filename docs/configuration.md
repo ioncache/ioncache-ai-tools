@@ -351,6 +351,23 @@ It preserves analysis and original bytes; conflicting identities remain errors.
 owner's submission returns, allowing same-worker recovery within existing limits.
 Disabling either leaves final validation mandatory and other recovery independent.
 
+`autonomous-development-review-materialization` generates checked handoffs and
+ledger pass payloads from collected original reports. Owners still select active
+coverage and obtain independent semantic assessments. Disabling it retains the
+manual handoff protocol, original archives and the same acceptance requirements.
+
+`autonomous-development-check-runner` executes approved checks with bounded time
+and output, retaining private snapshot-bound receipts. Workers separately assess
+the approved expected results. It also supplies the journaled owned-child
+refresh helper. Disabling it allows the existing manual checks and refresh
+receipts without changing permissions, ownership or final verification.
+
+`autonomous-development-publication-observation` reads the approved repository's
+PR before recording publication or readiness. Repository, branch, head, base and
+draft state must match. API failures preserve the prior state and remain
+recoverable by inspecting the existing PR and collecting again. Disabling this
+observation does not disable local snapshot, permission or ownership checks.
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON
@@ -364,6 +381,17 @@ See [../skills/review-code/PACKETS.md](../skills/review-code/PACKETS.md).
 an accepted review. It preserves the original review and all consumed allowances;
 changed patches still require a counted review. Disabling it does not change
 normal acceptance, review or read-only inspection.
+
+`autonomous-development-focused-acceptance` enables new development reviews to
+complete from one comprehensive baseline plus validated correction evidence.
+Disabling it selects full-confirmation review at reservation; it does not restore
+task-level reviews before draft publication or reinterpret an existing ledger.
+
+`autonomous-development-stack-refresh` enables dependency-refresh assignments
+for already-published children. It still requires explicit
+`restack_owned_branches` permission and exact expected-head leases for owned
+branches. Disabling it preserves affected drafts as incomplete while independent
+work and reporting remain available. Neither setting authorizes merges.
 
 `autonomous-development-default-intake` is enabled by default. It adds guided
 preparation when a human invokes the skill without arguments: use one clear

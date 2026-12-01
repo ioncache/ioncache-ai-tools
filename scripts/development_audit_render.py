@@ -29,15 +29,19 @@ MODEL_STAGES = (
     ("Implementation and fixes", ("implement", "fixer")),
     ("Review and judgment", ("reviewer", "adjudicator", "validator")),
     ("Review coordination", ("review-owner",)),
-    ("Setup and delivery", ("preflight", "prepare", "commit", "draft", "ready",
-                            "evidence", "audit-initial", "audit-final", "development-control")),
+    ("Setup and delivery", ("preflight", "prepare", "commit", "draft", "publish", "verify", "refresh",
+                            "draft-status", "ready",
+                            "evidence", "audit-initial", "audit-final", "audit-incomplete", "development-control")),
 )
 ROLE_NAMES = {
     "implement": "Implementer", "fixer": "Fixer", "reviewer": "Category reviewers",
     "adjudicator": "Adjudicator", "validator": "Validator", "review-owner": "Review owner",
     "preflight": "Host checks (preflight)", "prepare": "Worktree and branch setup (prepare)",
     "commit": "Commit", "draft": "Draft PR", "ready": "Readiness",
+    "publish": "Publish accepted corrections", "draft-status": "Incomplete draft status",
+    "verify": "Published-head verification", "refresh": "Owned-child refresh",
     "evidence": "UI evidence", "audit-initial": "Initial audit", "audit-final": "Final audit",
+    "audit-incomplete": "Incomplete audit",
     "development-control": "Run bookkeeping",
 }
 
@@ -111,9 +115,10 @@ def issue_link(url, repo):
     return f"[{label}]({url})"
 
 
-def finding_entry(item, repo):
+def finding_entry(item, repo, *, attempted=False):
     categories = ", ".join(category_name(value) for value in item["category"]) or "Category unavailable"
-    line = (f"**{status(item)}** &#183; {item['severity'].lower()} impact &#183; "
+    label = "Confirmed, fixed in attempted review only" if attempted and group(item) == "fixed" else status(item)
+    line = (f"**{label}** &#183; {item['severity'].lower()} impact &#183; "
             f"{text(categories)} &#183; found in: {text(item['pass'])}")
     if item["tracking_issues"]:
         line += " &#183; tracked in " + ", ".join(issue_link(url, repo) for url in item["tracking_issues"])
@@ -121,8 +126,9 @@ def finding_entry(item, repo):
              f"**What was reported:** {text(item['summary'])}", ""]
     if group(item) == "fixed":
         initial = item["decisions"][0]["reason"] if item["decisions"] else item["reason"]
+        action = "Recorded attempted correction" if attempted else "How it was fixed"
         lines += [f"**Why it mattered:** {text(first_sentence(initial))}", "",
-                  f"**How it was fixed:** {text(item['reason'])}", ""]
+                  f"**{action}:** {text(item['reason'])}", ""]
     else:
         lines += [f"**Why:** {text(item['reason'])}", ""]
     if item["locations"] and group(item) != "rejected":
@@ -138,7 +144,7 @@ def finding_entry(item, repo):
     return lines
 
 
-def outcome_rows(items):
+def outcome_rows(items, *, attempted=False):
     counts = Counter(group(item) for item in items)
     rows = [
         ["Fixed", str(counts["fixed"]), "Confirmed problems with verified corrections"],
@@ -146,6 +152,9 @@ def outcome_rows(items):
         ["Accurate with no change needed", str(counts["no_change"]), "Confirmed observations explicitly left unchanged"],
         ["Rejected", str(counts["rejected"]), "Claims judged not to be defects"],
     ]
+    if attempted:
+        rows[0] = ["Fixed in attempted review only", str(counts["fixed"]),
+                   "Recorded corrections; publication is not established by review results"]
     if counts["unresolved"]:
         rows.append(["Unresolved", str(counts["unresolved"]), "Validity has not been established"])
     rows.append(["**Total**", f"**{len(items)}**", "Available recorded findings only"])
@@ -191,6 +200,9 @@ def model_rows(bundle):
     for stage, roles in MODEL_STAGES:
         grouped = defaultdict(list)
         for role in roles:
+            if "review_status" not in bundle and role in ("publish", "verify", "refresh",
+                                                        "draft-status", "audit-incomplete"):
+                continue
             records = [item for item in bundle["models"] if item["role"] == role]
             selections = {(item["selected_model"], item["selected_effort"]) for item in records}
             selections.update((choice["model"], choice["effort"])
@@ -224,11 +236,22 @@ def verification_rows(bundle):
 
 def identifiers(bundle, items):
     publication = bundle["publication"]
+    label = "Audited published commit" if "review_status" in bundle and bundle["stage"] != "archive" else "Reviewed commit"
     lines = ["## Identifiers", "", "For tooling and cross-checking only; not needed to read this report.", "",
              f"- Development run: {code(bundle['run'])}",
              f"- Publication assignment: {code(bundle['assignment'])}",
-             f"- Reviewed commit: {code(bundle['code_commit'])}",
+             f"- {label}: {code(bundle['code_commit'])}",
              "- PR head at publication: " + (code(publication["head"]) if publication["head"] else "Not observed")]
+    if "review_status" in bundle:
+        lines.append(f"- Audited snapshot: {code(bundle['snapshot'])}")
+    if "comparison_base" in bundle:
+        lines.append(f"- Published comparison base: {code(bundle['comparison_base'])}")
+    if "attempted_review" in bundle:
+        attempted = bundle["attempted_review"]
+        lines += [f"- Attempted-review local HEAD: {code(attempted['code_commit'])}",
+                  f"- Attempted-review worktree snapshot: {code(attempted['snapshot'])}",
+                  "- Attempted snapshot matches published snapshot: " +
+                  ("Yes" if attempted["matches_published"] else "Not established; do not infer publication")]
     if publication["head"] and publication["head"] != bundle["code_commit"]:
         lines.append("- Commit mismatch: the PR head differs from the reviewed commit. "
                      "This audit does not establish review coverage for the newer head.")
@@ -272,12 +295,15 @@ def gaps_section(bundle, items):
     return lines + [""]
 
 
-def finding_sections(items, repo):
+def finding_sections(items, repo, *, attempted=False):
     lines = []
     for key, heading, blurb in SECTIONS:
         selected = [item for item in items if group(item) == key]
         if key == "unresolved" and not selected:
             continue
+        if attempted and key == "fixed":
+            heading = "Corrections recorded in attempted review"
+            blurb = "These results concern attempted review snapshots, not confirmed published corrections."
         lines += [f"## {heading} ({len(selected)})", "", blurb, ""]
         if key == "rejected":
             lines += ["<details><summary>Show all rejected findings</summary>", ""]
@@ -286,7 +312,7 @@ def finding_sections(items, repo):
         for index, item in enumerate(selected):
             if index:
                 lines += ["---", ""]
-            lines += finding_entry(item, repo)
+            lines += finding_entry(item, repo, attempted=attempted)
         if key == "rejected":
             lines += ["</details>", ""]
     return lines
@@ -308,7 +334,8 @@ def render(bundle):
     items = findings(bundle)
     repo = publication["pr_url"].split("/pull/")[0].removeprefix("https://github.com/") if publication["pr_url"] else ""
     link = issue_link(publication["pr_url"], repo) if publication["pr_url"] else "Not recorded"
-    stage = {"audit-initial": "an initial audit", "audit-final": "a final audit", "archive": "a historical export"}[bundle["stage"]]
+    stage = {"audit-initial": "an initial audit", "audit-final": "a final audit",
+             "audit-incomplete": "an incomplete audit", "archive": "a historical export"}[bundle["stage"]]
     top = f"Pull request: {link}"
     if public.get("issues"):
         top += " &#183; Issue: " + ", ".join(issue_link(url, repo) for url in public["issues"])
@@ -317,7 +344,20 @@ def render(bundle):
     if bundle["stage"] == "archive":
         lines += [f"Historical run outcome: {code(bundle.get('run_outcome', 'Not recorded'))}.",
                   "This publication does not establish current PR review acceptance.", ""]
-    lines += table(["Result", "Findings", "Meaning"], outcome_rows(items))
+    review_status = bundle.get("review_status")
+    if review_status:
+        account = {
+            "not_started": "Review has not started. Implementation checks are not independent review acceptance.",
+            "accepted": "Review acceptance was recorded for the audited snapshot. Readiness is a separate operation.",
+            "incomplete": "Review acceptance was not obtained. Recorded fixes and checks concern attempted-review "
+                          "snapshots, which may contain private, uncommitted changes. They do not establish "
+                          "that corrections were published.",
+        }[review_status]
+        lines += [f"Review status: {review_status.replace('_', ' ')}. {account}", ""]
+        if review_status != "accepted" or bundle["stage"] == "audit-incomplete":
+            lines += ["This audit does not establish accepted-final evidence or authorize readiness.", ""]
+    attempted = review_status == "incomplete"
+    lines += table(["Result", "Findings", "Meaning"], outcome_rows(items, attempted=attempted))
     lines += ["### How to read each finding", "",
               "- **Confirmed / Rejected:** whether the adjudicator accepted the claim.",
               "- **Fixed / outside this PR / no change needed / not a defect:** the recorded action.",
@@ -325,7 +365,7 @@ def render(bundle):
               "- **Category:** the reporting specialist. **Found in:** the first recorded review pass.", ""]
     lines += review_section(bundle)
     lines += gaps_section(bundle, items)
-    lines += finding_sections(items, repo)
+    lines += finding_sections(items, repo, attempted=attempted)
     lines += regression_section(public["regressions"], items)
     lines += ["## Process record", ""]
     lines += table(["Step", "Role", "Attempt", "Result"],

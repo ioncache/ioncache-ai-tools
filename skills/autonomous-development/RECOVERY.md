@@ -43,6 +43,14 @@ tree under review.
 | Archive retry reports partial or superseded publication | Preserve the newer audit pointers and retain the archive. Inspect the wiki and PR to establish which effects completed. Use `--republish` only when intentionally restoring this archive, not as an automatic retry fallback. It retains fresh-evidence and exact-head checks; otherwise keep the newer audit or export and inspect new evidence. |
 | Lock, settings, storage or checker unavailable | Preserve the error. Status and necessary investigation remain available. Retry a contended helper after the writer finishes; do not grant permission or invent success. |
 | Allowance exhausted | Preserve the incomplete result and explain what remains. Do not restart the run, combine review purposes, or raise limits implicitly. Continue unrelated authorized work where possible. |
+| Lifecycle-2 worker returns blocked with retry capacity | Preserve the report and reconcile native shutdown and effects. Use the configured model fallback only when permitted, then `resume` for a counted retry of the same assignment role. No attempts are refunded. |
+| Lifecycle-2 work exhausts its retry or assignment allowance | Continue `prepare`/`collect` for the reserved `draft-status` and optional `audit-incomplete` jobs. Preserve the published draft, attempted local fixes and findings; continue other eligible PRs. Reporting failures advance to remaining reporting without repeating review. Reporting never establishes acceptance. |
+| Parent correction changes a published child's base | Use the controller's `refresh` assignment only with approved owned-branch restacking and the feature enabled. Preserve the old head, use its exact expected-head lease, and review the refreshed increment afterward. Otherwise report incomplete without changing that branch. |
+| Exact-head lease rejects a concurrent update | Preserve local and remote versions and the original lease. Report the refresh incomplete; do not retry with a newer lease or unrestricted force. Other eligible work and bounded draft reporting remain available. |
+| Scripted refresh interrupted | Repeat `development_operations.py refresh STORE --assignment ID` after reconciling worker shutdown. The private journal retains the backup, check receipts and original lease. Resolve an owned rebase conflict and continue that rebase first. A completed push is observed, not repeated. Never overwrite the journal or adopt a newer remote head. |
+| Approved checks fail or time out | Retain the private execution receipt, fix the authorized source or environment, and run `checks` again. Assess expected results separately; a failure or changed snapshot cannot become a pass by editing its report. |
+| Publication observation fails | Inspect the existing owned PR and approved remote. Correct the PR target/state or collect matching evidence; do not create another PR to work around an API failure. No ownership or readiness transition is recorded until the observation matches. |
+| Final published-head checks fail or remain pending | Keep the PR draft and report the limitation. An earlier implementation/review check or initial/incomplete audit cannot authorize readiness. |
 
 For a never-claimed batch:
 
@@ -52,6 +60,22 @@ python3 "/private/run/executor/scripts/development_handoff.py" repair-script "/p
 python3 "/private/run/executor/scripts/development_handoff.py" resume-prepared "/private/run" \
   --batch B000001 --reason "Exact inputs and executor restored"
 ```
+
+For an approved owned-child refresh, prepare without publishing:
+
+```sh
+python3 "/private/run/executor/scripts/development_operations.py" refresh "/private/run" \
+  --assignment A0012
+```
+
+Inspect the returned check evidence against the approved expectations. Then
+repeat with `--publish --assessment "Your evidence-backed assessment"`.
+Return its `data` unchanged in the development report. Preparation preserves the
+original child head under its backup ref, checks the pinned parent heads, rebases
+only the owned child and runs checks. Publication requires a clean checkout and
+the exact original remote-head lease. A concurrent update or moved prerequisite
+leaves the draft incomplete rather than broadening the lease. With the check
+runner disabled, the existing manual approved-refresh protocol remains available.
 
 Restore a damaged pin only after native shutdown. The source must match every
 recorded resource; a newer release is not an equivalent recovery source:

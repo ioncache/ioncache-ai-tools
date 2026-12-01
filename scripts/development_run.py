@@ -26,8 +26,11 @@ import development_progress as monitoring
 import development_models as models
 import development_dispatch as dispatches
 import development_jobs as jobs
+import development_operations as operations
 import development_rebase as rebases
 import development_followups as followups
+import development_lifecycle as lifecycle
+import development_review as review_acceptance
 import review_assignments as assignments
 import review_ledger as review
 
@@ -72,6 +75,10 @@ def require_final_audit(state, pr, commit, settings):
 
 
 def require_ready_evidence(state, pr, commit):
+    if lifecycle.enabled(state):
+        verification = state["prs"][pr].get("delivery_verification", {})
+        plan.require(verification.get("commit") == commit,
+                     "Final task/PR checks are missing or stale; complete verification for the published head")
     if state["manifest"]["permissions"]["screenshots"]:
         plan.require(state["prs"][pr].get("evidence", {}).get("commit") == commit,
                      "UI evidence is missing or stale; use rebase-review for an unchanged target rebase, "
@@ -90,6 +97,8 @@ def save(folder, state):
 def load(folder):
     state = json.loads((folder / "RUN.json").read_bytes())
     plan.require(state["schema"] == 1 and state["store"] == str(folder), "Invalid run storage")
+    plan.require(type(state.get("lifecycle", 1)) is int and state.get("lifecycle", 1) in (1, 2),
+                 "Unsupported development lifecycle; use this run's pinned executor")
     plan.require(plan.digest(plan.encode(state["manifest"])) == state["approval"],
                  "Approved manifest changed")
     plan.require(json.loads((folder / "MANIFEST.json").read_bytes()) == state["manifest"],
@@ -155,7 +164,8 @@ def initialize(args):
             review.atomic_write(target, (source.parent / item["snapshot"]).read_bytes())
         plan.validate(manifest, temporary / "inputs")
         review.atomic_write(temporary / "MANIFEST.json", plan.encode(manifest))
-        state = {"schema": 1, "id": uuid4().hex, "store": str(folder), "root": str(root),
+        state = {"schema": 1, "lifecycle": lifecycle.VERSION, "id": uuid4().hex,
+                 "store": str(folder), "root": str(root),
                  "worktree_roots": {key: str(path) for key, path in targets.items()},
                  "manifest": manifest, "approval": args.approved, "revision": 0,
                  "outcome": "running", "preflight": False, "active": None, "attempts": {},
@@ -191,6 +201,8 @@ def steps(manifest, pr_id):
 
 
 def current_target(state):
+    if lifecycle.enabled(state):
+        return lifecycle.target(state)
     if not state["preflight"]:
         return None, "preflight", None
     prs = plan.indexed(state["manifest"]["prs"])
@@ -205,6 +217,42 @@ def current_target(state):
         role, task = sequence[progress["position"]]
         return key, role, task
     return None
+
+
+def sequence(state, pr):
+    return (lifecycle.steps if lifecycle.enabled(state) else steps)(state["manifest"], pr)
+
+
+def requires_review(state, assignment):
+    if lifecycle.enabled(state):
+        return lifecycle.requires_review(state, assignment)
+    return assignment["role"] in REVIEW_DEPENDENT_ROLES
+
+
+def require_assignment_evidence(state, assignment):
+    progress = state["prs"][assignment["pr"]]
+    root = Path(assignment["root"])
+    if requires_review(state, assignment):
+        require_cached_review_usable(state, assignment["pr"], root)
+        plan.require(progress["accepted"] is not None, "A completed review is required")
+        if lifecycle.enabled(state) and assignment["role"] in ("ready", "audit-final"):
+            verification = progress.get("delivery_verification", {})
+            plan.require(verification.get("commit") == progress["accepted"]["head"],
+                         "Complete verification for the published head before final audit or readiness")
+        return
+    if assignment["role"] == "commit":
+        plan.require(progress.get("verified") is not None, "Implementation verification is required")
+        unchanged(progress["verified"], assignment["before"] if "before" in assignment else capture(root))
+    elif assignment["role"] == "draft":
+        plan.require(progress.get("verified") is not None, "Implementation verification is required")
+        unchanged(progress["verified"], capture(root))
+    elif assignment["role"] in ("audit-initial", *lifecycle.REPORTING_ROLES):
+        plan.require(progress.get("published") and progress.get("url"),
+                     "Publish the owned draft before reporting its state")
+        if assignment["role"] == "audit-initial":
+            unchanged(progress["published"]["snapshot"], capture(root))
+        else:
+            plan.require(progress.get("incomplete"), "Incomplete reporting needs a retained failure")
 
 
 def overlaps(left, right):
@@ -332,7 +380,7 @@ def claim_dispatch(state, args, settings):
     feature(Path(state["root"]), settings)
     assignment = state["active"]
     plan.require(state["outcome"] == "running" and assignment is not None and
-                 assignment["id"] == args.assignment and assignment["role"] in REVIEW_DEPENDENT_ROLES,
+                 assignment["id"] == args.assignment and requires_review(state, assignment),
                  "Dispatch claim requires the current review-dependent assignment")
     plan.require(not assignment.get("dispatch_claim"),
                  "Dispatch already claimed; inspect native effects and retire with shutdown evidence "
@@ -340,7 +388,7 @@ def claim_dispatch(state, args, settings):
     permission(state["manifest"], assignment["role"])
     root = check_worktree(state, assignment["pr"])
     with review_locked(root):
-        require_cached_review_usable(state, assignment["pr"], root)
+        require_assignment_evidence(state, assignment)
         unchanged(assignment["before"], capture(root))
         assignment["dispatch_claim"] = {
             "review": cached_review_identity(state["prs"][assignment["pr"]]["review"]),
@@ -348,6 +396,39 @@ def claim_dispatch(state, args, settings):
         }
         state["history"][-1] = assignment
         yield
+
+
+def reservation_target(state, settings):
+    while True:
+        target = current_target(state)
+        if target is None or not lifecycle.enabled(state) or target[0] is None:
+            return target
+        pr, role, _ = target
+        limits = state["manifest"]["limits"]
+        key = f"{pr}:{role}:{target[2] or 'pr'}"
+        exhausted = state["attempts"].get(key, 0) >= limits["attempts"]
+        if role in lifecycle.REPORTING_ROLES:
+            if len(state["history"]) < limits["assignments"] and not exhausted:
+                return target
+            progress = state["prs"][pr]
+            progress.setdefault("reporting_errors", {})[role] = "Assignment allowance exhausted; not published"
+            progress["reporting_position"] += 1
+            continue
+        if exhausted:
+            lifecycle.incomplete(state, pr, role, f"Assignment allowance exhausted: {key}")
+            continue
+        if role == "refresh":
+            feature_id = "autonomous-development-stack-refresh"
+            approved = state["manifest"]["permissions"].get("restack_owned_branches", False)
+            if not approved or feature_id not in settings.catalog or feature_id in settings.disabled:
+                lifecycle.incomplete(state, pr, role, "Owned-branch restacking is unapproved or disabled")
+                continue
+        prospective = pr if role == "draft" else None
+        reserve = lifecycle.reporting_allowance(state, prospective)
+        if len(state["history"]) + 1 + reserve > limits["assignments"]:
+            lifecycle.incomplete(state, pr, role, "Assignment capacity reserved for incomplete reporting")
+            continue
+        return target
 
 
 def reserve(state, settings, launch_models=None):
@@ -358,8 +439,11 @@ def reserve(state, settings, launch_models=None):
         models.configuration({"provider": state["manifest"]["configuration"]["execution"]["provider"],
                               "models": launch_models})
         plan.require(set(launch_models) == set(models.ROLES), "Provide launch choices for every worker role")
-    target = current_target(state)
+    target = reservation_target(state, settings)
     if target is None:
+        if lifecycle.enabled(state):
+            state["outcome"] = lifecycle.outcome(state)
+            return
         waiting = any(item["waiting"] for item in state["prs"].values())
         state["outcome"] = "waiting" if waiting else "completed"
         return
@@ -367,16 +451,22 @@ def reserve(state, settings, launch_models=None):
     key = f"{pr_id or 'run'}:{role}:{task_id or 'pr'}"
     limits = state["manifest"]["limits"]
     if len(state["history"]) >= limits["assignments"] or state["attempts"].get(key, 0) >= limits["attempts"]:
+        if lifecycle.enabled(state) and pr_id is not None:
+            lifecycle.incomplete(state, pr_id, role, f"Assignment allowance exhausted: {key}")
+            if role in lifecycle.REPORTING_ROLES:
+                state["prs"][pr_id]["reporting_position"] += 1
+            return
         state["outcome"] = "failed"
         state["reason"] = f"Assignment allowance exhausted: {key}; retained work is not complete"
         return
     permission(state["manifest"], role)
     root = (roots(state, pr_id) if role in ("preflight", "prepare")
             else check_worktree(state, pr_id))
-    if role in REVIEW_DEPENDENT_ROLES:
-        require_cached_review_usable(state, pr_id, root)
+    probe = {"role": role, "task": task_id, "pr": pr_id, "root": str(root)}
+    if pr_id is not None:
+        require_assignment_evidence(state, probe)
     before = None if role in ("preflight", "prepare") else capture(root)
-    if role in ("commit", "ready", "evidence", "audit-initial", "audit-final"):
+    if requires_review(state, probe) and role != "draft":
         progress = state["prs"][pr_id]
         accepted = progress["accepted"]
         plan.require(accepted is not None, "A completed review is required")
@@ -407,11 +497,27 @@ def reserve(state, settings, launch_models=None):
         from review_ownership import release_path
 
         assignment["review_dispatch"] = dispatches.empty()
+        feature_id = "autonomous-development-focused-acceptance"
+        assignment["review_completion_policy"] = (
+            "focused" if lifecycle.enabled(state) and feature_id in settings.catalog and feature_id not in settings.disabled
+            else "full")
         storage = review.external_run_directory(Path(state["store"]), state["id"], root)
         base = storage / "reviews" / review.root_key(root)
         if release_path(root, base).exists():
             base = storage / "reviews" / assignment["id"] / review.root_key(root)
         assignment["review_storage"] = str(review.external_directory(base, root))
+    if role == "refresh":
+        stack = pr_stack(state, pr_id)
+        plan.require(stack is not None, "Refresh requires an owned predecessor branch")
+        unchanged(state["prs"][pr_id]["published"]["snapshot"], before)
+        assignment["dependency_refresh"] = {
+            "before": state["prs"][pr_id]["dependency_heads"],
+            "after": lifecycle.dependency_heads(state, pr_id),
+            "published": state["prs"][pr_id]["published"],
+            "base": state["prs"][pr_id]["base"],
+            "new_base": state["prs"][stack["parent"]]["published"]["commit"],
+            "backup_ref": f"refs/ioncache/development/{state['id']}/{pr_id}/{assignment['id']}",
+        }
     assignment["configured_model_fallbacks"] = models.consume_fallbacks(state, key)
     state["active"] = assignment
     state["history"].append(assignment)
@@ -429,7 +535,8 @@ def prepare_result(state, assignment, data):
     observed = git(root, "rev-parse", "HEAD")
     git(root, "merge-base", "--is-ancestor", pr["base"], observed)
     plan.require(data["base"] == observed, "Preparation must report the actual base")
-    expected = {key: state["prs"][key]["commit"] for key in pr["dependencies"]}
+    expected = (lifecycle.dependency_heads(state, pr["id"]) if lifecycle.enabled(state) else
+                {key: state["prs"][key]["commit"] for key in pr["dependencies"]})
     if "dependency_heads" in data:
         plan.require(data["dependency_heads"] == expected,
                      "Preparation must identify every prerequisite's accepted published commit; "
@@ -460,7 +567,9 @@ def pr_stack(state, pr_id):
     parent = chain[-1]
     progress = state["prs"][pr_id]
     return {"parent": parent, "base_branch": prs[parent]["branch"],
-            "base_commit": progress.get("base", state["prs"][parent].get("commit")),
+            "base_commit": progress.get("base", (
+                state["prs"][parent].get("published", {}).get("commit")
+                if lifecycle.enabled(state) else state["prs"][parent].get("commit"))),
             "ultimate_target": prs[chain[0]]["target"],
             "prs": [{"id": key, "branch": prs[key]["branch"],
                      "url": state["prs"][key].get("url"),
@@ -486,36 +595,10 @@ def review_files(root, base):
 
 
 def review_coverage(state, assignment, report, data):
-    records = {}
-    directory = Path(state["store"]) / "reports"
-    for key in ("plan", "handoff", *(("adjudication",) if data.get("adjudication") else ())):
-        path = Path(data[key]).resolve()
-        plan.require(path.is_relative_to(directory) and path != directory,
-                     "Review records must remain in this run's private reports")
-        records[key] = assignments.read_json(path)
-    phase = records["plan"]
-    checked = assignments.check(phase, records["handoff"], records.get("adjudication"))
-    request = phase["request"]
-    plan.require(request["root"] == assignment["root"] and request["base"] == report["base"] and
-                 request["snapshot"] == report["snapshot"] and request["kind"] == "full",
-                 "Final category coverage does not match the completed full review")
-    omitted = set(review_files(Path(assignment["root"]), report["base"])) - set(request["files"])
-    plan.require(not omitted, "Category review omits changed files: " + json.dumps(sorted(omitted)))
-    plan.require(checked["structurally_complete"],
-                 "Category review is incomplete: " + json.dumps(checked))
-    checked["report_json_repairs"] = jobs.require_collected_review(
-        state, assignment, records["handoff"], records.get("adjudication"))
-    if "adjudication" in records:
-        checked["adjudication_evidence"] = {
-            "path": str(Path(data["adjudication"]).resolve()),
-            "identity": assignments.digest(records["adjudication"]), "records": records["adjudication"],
-        }
-    return {"plan": str(Path(data["plan"]).resolve()),
-            "handoff": str(Path(data["handoff"]).resolve()),
-            "identity": phase["identity"], "files": request["files"], **checked}
+    return review_acceptance.coverage(state, assignment, report, data)
 
 
-def review_result(state, assignment, data):
+def review_result(state, assignment, data, settings=None):
     root = Path(assignment["root"])
     report = review.status(SimpleNamespace(ledger=data["ledger"]), root)
     if assignment.get("review_storage"):
@@ -532,6 +615,9 @@ def review_result(state, assignment, data):
                      "then return dispatch requests within its remaining allowance; do not relabel prior coverage")
     plan.require(report["outcome"] in ("completed", "completed_with_exceptions") and report["drift"] is False,
                  "Review is incomplete or stale")
+    if lifecycle.enabled(state):
+        plan.require(report.get("completion_policy", "full") == assignment["review_completion_policy"],
+                     "Review completion policy differs from the reserved assignment")
     progress = state["prs"][assignment["pr"]]
     base = progress["task_bases"][assignment["task"]] if assignment["task"] else progress["base"]
     plan.require(report["base"] == base, "Review comparison base does not match its assignment")
@@ -556,10 +642,18 @@ def review_result(state, assignment, data):
     after = capture(root)
     plan.require(review.digest(review.encode(after)) == report["snapshot"],
                  "Code changed after the completed review snapshot")
+    if lifecycle.enabled(state):
+        report["verification"] = jobs.verification(
+            data.get("verification"), lifecycle.verification_requirements(state, assignment),
+            snapshot=report["snapshot"])
+        operations.require_verification(state, assignment, data, after,
+                                        settings or feature_settings({"cwd": state["root"]}))
     report["coverage"] = review_coverage(state, assignment, report, data)
     preserve_checkout(assignment, after)
     unchanged(after, capture(root))
     progress["accepted"] = after
+    if lifecycle.enabled(state):
+        progress["review_status"] = "accepted"
     followups.retain(progress, report)
     progress["review"] = report
 
@@ -638,7 +732,10 @@ def commit_result(state, assignment, data):
         if name in after["files"]:
             git(root, "ls-files", "--error-unmatch", "--", name)
     progress = state["prs"][assignment["pr"]]
-    progress["accepted"] = after
+    if requires_review(state, assignment):
+        progress["accepted"] = after
+    else:
+        progress["verified"] = after
     progress["commit"] = after["head"]
 
 
@@ -646,13 +743,18 @@ def delivery_result(state, assignment, data, settings):
     progress = state["prs"][assignment["pr"]]
     after = capture(Path(assignment["root"]))
     unchanged(assignment["before"], after)
-    plan.require(data["commit"] == after["head"], "Publication receipt is stale")
+    expected_commit = (progress["published"]["commit"] if assignment["role"] == "draft-status"
+                       else after["head"])
+    plan.require(data["commit"] == expected_commit, "Publication receipt is stale")
     plan.text(data["url"])
     plan.text(data["evidence"])
-    expected = "draft" if assignment["role"] == "draft" else "ready"
+    expected = "ready" if assignment["role"] == "ready" else "draft"
     plan.require(data["state"] == expected, "PR state does not match the assignment")
+    observation = None
+    if lifecycle.enabled(state) and operations.enabled(settings, operations.PUBLICATION_FEATURE):
+        observation = operations.observe_publication(state, assignment, data)
     stack = pr_stack(state, assignment["pr"])
-    if stack:
+    if stack and assignment["role"] != "draft-status":
         plan.require(data["base_branch"] == stack["base_branch"] and
                      data["base_commit"] == stack["base_commit"],
                      "PR must target its predecessor branch at the reviewed comparison base; "
@@ -666,7 +768,57 @@ def delivery_result(state, assignment, data, settings):
     if progress["url"]:
         plan.require(progress["url"] == data["url"], "Publication cannot replace the owned PR")
     progress["url"] = data["url"]
+    if lifecycle.enabled(state) and assignment["role"] != "draft-status":
+        progress["published"] = {"commit": after["head"], "snapshot": after,
+                                 "base": progress["base"], "url": data["url"],
+                                 "observation": observation,
+                                 "review_snapshot": (progress["review"]["snapshot"]
+                                                     if progress.get("accepted") == after else None)}
     followups.record(progress, data, state["manifest"], settings)
+
+
+def refresh_result(state, assignment, data, settings=None):
+    root = Path(assignment["root"])
+    expected = assignment["dependency_refresh"]
+    plan.require(data["dependency_heads"] == expected["after"] == lifecycle.dependency_heads(state, assignment["pr"]),
+                 "Prerequisite heads changed during refresh; retain work and reconcile their publication")
+    plan.require(data["base"] == expected["new_base"] and
+                 data["previous_remote_head"] == expected["published"]["commit"],
+                 "Refresh must use the pinned parent and exact previously published child head")
+    plan.require(git(root, "rev-parse", expected["backup_ref"]) == assignment["before"]["head"],
+                 "Retain the original child at the assigned backup ref before restacking")
+    pr = plan.indexed(state["manifest"]["prs"])[assignment["pr"]]
+    require_stack_target(state, pr, expected["new_base"])
+    for head in expected["after"].values():
+        git(root, "merge-base", "--is-ancestor", head, "HEAD")
+    plan.require(not git(root, "rev-list", "--merges", f"{expected['new_base']}..HEAD"),
+                 "Dependency refresh must not create merge commits")
+    git(root, "diff", "--exit-code")
+    git(root, "diff", "--cached", "--exit-code")
+    plan.require(not git(root, "status", "--porcelain", "--untracked-files=all"),
+                 "Refresh source contains uncommitted or untracked files. Retain generated output outside "
+                 "the source tree, or commit an approved correction and rerun checks before publication")
+    after = capture(root)
+    tracking = f"refs/remotes/{state['manifest']['repository']['remote']}/{pr['branch']}"
+    plan.require(data["commit"] == after["head"] == git(root, "rev-parse", tracking),
+                 "Refresh receipt must match the published child tracking head")
+    verification = jobs.verification(
+        data.get("verification"), lifecycle.verification_requirements(state, assignment),
+        snapshot=plan.digest(plan.encode(after)))
+    operations.require_verification(state, assignment, data, after,
+                                    settings or feature_settings({"cwd": state["root"]}))
+    progress = state["prs"][assignment["pr"]]
+    settings = settings or feature_settings({"cwd": state["root"]})
+    observation = None
+    if operations.enabled(settings, operations.PUBLICATION_FEATURE):
+        observation = operations.observe_publication(
+            state, assignment, {"commit": after["head"], "url": progress["url"], "state": "draft"})
+    progress.setdefault("dependency_refreshes", []).append({**expected, "commit": after["head"],
+                                                           "evidence": data["evidence"]})
+    progress.update(base=expected["new_base"], dependency_heads=expected["after"], accepted=None,
+                    verified=after, commit=after["head"], refresh_verification=verification)
+    progress["published"] = {"commit": after["head"], "snapshot": after,
+                             "base": progress["base"], "url": progress["url"], "observation": observation}
 
 
 @contextmanager
@@ -689,21 +841,34 @@ def complete(state, report, settings):
     with ExitStack() as guards:
         if report["outcome"] == "complete":
             jobs.validate_data(request(state, settings), active["role"], report["data"])
-            if active["role"] in REVIEW_DEPENDENT_ROLES:
+            if requires_review(state, active):
                 from review_ownership import locked as review_locked
 
                 guards.enter_context(review_locked(check_worktree(state, active["pr"])))
             complete_role(state, active, report["data"], settings)
-            if active["pr"]:
+            if lifecycle.enabled(state) and active["role"] in lifecycle.REPORTING_ROLES:
+                state["prs"][active["pr"]]["reporting_position"] += 1
+            elif active["role"] == "refresh":
+                pass
+            elif active["pr"]:
                 state["prs"][active["pr"]]["position"] += 1
             else:
                 state["preflight"] = True
         elif report["outcome"] == "waiting" and active["role"] == "prepare":
             state["prs"][active["pr"]]["waiting"] = True
         else:
-            state["outcome"] = "blocked"
-            state.pop("stop_kind", None)
             retain_incomplete_findings(state, report["data"].get("ledger"))
+            if (lifecycle.enabled(state) and active["pr"] is not None and
+                    not lifecycle.retryable_failure(state, active)):
+                lifecycle.incomplete(state, active["pr"], active["role"], report["summary"])
+                if active["role"] in lifecycle.REPORTING_ROLES:
+                    progress = state["prs"][active["pr"]]
+                    progress.setdefault("reporting_errors", {})[active["role"]] = report["summary"]
+                    progress["reporting_position"] += 1
+            else:
+                state["outcome"] = "blocked"
+                state["reason"] = report["summary"]
+                state.pop("stop_kind", None)
         active.update(worker=report["worker"], outcome=report["outcome"], report=report)
         state["history"][-1] = active
         state["active"] = None
@@ -732,8 +897,8 @@ def complete_role(state, assignment, data, settings):
     role = assignment["role"]
     if assignment["pr"] and role != "prepare":
         check_worktree(state, assignment["pr"])
-    if role in REVIEW_DEPENDENT_ROLES:
-        require_cached_review_usable(state, assignment["pr"], Path(assignment["root"]))
+    if assignment["pr"] and role != "prepare":
+        require_assignment_evidence(state, assignment)
     if role == "preflight":
         publishing = audit_enabled(state, settings)
         if publishing:
@@ -746,13 +911,34 @@ def complete_role(state, assignment, data, settings):
     elif role == "implement":
         after = capture(Path(assignment["root"]))
         preserve_checkout(assignment, after)
+        if lifecycle.enabled(state):
+            verification = jobs.verification(
+                data.get("verification"), lifecycle.verification_requirements(state, assignment),
+                snapshot=plan.digest(plan.encode(after)))
+            operations.require_verification(state, assignment, data, after, settings)
+            progress = state["prs"][assignment["pr"]]
+            progress.setdefault("task_verification", {})[assignment["task"]] = verification
+            progress["verified"] = after
     elif role == "review":
-        review_result(state, assignment, data)
+        review_result(state, assignment, data, settings)
     elif role == "commit":
         commit_result(state, assignment, data)
-    elif role in ("draft", "ready"):
+    elif role in lifecycle.PUBLISHING_ROLES:
         delivery_result(state, assignment, data, settings)
-    elif role in ("audit-initial", "audit-final"):
+    elif role == "refresh":
+        refresh_result(state, assignment, data, settings)
+    elif role == "verify":
+        after = capture(Path(assignment["root"]))
+        unchanged(assignment["before"], after)
+        progress = state["prs"][assignment["pr"]]
+        plan.require(data["commit"] == after["head"] == progress["published"]["commit"],
+                     "Verification must identify the published head")
+        verified = jobs.verification(data.get("verification"),
+                                     lifecycle.verification_requirements(state, assignment),
+                                     snapshot=plan.digest(plan.encode(after)))
+        operations.require_verification(state, assignment, data, after, settings)
+        progress["delivery_verification"] = {"commit": after["head"], "checks": verified}
+    elif role in ("audit-initial", "audit-final", "audit-incomplete"):
         unchanged(assignment["before"], capture(Path(assignment["root"])))
         if not audit_enabled(state, settings):
             plan.require(data == {"disabled": True}, "Record disabled audit publication explicitly")
@@ -776,15 +962,20 @@ def request(state, settings):
         settings = feature_settings({"cwd": state["root"]})
     manifest = state["manifest"]
     before = assignment["before"]
-    before_identity = None if before is None else {
-        "head": before["head"], "index": before["index"], "snapshot": plan.digest(plan.encode(before)),
-    }
+    before_identity = snapshot_summary(before)
     progress = state["prs"].get(assignment["pr"], {})
     comparison = (progress.get("task_bases", {}).get(assignment["task"]) if assignment["task"]
                   else progress.get("base"))
     recoveries = assignment.get("storage_recoveries", [])
     return {**assignment, "before": before_identity, "comparison_base": comparison,
-            "requires_dispatch_claim": assignment["role"] in REVIEW_DEPENDENT_ROLES,
+            **({"dependency_refresh": refresh_summary(assignment["dependency_refresh"])}
+               if "dependency_refresh" in assignment else {}),
+            "requires_dispatch_claim": requires_review(state, assignment),
+            "lifecycle": state.get("lifecycle", 1),
+            "verification_requirements": lifecycle.verification_requirements(state, assignment),
+            "check_runner_enabled": operations.enabled(settings),
+            "review_materialization_enabled": operations.enabled(
+                settings, review_acceptance.MATERIALIZATION_FEATURE),
             "recovered_ledger": recoveries[-1]["ledger"] if recoveries else None,
             "store": state["store"], "approval": state["approval"],
             "manifest_file": str(Path(state["store"]) / "MANIFEST.json"),
@@ -841,10 +1032,31 @@ def coverage_summary(coverage):
     return result
 
 
+def snapshot_summary(snapshot):
+    if snapshot is None:
+        return None
+    return {"head": snapshot["head"], "index": snapshot["index"],
+            "snapshot": plan.digest(plan.encode(snapshot))}
+
+
+def publication_summary(published):
+    return {**published, "snapshot": snapshot_summary(published["snapshot"])} if published else published
+
+
+def refresh_summary(refresh):
+    return {**refresh, "published": publication_summary(refresh["published"])}
+
+
 def progress_summary(progress, settings):
     result = {key: value for key, value in progress.items()
               if key not in ("accepted", "review", "changed", "finding_inventory")}
     result.update(followups.presentation(progress, settings))
+    if "verified" in result:
+        result["verified"] = snapshot_summary(result["verified"])
+    if result.get("published"):
+        result["published"] = publication_summary(result["published"])
+    if "dependency_refreshes" in result:
+        result["dependency_refreshes"] = [refresh_summary(item) for item in result["dependency_refreshes"]]
     reviewed = progress.get("review")
     if reviewed:
         result["review"] = {"ledger": reviewed["ledger"], "outcome": reviewed["outcome"],
@@ -872,7 +1084,8 @@ def summary(state, settings=None):
     if settings is None:
         settings = feature_settings({"cwd": state["root"]})
     observed = monitoring.snapshot(state)
-    return {"run": state["id"], "store": state["store"], "revision": state["revision"],
+    return {"run": state["id"], "lifecycle": state.get("lifecycle", 1),
+            "store": state["store"], "revision": state["revision"],
             "outcome": state["outcome"], "reason": state.get("reason"),
             **{key: observed[key] for key in ("condition", "updated_at", "review_progress", "progress_error", "handoff")},
             "execution": {**plan.execution(state["manifest"]),
@@ -892,9 +1105,9 @@ def reconcile(state, args, settings):
     plan.text(args.reason)
     plan.require(args.pr in state["prs"], "Unknown PR")
     progress = state["prs"][args.pr]
-    sequence = steps(state["manifest"], args.pr)
-    plan.require(progress["position"] < len(sequence), "Cannot reopen an already delivered PR")
-    reviews = [(index, task) for index, (role, task) in enumerate(sequence)
+    stages = sequence(state, args.pr)
+    plan.require(progress["position"] < len(stages), "Cannot reopen an already delivered PR")
+    reviews = [(index, task) for index, (role, task) in enumerate(stages)
                if role == "review" and index <= progress["position"]]
     plan.require(bool(reviews) and progress["accepted"] is not None,
                  "No accepted review to reconcile; resume the unfinished assignment instead")
@@ -912,17 +1125,21 @@ def reconcile(state, args, settings):
 
 def rebase_delivery_position(state, pr, commit, settings):
     progress = state["prs"][pr]
-    sequence = steps(state["manifest"], pr)
+    stages = sequence(state, pr)
     position = progress["position"]
-    for index, (role, _) in enumerate(sequence[:position]):
+    for index, (role, _) in enumerate(stages[:position]):
+        stale_publication = (role == "publish" and
+                             progress.get("published", {}).get("commit") != commit)
+        stale_checks = (role == "verify" and
+                        progress.get("delivery_verification", {}).get("commit") != commit)
         stale_evidence = role == "evidence" and progress.get("evidence", {}).get("commit") != commit
         stale_audit = (role == "audit-final" and audit_enabled(state, settings) and
                        (progress.get("audits", [{}])[-1].get("code_commit") != commit or
                         progress.get("audits", [{}])[-1].get("disabled")))
-        if stale_evidence or stale_audit:
+        if stale_publication or stale_checks or stale_evidence or stale_audit:
             position = min(position, index)
     if position < progress["position"]:
-        remaining = sequence[position:]
+        remaining = stages[position:]
         limits = state["manifest"]["limits"]
         plan.require(len(state["history"]) + len(remaining) <= limits["assignments"],
                      "Not enough assignment allowance to refresh rebased delivery evidence and finish this PR; "
@@ -947,7 +1164,7 @@ def rebase_review(state, args, settings):
     progress = state["prs"][args.pr]
     plan.require(progress["accepted"] is not None and progress.get("review", {}).get("coverage", {}).get(
         "structurally_complete"), "A completed accepted review with category coverage is required")
-    plan.require(progress["position"] < len(steps(state["manifest"], args.pr)), "PR is already delivered")
+    plan.require(progress["position"] < len(sequence(state, args.pr)), "PR is already delivered")
     root = check_worktree(state, args.pr)
     require_cached_review_usable(state, args.pr, root)
     plan.require(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", args.new_base) is not None,
@@ -978,7 +1195,7 @@ def rebase_review(state, args, settings):
             "old_head": progress["accepted"]["head"], "new_head": current["head"],
             "before": plan.digest(plan.encode(progress["accepted"])),
             "after": plan.digest(plan.encode(current)), "reason": args.reason, **evidence,
-            "delivery_refresh": [role for role, _ in steps(state["manifest"], args.pr)[position:progress["position"]]],
+            "delivery_refresh": [role for role, _ in sequence(state, args.pr)[position:progress["position"]]],
         })
     progress.update(base=args.new_base, accepted=current, position=position)
     if progress.get("commit"):

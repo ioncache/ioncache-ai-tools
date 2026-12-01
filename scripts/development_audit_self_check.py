@@ -1,16 +1,21 @@
 """Check human audit output against replayed findings and isolated wiki files."""
 
 import copy
+from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 import development_audit as audit
 import development_audit_data as projection
 import development_audit_render as rendering
+import development_followups as followups
 import development_manifest as plan
 import review_loop_state
 
@@ -444,6 +449,26 @@ class AuditFormatTests(unittest.TestCase):
         self.assertIn("runner not recorded", report)
         self.assertIn("Commit mismatch:", report)
 
+    def test_incomplete_review_does_not_present_private_fixes_as_published(self):
+        bundle = copy.deepcopy(self.bundle)
+        bundle.update(stage="audit-incomplete", review_status="incomplete", snapshot="f" * 64,
+                      comparison_base="b" * 40,
+                      attempted_review={"code_commit": "e" * 40, "snapshot": "a" * 64,
+                                        "matches_published": False})
+        report = audit.render(bundle).decode()
+        self.assertIn("as an incomplete audit", report)
+        self.assertIn("Review acceptance was not obtained", report)
+        self.assertIn("private, uncommitted changes", report)
+        self.assertIn("does not establish accepted-final evidence or authorize readiness", report)
+        self.assertIn("| Fixed in attempted review only | 2 |", report)
+        self.assertIn("## Corrections recorded in attempted review (2)", report)
+        self.assertIn("**Confirmed, fixed in attempted review only**", report)
+        self.assertNotIn("**How it was fixed:**", report)
+        above, identifiers = report.split("## Identifiers")
+        self.assertNotRegex(above, r"[a-f0-9]{32,}")
+        self.assertIn("- Audited published commit: `" + bundle["code_commit"], identifiers)
+        self.assertIn("- Attempted-review local HEAD: `" + "e" * 40, identifiers)
+
     def test_text_cannot_create_headings_tables_or_html_and_regressions_use_display_numbers(self):
         bundle = copy.deepcopy(self.bundle)
         bundle["public"]["summary"] = "# Injected\n<script>alert(1)</script> | fake"
@@ -692,6 +717,266 @@ class AuditFormatTests(unittest.TestCase):
                         audit.index_entry(content, publication)
                     with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
                         audit.published_index_matches(content.encode(), publication)
+
+
+class AuditLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name).resolve()
+        self.root = self.folder / "code"
+        self.root.mkdir()
+        self.store = self.folder / "run"
+        (self.store / "reports").mkdir(parents=True)
+        self.wiki_remote = self.folder / "wiki.git"
+        self.code_remote = self.folder / "code.git"
+        self.enterContext(patch.dict(os.environ, {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{self.wiki_remote}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/fixture/project.wiki.git",
+        }))
+        self.git("init", "-q", "-b", "fixture-feature")
+        self.git("config", "user.name", "Audit fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        (self.root / "app.txt").write_text("Published implementation\n")
+        self.git("add", "app.txt")
+        self.git("commit", "-qm", "Verified implementation")
+        self.git("init", "--bare", "-q", str(self.code_remote))
+        self.git("push", str(self.code_remote), "HEAD:refs/heads/fixture-feature")
+        self.git("init", "--bare", "-q", "-b", "docs", str(self.wiki_remote))
+        self.wiki = self.folder / "wiki"
+        self.wiki.mkdir()
+        self.git("init", "-q", "-b", "docs", root=self.wiki)
+        self.git("config", "user.name", "Wiki fixture", root=self.wiki)
+        self.git("config", "user.email", "fixture@example.invalid", root=self.wiki)
+        self.git("config", "commit.gpgsign", "false", root=self.wiki)
+        (self.wiki / "Home.md").write_text("Keep human wiki notes.\n")
+        (self.wiki / "Other.md").write_text("Other page.\n")
+        self.git("add", ".", root=self.wiki)
+        self.git("commit", "-qm", "Existing wiki", root=self.wiki)
+        self.git("push", str(self.wiki_remote), "HEAD:refs/heads/docs", root=self.wiki)
+        snapshot = audit.review.fingerprint(None, self.root)["manifest"]
+        self.assignment = {
+            "id": "A0001", "role": "audit-initial", "pr": "first", "root": str(self.root),
+            "before": snapshot, "task": None, "attempt": 1, "outcome": None, "worker": "fixture",
+        }
+        self.state = {
+            "lifecycle": 2, "id": "c" * 32, "root": str(self.root), "store": str(self.store),
+            "approval": "approved-fixture", "outcome": "running", "active": self.assignment,
+            "manifest": {
+                "repository": {"url": "https://github.com/fixture/project.git"},
+                "prs": [{"id": "first", "branch": "fixture-feature"}],
+                "artifacts": [], "limits": {"assignments": 10},
+                "permissions": {"publish_audit": True, "push": True, "create_pr": True},
+            },
+            "history": [self.assignment],
+            "prs": {"first": {"accepted": None, "review": None,
+                              "url": "https://github.com/fixture/project/pull/69",
+                              "published": {"commit": snapshot["head"], "snapshot": snapshot,
+                                            "base": snapshot["head"],
+                                            "url": "https://github.com/fixture/project/pull/69"}}},
+        }
+        self.public = {"summary": "Published implementation; review status is recorded separately.",
+                       "method": "No independent acceptance claimed.", "verification": "Implementation checks passed.",
+                       "findings": [], "regressions": [], "limitations": ["Offline fixture."]}
+        self.body = "Human description.\n\n## Known issues not fixed here\n\nKeep these findings.\n"
+        self.updates = []
+        self.lose_response = False
+        self.enterContext(patch.object(audit, "api", self.api))
+
+    def git(self, *args, root=None):
+        return audit.command(["git", *args], cwd=root or self.root).decode().strip()
+
+    def api(self, endpoint, *, data=None, method=None):
+        self.assertEqual(endpoint, "repos/fixture/project/pulls/69")
+        if data is not None:
+            self.assertEqual((method, set(data)), ("PATCH", {"body"}))
+            self.body = data["body"]
+            self.updates.append(data)
+            if self.lose_response:
+                self.lose_response = False
+                raise OSError("Lost response after update")
+        return {
+            "state": "open", "draft": True, "title": "Fixture draft", "body": self.body,
+            "html_url": self.state["prs"]["first"]["url"],
+            "head": {"sha": self.git("rev-parse", "refs/heads/fixture-feature", root=self.code_remote),
+                     "ref": "fixture-feature", "repo": {"full_name": "fixture/project"}},
+            "base": {"repo": {"full_name": "fixture/project"}},
+        }
+
+    def export(self):
+        exported = audit.export(self.state, self.assignment, self.public)
+        bundle = json.loads((Path(exported["directory"]) / "audit.json").read_bytes())
+        return exported, bundle
+
+    def test_initial_publication_precedes_review_without_establishing_acceptance(self):
+        before = copy.deepcopy(self.state)
+        snapshot = audit.review.fingerprint(None, self.root)
+        exported, bundle = self.export()
+        self.assertEqual(bundle["review_status"], "not_started")
+        self.assertEqual(bundle["reviews"], [])
+        self.assertNotIn("attempted_review", bundle)
+        self.assertIn("Review has not started", audit.render(bundle).decode())
+        receipt = audit.publish(self.state, self.assignment, exported["identity"])
+        self.assertEqual(receipt["stage"], "audit-initial")
+        self.assertEqual(audit.validate_receipt(self.state, self.assignment, receipt), receipt)
+        self.assertEqual(self.state, before)
+        self.assertEqual(audit.review.fingerprint(None, self.root), snapshot)
+        self.assertIn("Keep these findings.", self.body)
+        self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
+        self.assertEqual(self.git("show", "FETCH_HEAD:Other.md", root=self.wiki), "Other page.")
+        self.assertTrue(self.git("show", "FETCH_HEAD:Home.md", root=self.wiki).startswith("Keep human wiki notes."))
+        archived = audit.archive_bundle(self.state, "first", self.public)
+        with patch.object(audit, "read_archive", return_value=(self.store, archived, audit.contents(archived))):
+            with self.assertRaisesRegex(plan.ManifestError, "No accepted code commit"):
+                audit.prepared_archive(self.state, "first", "unused-fixture-identity")
+
+    def test_incomplete_publication_binds_published_code_and_recovers_lost_response(self):
+        self.assignment["role"] = "audit-incomplete"
+        (self.root / "app.txt").write_text("PRIVATE uncommitted attempted correction\n")
+        self.assignment["before"] = audit.review.fingerprint(None, self.root)["manifest"]
+        missing = self.store / "reviews" / audit.review.root_key(self.root) / ("a" * 32) / "REVIEW_LEDGER.json"
+        prior = {**self.assignment, "id": "A0000", "role": "review", "outcome": "blocked",
+                 "report": {"data": {"ledger": str(missing)}}}
+        self.state["history"].insert(0, prior)
+        before = copy.deepcopy(self.state)
+        exported, bundle = self.export()
+        published = self.state["prs"]["first"]["published"]
+        self.assertEqual(bundle["review_status"], "incomplete")
+        self.assertEqual(bundle["code_commit"], published["commit"])
+        self.assertEqual(bundle["snapshot"], audit.identity(published["snapshot"]))
+        self.assertEqual(bundle["attempted_review"]["snapshot"], audit.identity(self.assignment["before"]))
+        self.assertFalse(bundle["attempted_review"]["matches_published"])
+        self.assertFalse(bundle["reviews"][0]["available"])
+        self.assertIn("Some review histories are unavailable", audit.render(bundle).decode())
+        self.assertNotIn("PRIVATE", json.dumps(bundle))
+        self.lose_response = True
+        with self.assertRaisesRegex(OSError, "Lost response"):
+            audit.publish(self.state, self.assignment, exported["identity"])
+        head = self.git("rev-parse", "HEAD", root=self.wiki_remote)
+        receipt = audit.publish(self.state, self.assignment, exported["identity"])
+        self.assertEqual(receipt["stage"], "audit-incomplete")
+        self.assertEqual(head, self.git("rev-parse", "HEAD", root=self.wiki_remote))
+        self.assertEqual(len(self.updates), 1)
+        self.assertEqual(audit.validate_receipt(self.state, self.assignment, receipt), receipt)
+        self.assertEqual(self.state, before)
+        self.assertEqual((self.root / "app.txt").read_text(), "PRIVATE uncommitted attempted correction\n")
+
+    def test_incomplete_export_rejects_missing_or_foreign_publication_receipts(self):
+        self.assignment["role"] = "audit-incomplete"
+        original = self.state["prs"]["first"]["published"]
+        for value in (None, {**original, "url": "https://github.com/fixture/project/pull/70"},
+                      {**original, "commit": "f" * 40}):
+            with self.subTest(published=value):
+                self.state["prs"]["first"]["published"] = value
+                with self.assertRaises(plan.ManifestError):
+                    self.export()
+        self.state["prs"]["first"]["published"] = original
+        self.export()
+
+    def test_late_delivery_failure_preserves_accepted_published_review(self):
+        self.assignment["role"] = "audit-incomplete"
+        progress = self.state["prs"]["first"]
+        progress["accepted"] = copy.deepcopy(progress["published"]["snapshot"])
+        progress["incomplete"] = {"role": "verify", "reason": "Final checks failed"}
+        _, bundle = self.export()
+        self.assertEqual(bundle["review_status"], "accepted")
+        rendered = audit.render(bundle).decode()
+        self.assertIn("Review acceptance was recorded for the audited snapshot", rendered)
+        self.assertNotIn("Review acceptance was not obtained", rendered)
+        self.assertIn("does not establish accepted-final evidence or authorize readiness", rendered)
+
+    def test_model_table_includes_verification_and_refresh_without_inventing_observations(self):
+        _, bundle = self.export()
+        bundle["requested_models"] = {
+            "verify": [{"model": "verification-choice", "effort": "high"}],
+            "refresh": [{"model": "refresh-choice", "effort": None}]}
+        rendered = audit.render(bundle).decode()
+        self.assertIn("Published-head verification", rendered)
+        self.assertIn("verification-choice", rendered)
+        self.assertIn("Owned-child refresh", rendered)
+        self.assertIn("refresh-choice", rendered)
+        self.assertEqual(bundle["models"], [])
+        del bundle["review_status"]
+        rendered = audit.render(bundle).decode()
+        self.assertNotIn("verification-choice", rendered)
+        self.assertNotIn("refresh-choice", rendered)
+
+    def test_final_export_requires_the_accepted_published_snapshot(self):
+        self.assignment["role"] = "audit-final"
+        progress = self.state["prs"]["first"]
+        with self.assertRaisesRegex(plan.ManifestError, "accepted published snapshot"):
+            self.export()
+        (self.root / "app.txt").write_text("Private accepted corrections not published\n")
+        progress["accepted"] = audit.review.fingerprint(None, self.root)["manifest"]
+        with self.assertRaisesRegex(plan.ManifestError, "accepted published snapshot"):
+            self.export()
+        (self.root / "app.txt").write_text("Published implementation\n")
+        progress["accepted"] = copy.deepcopy(progress["published"]["snapshot"])
+        exported, bundle = self.export()
+        self.assertEqual(bundle["review_status"], "accepted")
+        receipt = audit.publish(self.state, self.assignment, exported["identity"])
+        self.assertEqual(receipt["stage"], "audit-final")
+        for stage in ("audit-initial", "audit-incomplete"):
+            with self.subTest(stage=stage):
+                with self.assertRaisesRegex(plan.ManifestError, "receipt does not match"):
+                    audit.validate_receipt(self.state, self.assignment, {**receipt, "stage": stage})
+
+    def test_incomplete_publication_preserves_exact_bytes_and_rejects_remote_head_drift(self):
+        self.assignment["role"] = "audit-incomplete"
+        exported, _ = self.export()
+        report = Path(exported["directory"]) / "AUDIT.md"
+        original = report.read_bytes()
+        report.write_bytes(original + b"Unreviewed narrative\n")
+        with self.assertRaisesRegex(plan.ManifestError, "Audit evidence changed"):
+            audit.publish(self.state, self.assignment, exported["identity"])
+        report.write_bytes(original)
+        (self.root / "app.txt").write_text("Another published head\n")
+        self.git("commit", "-qam", "Remote drift")
+        self.git("push", str(self.code_remote), "HEAD:refs/heads/fixture-feature")
+        with self.assertRaisesRegex(plan.ManifestError, "differs from the published code commit"):
+            audit.publish(self.state, self.assignment, exported["identity"])
+        self.assertEqual(self.updates, [])
+
+    def test_live_cli_uses_stage_authority_and_keeps_audit_opt_out(self):
+        import development_run as development
+        from self_check_support import run_main
+
+        public = self.store / "public.json"
+        public.write_bytes(plan.encode(self.public))
+        for name, value in (("locked", nullcontext()), ("load", self.state),
+                            ("feature", SimpleNamespace()), ("check_worktree", self.root)):
+            self.enterContext(patch.object(development, name, return_value=value))
+        self.enterContext(patch.object(plan, "validate"))
+        authority = self.enterContext(patch.object(development, "require_assignment_evidence", create=True))
+        enabled = self.enterContext(patch.object(development, "audit_enabled", return_value=True))
+        for role in ("audit-initial", "audit-incomplete"):
+            self.assignment["role"] = role
+            result = run_main(audit, ["export", self.store, "--public", public])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            authority.assert_called_with(self.state, self.assignment)
+        self.assignment["role"] = "audit-final"
+        authority.side_effect = plan.ManifestError("Review acceptance revoked")
+        result = run_main(audit, ["export", self.store, "--public", public])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Review acceptance revoked", result.stderr)
+        authority.reset_mock()
+        enabled.return_value = False
+        result = run_main(audit, ["export", self.store, "--public", public])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("disabled or not approved", result.stderr)
+        authority.assert_not_called()
+
+    def test_draft_status_and_accepted_publish_keep_follow_up_authority_separate(self):
+        assignment = {"follow_ups": {"enabled": False, "reporting_enabled": True}}
+        status = followups.instructions(assignment, "draft-status", "/executor")
+        self.assertIn("Update only the existing draft description", status)
+        self.assertIn("Do not change code, branches, publication heads, review acceptance or readiness", status)
+        self.assertIn("Do not create follow-up issues", status)
+        self.assertIn("Ticket failures are non-blocking", status)
+        self.assertIn("FOLLOW_UPS.md", followups.instructions(assignment, "publish", "/executor"))
+        self.assertEqual(followups.instructions(assignment, "audit-incomplete", "/executor"), "")
 
 
 if __name__ == "__main__":

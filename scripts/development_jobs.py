@@ -25,13 +25,13 @@ CHECKED_CAPABILITIES = ("native_permissions", "audit_publication")
 REPORT_OUTCOMES = ("complete", "blocked", "waiting")
 DATA_CONTRACTS = {
     "prepare": {"base": ("text", "Actual prepared base commit"),
-                "dependency_heads": ("commit-map", "Prerequisite PR ID to accepted published commit; "
+                "dependency_heads": ("commit-map", "Prerequisite PR ID to pinned published commit; "
                                      "empty for no dependencies")},
     "implement": {},
     "review": {"ledger": ("text", "Absolute retained review ledger path"),
-               "plan": ("text", "Absolute final full-phase plan path"),
-               "handoff": ("text", "Absolute checked final handoff path")},
-    "commit": {"commit": ("text", "Actual accepted commit at HEAD")},
+               "plan": ("text", "Absolute full-phase plan path for the assigned completion policy"),
+               "handoff": ("text", "Absolute checked handoff path for that full phase")},
+    "commit": {"commit": ("text", "Actual verified task or accepted review commit at HEAD")},
     "draft": {"commit": ("text", "Observed local and remote PR head commit"),
               "url": ("text", "Existing owned PR URL"),
               "evidence": ("text", "Observed publication evidence as one nonempty string, not a list"),
@@ -51,13 +51,27 @@ def data_contract(assignment, role):
         return {name: ("capability", "Object with status (verified|available|deferred|missing) and "
                        "nonempty text evidence; legacy true means verified. Record observations, not guesses.")
                 for name in names}
-    if role in ("audit-initial", "audit-final"):
+    if role in ("audit-initial", "audit-final", "audit-incomplete"):
         if not assignment.get("audit", {}).get("enabled"):
             return {"disabled": ("true", "Audit publication is disabled")}
         return {name: ("text", "Copy unchanged from the audit helper's validated receipt")
                 for name in ("stage", "code_commit", "bundle", "wiki_commit", "url", "data_url", "index_url", "pr_url")}
-    fields = dict(DATA_CONTRACTS.get(role, {}))
-    if role in ("draft", "ready") and assignment.get("pr_stack"):
+    fields = dict(DATA_CONTRACTS.get("draft" if role in ("publish", "draft-status") else role, {}))
+    if role == "verify":
+        fields["commit"] = ("text", "Exact published head whose approved task/PR checks passed")
+    if role == "refresh":
+        fields = {"commit": ("text", "Observed refreshed and published child head"),
+                  "base": ("text", "New immediate predecessor head"),
+                  "dependency_heads": ("commit-map", "New published prerequisite heads"),
+                  "previous_remote_head": ("text", "Exact expected remote head used by the lease"),
+                  "evidence": ("text", "Observed rebase and exact-head lease publication evidence")}
+    if assignment.get("verification_requirements"):
+        fields["verification"] = ("object", "Scope to exact-snapshot acceptance-check receipt map")
+        if assignment.get("check_runner_enabled"):
+            fields["verification_receipt"] = ("text", "Private receipt from development_operations.py checks")
+            fields["verification_assessment"] = ("text", "Independent assessment of approved expectations "
+                                                "against the recorded command output, not merely exit status")
+    if role in ("draft", "publish", "ready") and assignment.get("pr_stack"):
         fields.update(
             base_branch=("text", "Observed PR base branch, exactly the planned predecessor branch"),
             base_commit=("text", "Observed predecessor head, matching this PR's comparison base"),
@@ -93,10 +107,10 @@ def stack_instructions(assignment, role):
     if role == "prepare":
         return (
             "Prepare this PR from pr_stack.base_commit, targeting pr_stack.base_branch. "
-            "The predecessor is already reviewed and published; do not wait for or perform a merge. "
+            "The predecessor is already published; do not wait for acceptance, readiness or a merge. "
             "Fetch its approved remote branch and verify its head before creating the owned worktree. "
             "Report dependency_heads for every supplied prerequisite, including ancestors in the chain. ")
-    if role not in ("draft", "ready"):
+    if role not in ("draft", "publish", "ready"):
         return ""
     return (
         "Keep this PR based on pr_stack.base_branch and verify base_commit against its observed remote head. "
@@ -126,7 +140,40 @@ def review_check_contract(assignment):
         "This optional receipt must cover every required check on the same unchanged snapshot. "
         "It can correct missing/misnamed ledger checks without changing completed history or repeating "
         "reviewers. Run missing verification when authorized; never invent a pass. "
-        "Failed or unavailable checks remain incomplete. Check the report before submitting.\n")
+        "Failed or unavailable checks remain incomplete. Check the report before submitting.\n" +
+        verification_instructions(assignment))
+
+
+def verification_instructions(assignment):
+    requirements = assignment.get("verification_requirements")
+    if not requirements:
+        return ""
+    helper = ""
+    if assignment.get("check_runner_enabled"):
+        command = ["python3", str(Path(assignment["store"]) / "executor/scripts/development_operations.py"),
+                   "checks", assignment["store"], "--assignment", assignment["id"]]
+        helper = ("Run this pinned argv with separately quoted arguments: " + json.dumps(command) + ". "
+                  "It executes only approved commands and writes exact verification and verification_receipt "
+                  "values. Copy those values, never reconstruct them. Inspect the private execution output and "
+                  "each approved expected result; write data.verification_assessment separately. Exit zero alone "
+                  "does not establish the semantic expectation. Failed, interrupted or snapshot-changing "
+                  "execution cannot pass. Restore source or repair the check environment and rerun when needed. ")
+    return (helper +
+        "\nSupply data.verification, keyed by the exact task/PR scopes below. Each value is "
+        '{"snapshot":"<full current fingerprint digest>","checks":['
+        '{"name":"<approved name>","command":"<approved command>","cwd":"<approved cwd>",'
+        '"result":"passed","evidence":"<observed execution evidence>"}]}. '
+        "Include every required check exactly once for each scope and the same final snapshot. "
+        "Do not replace task requirements with PR checks, or count failed/unavailable checks as passed. "
+        "A content-preserving commit is recorded separately; do not invent review acceptance. "
+        "Required scopes: " + json.dumps(requirements) + "\n")
+
+
+def verification(value, required, *, snapshot):
+    plan.require(isinstance(value, dict) and value.keys() == required.keys(),
+                 "Verification must cover every required task and PR scope")
+    return {scope: acceptance_checks(value[scope], checks, snapshot=snapshot)
+            for scope, checks in required.items()}
 
 
 def acceptance_checks(value, required, *, snapshot=None):
@@ -177,6 +224,8 @@ def validate_data(assignment, role, data):
                      all(isinstance(item, str) and bool(item.strip()) for item in value))
         elif kind == "text":
             valid = isinstance(value, str) and bool(value.strip())
+        elif kind == "object":
+            valid = isinstance(value, dict)
         elif kind == "commit-map":
             valid = (isinstance(value, dict) and all(
                 isinstance(key, str) and bool(key.strip()) and isinstance(commit, str) and
@@ -196,6 +245,12 @@ def validate_data(assignment, role, data):
         target = assignment.get("task_plan") or assignment.get("pr_plan")
         plan.require(target is not None, "Review acceptance requires its approved task or PR checks")
         acceptance_checks(data["acceptance_checks"], target["checks"])
+    if assignment.get("verification_requirements"):
+        receipts = data.get("verification")
+        plan.require(isinstance(receipts, dict) and receipts.keys() == assignment["verification_requirements"].keys(),
+                     "Verification must cover every required task and PR scope")
+        for scope, checks in assignment["verification_requirements"].items():
+            acceptance_checks(receipts[scope], checks)
 
 
 def report_fields(value, required, optional, label):
@@ -231,21 +286,40 @@ def retained_report(record, number):
             "without repeating completed workers.") from error
 
 
+def collected_reports(state, assignment, role):
+    for batch in state.get("handoffs", {}).values():
+        if batch["assignment"] != assignment["id"] or batch["status"] not in ("collected", "reconciled"):
+            continue
+        for number, job in enumerate(batch["spec"]["jobs"], 1):
+            if job["role"] == role and str(number) in batch["submitted"]:
+                yield batch, number, job
+
+
+def require_collected_worker(state, assignment, other):
+    matches = [(batch, number) for batch, number, job in
+               collected_reports(state, assignment, other["role"])
+               if job["result_file"] == other.get("result_file")]
+    plan.require(len(matches) == 1, "Independent assessment needs its original collected worker report; "
+                 "finish and collect the existing job, or restore its exact result_file reference")
+    report = retained_report(*matches[0])
+    plan.require(report.get("outcome") == "complete", "Collected independent assessment is incomplete")
+    plan.require(other.get("result") == report, "Independent assessment differs from its collected report")
+    for field in ("impact_assessment", "isolation_assessments"):
+        plan.require(other.get(field) == report.get(field),
+                     f"Independent {field} differs from its collected report")
+    return report
+
+
 def require_collected_review(state, assignment, handoff, adjudication=None):
     batches = [item for item in state.get("handoffs", {}).values() if item["assignment"] == assignment["id"]]
     if not batches:
         return []
     collected = {}
-    judgments = []
+    judgments = [(job, batch, number) for batch, number, job in
+                 collected_reports(state, assignment, "adjudicator")]
     repairs = []
-    for batch in batches:
-        if batch["status"] not in ("collected", "reconciled"):
-            continue
-        for number, job in enumerate(batch["spec"]["jobs"], 1):
-            if job["role"] == "reviewer" and str(number) in batch["submitted"]:
-                collected[job["packet"]["identity"]] = (batch, number)
-            elif job["role"] == "adjudicator" and str(number) in batch["submitted"]:
-                judgments.append((job, batch, number))
+    for batch, number, job in collected_reports(state, assignment, "reviewer"):
+        collected[job["packet"]["identity"]] = (batch, number)
     active = {key for keys in handoff["active"].values() for key in keys}
     for attempt in handoff["attempts"]:
         if attempt["id"] not in active:
@@ -275,6 +349,9 @@ def require_collected_review(state, assignment, handoff, adjudication=None):
         plan.require({**original, "worker": judgment["worker"]} == judgment,
                      "Final assembly lacks its collected merge judgment. Restore the retained judgment "
                      "and rebuild the assembly; never invent owner decisions or repeat discovery.")
+    for other in handoff["other_workers"]:
+        if other.get("result_file"):
+            require_collected_worker(state, assignment, other)
     return repairs
 
 
@@ -503,11 +580,15 @@ def instructions(assignment, request, executor):
     if role == "review-owner":
         return (
             f"Act only as the flat review/fix owner in {references}. Do not edit project code or launch agents. "
-            "Read original reports and preserve the existing ledger, attempts, snapshots and allowances. "
-            "Task and PR reviews are distinct assignments. A completed task review does not complete "
-            "the later PR review: committing changes HEAD/index and therefore the snapshot, even when "
-            "file contents match. Initialize the PR assignment's own ledger and frozen full phase; "
-            "never relabel task reports as current PR coverage. "
+            "Read original reports and preserve the existing ledger, attempts, snapshots and allowances. " +
+            review_completion_instructions(assignment) +
+            (f"Generate final handoffs and ledger pass payloads with {executor}/scripts/development_review.py "
+             "<store> --assignment <id> --plan <phase.json> --selection <selection.json> "
+             "[--checks <checks.json>]. Select active result paths and other_reports, never retype reports. "
+             "Adjudicator and validator reports must name the frozen phase_identity and snapshot. "
+             "The helper preserves original archived reports and unknown worker identities; it does not "
+             "decide findings, select active coverage or write ledger events. "
+             if assignment.get("review_materialization_enabled") else "") +
             "Revalidate unsubmitted reviewer files with finish on their original batch/job before counting "
             "them. A reconciled batch permits this validation, never another launch. "
             "Prepare and persist frozen phase plans before requesting leaves. Each reviewer needs its exact "
@@ -528,10 +609,86 @@ def instructions(assignment, request, executor):
         "Never merge PRs or branches, enable auto-merge, or enqueue a merge. " +
         authorization(assignment, role) +
         stack_instructions(assignment, role) +
+        lifecycle_instructions(assignment, role) +
         writing_guidance.job_guidance(assignment, request, executor) +
         report_contract(assignment, role) +
         followups.instructions(assignment, role, executor) +
         "Write the development report to the assigned result file.\nAssignment data: " + json.dumps(assignment))
+
+
+def review_completion_instructions(assignment):
+    if assignment.get("lifecycle", 1) == 1:
+        return (
+            "Task and PR reviews are distinct assignments. Initialize the PR assignment's own ledger "
+            "and frozen full phase; never relabel task reports as current PR coverage. ")
+    policy = assignment.get("review_completion_policy", "full")
+    prefix = (
+        f"This is the published PR's review. Initialize its ledger with --completion-policy {policy}. "
+        "Do not repeat full review because publication, a commit-only transition or context recovery occurred. ")
+    if policy == "full":
+        return (prefix + "After corrections, complete the final full-scope confirmation within the original "
+                "allowances. Return that final full phase's data.plan and data.handoff, matching the "
+                "completed ledger snapshot, not the original baseline. Do not return data.corrections. ")
+    return (prefix +
+        "Keep the original full-phase data.plan and data.handoff. Return "
+        "data.corrections as the ordered list of {plan,handoff} paths for every correction cycle. "
+        "Each focused request includes the full correction before/after/delta and correction."
+        "impact={status:'complete',files:[affected paths],evidence:[...]}. Obtain a separate validator's "
+        "snapshot-bound other_workers[].impact_assessment and separate adjudication in its handoff. "
+        "The impact assessment names before, after, status:'complete', files and evidence. Preserve single-category "
+        "review workers, unchanged policy resources and complete affected-file/category coverage. "
+        "Missing impact or changed applicability needs additional coverage, never fabricated acceptance. "
+        "Complete focused policy without an additional unconditional full-scope confirmation. ")
+
+
+def lifecycle_instructions(assignment, role):
+    if assignment.get("lifecycle", 1) == 1:
+        return ""
+    if role == "implement":
+        return verification_instructions(assignment)
+    if role == "commit":
+        return ("Commit the exact verified implementation snapshot for a task, or the accepted review "
+                "snapshot for a PR correction. An implementation commit does not create review acceptance. ")
+    if role == "draft":
+        return ("Publish the verified implementation as a draft before any independent code review. "
+                "Do not require a completed review or predecessor readiness. ")
+    if role == "publish":
+        return ("Push the accepted correction commit to the existing owned PR without force. Keep it "
+                "draft; final audit, current-head checks and readiness follow this publication. ")
+    if role == "verify":
+        return ("Run the approved task and PR checks for the exact published head, including required CI "
+                "commands. Pending, failed or unavailable checks are not success. Do not edit code, "
+                "commit, push or mark ready. " + verification_instructions(assignment))
+    if role == "draft-status":
+        return ("Update only the existing draft PR description and known issues. Do not push local "
+                "attempted fixes, create a replacement PR, mark ready or change code. Report the "
+                "progress.published commit, not an unpublished local HEAD. ")
+    if role == "refresh":
+        if assignment.get("check_runner_enabled"):
+            command = ["python3", str(Path(assignment["store"]) / "executor/scripts/development_operations.py"),
+                       "refresh", assignment["store"], "--assignment", assignment["id"]]
+            return ("Use the pinned refresh operation, not hand-assembled Git commands: " +
+                    json.dumps(command) + ". It retains the original backup, rebases only this owned child "
+                    "and runs approved checks without publishing. Inspect its execution evidence and assess "
+                    "every approved expectation, then run that argv with --publish --assessment and your "
+                    "nonempty assessment. Copy the returned data into the development report. A lost reply "
+                    "uses the same journal and exact original lease; never refresh the lease. Conflicts "
+                    "remain in the owned worktree for authorized resolution and rebase continuation. "
+                    "Failed checks, moved parents and concurrent remote writes cannot authorize publication. ")
+        return (
+            "Refresh only this owned child's dependency base using dependency_refresh. No other writers "
+            "may run in its worktree. Verify a clean checkout and its remote head exactly equals "
+            "dependency_refresh.published.commit. Preserve HEAD at dependency_refresh.backup_ref; "
+            "an existing backup must match rather than being overwritten. Rebase only the child commits "
+            "from base onto new_base, never merge. Resolve conflicts only within the approved task and "
+            "include them in the following review. Run all verification checks. Publish only the owned "
+            "branch using --force-with-lease=refs/heads/<owned-branch>:<exact-published-commit> and an "
+            "explicit HEAD:refs/heads/<owned-branch> refspec to the approved remote. Never use --force, "
+            "an implicit lease, a default-branch update or a lease refreshed after rejection. A rejected "
+            "lease preserves the concurrent remote work: report the limitation, not success. Fetch/verify "
+            "the new tracking head and return the pinned previous_remote_head with publication evidence. "
+            + verification_instructions(assignment))
+    return ""
 
 
 def authorization(assignment, role):

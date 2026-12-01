@@ -26,9 +26,17 @@ display. The helper preserves leading acronyms, removes unsafe filename
 characters and bounds the title's UTF-8 length. This title style intentionally
 uses `:`, despite GitHub's warning about Windows-incompatible filename characters.
 
-The initial publication follows draft creation. The final publication follows
-full-PR review, the accepted commit and any approved UI evidence, before readiness.
-The final audit replaces the initial page and data in place. A later title change
+For lifecycle-2 runs, the initial publication follows verified implementation,
+commit and draft creation, before any code review. It explicitly records
+`review_status: "not_started"`; implementation checks do not establish independent
+review acceptance. The final publication follows accepted PR-level review,
+publication of accepted corrections and any approved UI evidence, before readiness.
+It records `review_status: "accepted"`. A bounded review failure instead permits an
+`audit-incomplete` assignment with `review_status: "incomplete"` and explicit gaps.
+An initial or incomplete audit never supplies accepted-final evidence or readiness.
+Lifecycle-1 runs retain their original ordering and accepted-audit semantics.
+
+The final or incomplete audit replaces the initial page and data in place. A later title change
 renames that pair on the next reviewed export; recognized older per-run audit
 pairs for that PR are removed from the current tree. Do not keep superseded page
 copies. Wiki Git history and retained receipts preserve prior versions.
@@ -63,12 +71,12 @@ Update an `Audit` section in the PR body with `Report`, `Data (audit.json)`, and
 `Automated Pull Request Audits` links, as in the wiki index. Preserve the rest of
 the description, including an existing checklist and human notes. The helper
 owns only the link block between `ioncache-audit:start` and `ioncache-audit:end`
-HTML comments. Initial and final publication update that block; they do not post
+HTML comments. Initial, final and incomplete publication update that block; they do not post
 conversation comments or require manual uploads.
 The approved narrative can reference follow-up issues from
 [FOLLOW_UPS.md](FOLLOW_UPS.md), making the audit the discovery index without a
-per-run parent issue. Keep those references disclosure-reviewed. The `draft`
-and `ready` workers, not the audit publisher, own the PR's Known issues not fixed
+per-run parent issue. Keep those references disclosure-reviewed. The `draft`,
+`publish`, `draft-status` and `ready` workers, not the audit publisher, own the PR's Known issues not fixed
 here section; never overwrite it when replacing the audit link block.
 
 An initialized, writable wiki is a deployment prerequisite. GitHub documents
@@ -117,7 +125,7 @@ other history found at that path.
 
 The helper mechanically projects:
 
-- Approved content identities, the exact code commit and review fingerprint.
+- Approved content identities, the exact audited code commit and snapshot fingerprint.
 - Assignment IDs, roles, attempts, outcomes and report/worker identity hashes.
 - Available review ledgers' iteration counts, findings, observations, decisions,
   fix results, check outcomes, event ordering, timestamps and evidence hashes.
@@ -139,6 +147,14 @@ bodies, prompts, private paths, diagnostic strings, finding keys or arbitrary
 event reason/evidence fields. Keys, locations and decision prose must be supplied
 in the separately reviewed public narrative. Categories and pass membership are
 mechanical; their identifiers still require publication review.
+Lifecycle-2 live audits bind `code_commit`, `snapshot` and `comparison_base` to
+the run's observed published receipt, including its owned PR URL. An incomplete
+audit also exports `attempted_review`: the local HEAD, full worktree snapshot
+identity and whether that snapshot matches the published snapshot. A shared
+HEAD does not establish a shared snapshot: attempted corrections may be
+uncommitted. Recorded review fixes and check results are not proof that those
+corrections were published. The human report labels these attempted results
+separately and retains unavailable histories as explicit gaps.
 Supplemental acceptance-check receipts remain in the private development report
 and are bound by its exported report digest. They do not rewrite the review
 ledger's check events. Distinguish those later verification results in the
@@ -245,7 +261,10 @@ Use the recorded status, not an inferred resolution:
 | valid / ignored | Confirmed, no change needed |
 | invalid / ignored | Rejected, not a defect |
 
-Applied but unverified fixes and failed fixes remain unfixed. Pending or uncertain
+In an incomplete audit, the Fixed group becomes Corrections recorded in attempted
+review. Its counts and finding labels describe only those attempted snapshots,
+not fixes in the published draft. Applied but unverified fixes and failed fixes
+remain unfixed. Pending or uncertain
 claims get an additional Unresolved section rather than being called confirmed
 or rejected. Missing histories contribute no invented findings or clean results.
 The report shows the first and final public decision sentences for fixed
@@ -254,10 +273,12 @@ findings), and the complete public decision history under a disclosure.
 Horizontal rules separate consecutive findings, not section introductions.
 
 The assignment table comes near the end. Identifiers is last: run and ledger
-IDs, reviewed commit, observed PR head and any mismatch, plus the structured
+IDs, audited commit, observed PR head and any mismatch, plus the structured
 evidence bundle's SHA-256. The exact two-file approval identity stays in the
 receipt: embedding that digest into its own Markdown input would be circular.
-No mechanically generated hashes appear above Identifiers.
+No mechanically generated hashes appear above Identifiers. Lifecycle-2 exports
+also identify the published snapshot/base and any separate attempted-review
+snapshot there.
 
 An established regression relationship has `cause` and `effect` objects, each
 with `review` and `id`, plus `basis` (`observed` or `inferred`) and public `evidence`.
@@ -267,8 +288,8 @@ proximity. An empty list means no relationship was supplied, not that none occur
 ## Export, inspect, publish
 
 Resolve `../../scripts/development_audit.py` relative to this skill directory.
-Use `export` and `publish` only for the current reserved `audit-initial` or
-`audit-final` assignment. The separate archive commands do not require one.
+Use `export` and `publish` only for the current reserved `audit-initial`,
+`audit-final` or `audit-incomplete` assignment. The separate archive commands do not require one.
 Write the narrative under `<store>/reports/<assignment-id>/public.json`.
 
 ```sh
@@ -304,6 +325,11 @@ human-approved run contract, not another mandatory human prompt. The identity
 binds both files, not just the JSON. Changed evidence or edited output requires
 a new export and inspection. Neither the exporter nor publisher edits `RUN.json`.
 Return the complete publisher receipt as the development report's `data`.
+The helper validates assignment-specific authority: initial and incomplete
+publication need observed delivery evidence, while final publication retains
+current, unrevoked review acceptance. Reporting a failed review must not require
+that review to have succeeded. Neither reporting role may commit, push or accept
+private attempted corrections.
 
 The publisher uses a temporary private wiki checkout, a non-force push to its
 advertised default branch, and authenticated `gh api` calls. It checks the PR's
@@ -346,6 +372,10 @@ pinned executor lacks this command; do not replace the run's executor pin.
 
 The saved accepted file snapshot must match a successful commit handoff.
 Review acceptance alone does not establish that its fixes were committed.
+Conversely, an initial implementation commit or an incomplete audit does not
+establish an accepted snapshot. The archive publisher retains its accepted-code
+requirement; it is not an alternate path for publishing incomplete evidence as
+accepted. Use the authorized live `audit-incomplete` assignment for that report.
 For supported rebases, the retained snapshot-to-tree evidence must match the
 Git commit object in the main repository; retain those objects after worktree
 cleanup. Missing evidence leaves local export available. Complete the accepted
@@ -445,7 +475,7 @@ Resolve credentials, signing, filter/hook compatibility or permitted wiki-access
 issues without bypassing required safeguards, then retry the same
 known operation. Unknown live workers still require native shutdown/reconciliation
 before retirement. A blocked development assignment resumes as a counted retry;
-initial and final publication have separate attempt keys. Do not reset allowances
+initial, final and incomplete publication have separate attempt keys. Do not reset allowances
 or change the destination to evade a denial. If evidence/code changed, use the
 existing counted review reconciliation path before publishing a new final audit.
 If the approved operation remains impossible within its limits, preserve the

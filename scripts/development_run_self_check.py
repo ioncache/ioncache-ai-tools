@@ -122,6 +122,12 @@ class DevelopmentRunTests(unittest.TestCase):
         identity = self.cli("validate", self.path)["identity"]
         self.state = self.cli("init", self.path, "--approved", identity,
                               "--root", self.root, "--store", self.store)
+        if getattr(self, "lifecycle", 1) == 1:
+            saved = development.load(self.store)
+            self.assertEqual(saved["lifecycle"], 2)
+            saved.pop("lifecycle")
+            development.save(self.store, saved)
+            self.state = self.cli("status", self.store)
 
     def mutate(self, command, *args, ok=True, stdin=None):
         result = self.cli(command, self.store, "--revision", self.state["revision"], *args, ok=ok, stdin=stdin)
@@ -135,11 +141,18 @@ class DevelopmentRunTests(unittest.TestCase):
 
     def report(self, data=None, outcome="complete"):
         assignment = self.state["assignment"]
+        data = dict(data or {})
+        if (data.get("verification") and assignment.get("check_runner_enabled") and
+                not data.get("verification_receipt")):
+            execution = development.operations.execute_verification(
+                development.load(self.store), assignment)
+            data["verification_receipt"] = execution["verification_receipt"]
+            data["verification_assessment"] = "Observed exit zero matches the fixture's approved Exit zero expectation"
         result = {"assignment": assignment["id"], "worker": None,
                   "outcome": outcome, "summary": "Offline fixture result",
                   "evidence": ["Executed isolated fixture operations"],
                   "artifacts": {item["id"]: item["sha256"] for item in self.plan["artifacts"]},
-                  "data": data or {}}
+                  "data": data}
         path = Path(assignment["result_file"])
         path.write_bytes(manifest.encode(result))
         return path
@@ -550,6 +563,8 @@ class DevelopmentRunTests(unittest.TestCase):
                 "--storage", assignment["review_storage"],
                 "--max-loops", str(self.plan["limits"]["review_loops"]),
                 "--max-fix-cycles", str(self.plan["limits"]["fix_cycles"])]
+        if assignment.get("lifecycle", 1) == 2:
+            args.extend(["--completion-policy", assignment["review_completion_policy"]])
         result = self.review_cli(root, args)
         ledger = result["ledger"]
         records, phase = self.review_records(root, result["snapshot"], files)
@@ -883,7 +898,7 @@ class DevelopmentRunTests(unittest.TestCase):
                          "url": ("https://github.com/fixture/project/pull/1"
                                  if self.plan["permissions"].get("publish_audit")
                                  else "https://example.invalid/pull/1"),
-                         "state": "draft" if role == "draft" else "ready",
+                         "state": "draft" if role in ("draft", "publish", "draft-status") else "ready",
                          "evidence": "Offline simulated remote receipt; no network used"})
 
     def configure_audit(self):
@@ -1012,7 +1027,8 @@ class DevelopmentRunTests(unittest.TestCase):
             self.execute_fixture(self.state["assignment"])
         self.assertEqual(self.state["outcome"], "completed")
         self.assertEqual(len(self.audit_body_updates), 1)
-        self.assertEqual([item["stage"] for item in self.state["prs"]["first"]["audits"]], list(audit.ROLES))
+        self.assertEqual([item["stage"] for item in self.state["prs"]["first"]["audits"]],
+                         ["audit-initial", "audit-final"])
         final = self.state["prs"]["first"]["audits"][-1]
         self.assertNotEqual(receipt["wiki_commit"], final["wiki_commit"])
         self.assertEqual(receipt["url"], final["url"])
@@ -2553,7 +2569,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 with patch.dict(os.environ, self.env, clear=True), \
                         patch.object(audit, "api", mismatched_api), \
                         patch.object(audit, "publish_files", side_effect=AssertionError("Wrong branch")):
-                    with self.assertRaisesRegex(manifest.ManifestError, "accepted implementation commit"):
+                    with self.assertRaisesRegex(manifest.ManifestError, "implementation commit"):
                         audit.publish(state, active, exported["identity"])
         receipt_path = Path(exported["directory"]) / "receipt.json"
         for key, value in (("pr_url", receipt["pr_url"].replace("fixture/project", "fixture/other")),
@@ -3274,13 +3290,15 @@ class DevelopmentRunTests(unittest.TestCase):
         script, *args = request["argv"]
         path = Path(script)
         modules = {Path(module.__file__).name: module for module in
-                   (development, handoffs, development.review)}
+                   (development, handoffs, development.review, development.operations, development.review_acceptance)}
         module = modules.get(path.name)
         if path == SCRIPTS / "development_run_self_check.py":
-            self.assertEqual(args, ["--workflow-review-fixture"])
+            self.assertIn(args, (["--workflow-review-fixture"], ["--workflow-lifecycle-fixture"]))
+            fixture_callback = ((lambda value: workflow_lifecycle_fixture(value, worker=self))
+                                if args == ["--workflow-lifecycle-fixture"] else workflow_review_fixture)
             module = SimpleNamespace(
                 __file__=str(path),
-                main=lambda: print(json.dumps(workflow_review_fixture(json.load(sys.stdin)))),
+                main=lambda: print(json.dumps(fixture_callback(json.load(sys.stdin)))),
             )
         if module is None or not path.is_file() or path.read_bytes() != Path(module.__file__).read_bytes():
             return subprocess.run(
@@ -7227,6 +7245,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 patch.object(manifest, "executable_worktree", side_effect=manifest.relative):
             saved = development.initialize(args)
             saved.pop("worktree_roots")
+            saved.pop("lifecycle")
             development.save(self.store, saved)
         original = (self.store / "MANIFEST.json").read_bytes()
         self.state = self.cli("status", self.store)
@@ -8482,6 +8501,57 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.state["consumed_assignments"], consumed + 1)
 
 
+def workflow_lifecycle_fixture(fixture, worker=None):
+    worker = worker or DevelopmentRunTests()
+    worker.env = dict(os.environ)
+    worker.store = Path(fixture["store"])
+    state = development.load(worker.store)
+    worker.plan = state["manifest"]
+    worker.state = worker.cli("status", worker.store)
+    assignment = worker.state["assignment"]
+    role, root = assignment["role"], Path(assignment["root"])
+    worker.assertEqual(state["lifecycle"], 2)
+    worker.assertEqual(fixture["role"], "review-owner" if role == "review" else role)
+    data, outcome = {}, "complete"
+    if role == "implement":
+        (root / "app.txt").write_text("after\n")
+    elif role == "commit":
+        worker.git("add", "app.txt", root=root)
+        worker.git("commit", "-qm", "Offline generated lifecycle commit", root=root)
+        data["commit"] = worker.git("rev-parse", "HEAD", root=root)
+    elif role in ("draft", "publish", "ready", "draft-status"):
+        pr = assignment["pr_plan"]
+        worker.git("push", "origin", f"HEAD:refs/heads/{pr['branch']}", root=root)
+        data.update(commit=worker.git("rev-parse", "HEAD", root=root),
+                    url=assignment["progress"].get("url") or (
+                        "https://github.com/fixture/project/pull/1" if worker.plan["permissions"].get("publish_audit")
+                        else "https://example.invalid/pull/1"),
+                    state="ready" if role == "ready" else "draft",
+                    evidence="Isolated fixture publication, never a live GitHub operation")
+    elif role == "refresh":
+        settings = development.feature_settings({"cwd": state["root"]})
+        development.operations.execute_refresh(state, state["active"], settings)
+        data = development.operations.execute_refresh(
+            state, state["active"], settings, publish=True,
+            assessment="Observed exit zero matches approved fixture expectations")["data"]
+    elif role == "review":
+        outcome = "blocked"
+    elif role in audit.ROLES:
+        state, active, exported = worker.audit_export()
+        with patch.dict(os.environ, worker.env, clear=True), patch.object(audit, "api", worker.audit_api):
+            data = audit.publish(state, active, exported["identity"])
+    else:
+        worker.assertEqual(role, "verify")
+        data["commit"] = worker.git("rev-parse", "HEAD", root=root)
+    if role in ("implement", "verify"):
+        result = development.operations.execute_verification(state, state["active"])
+        data.update({key: result[key] for key in ("verification", "verification_receipt")})
+        data["verification_assessment"] = "Observed exit zero matches approved fixture expectations"
+    result = {"outcome": outcome, "summary": "Offline generated lifecycle boundary",
+              "evidence": ["Real local state and Git, simulated native worker and PR response"], "data": data}
+    return {"outcome": outcome, "requests": [], "report": result} if role == "review" else result
+
+
 def workflow_review_fixture(fixture):
     """Supply offline native review work through the real persisted ledger helpers."""
     worker = DevelopmentRunTests()
@@ -8559,5 +8629,7 @@ def workflow_review_fixture(fixture):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--workflow-review-fixture"]:
         print(json.dumps(workflow_review_fixture(json.load(sys.stdin))))
+    elif sys.argv[1:] == ["--workflow-lifecycle-fixture"]:
+        print(json.dumps(workflow_lifecycle_fixture(json.load(sys.stdin))))
     else:
         unittest.main()

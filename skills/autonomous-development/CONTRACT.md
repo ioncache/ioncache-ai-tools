@@ -26,10 +26,10 @@ letters, digits, and hyphens, beginning with a letter.
 | `prs` | PR records below |
 | `tasks` | Task records below |
 | `limits` | Positive integer `assignments`, `attempts`, `review_loops`, `fix_cycles`, `review_dispatches` |
-| `permissions` | Explicit booleans for `commit`, `push`, `create_pr`, `mark_ready`, `screenshots`; new plans also specify `publish_audit` and `create_follow_up_issues` |
+| `permissions` | Explicit booleans for `commit`, `push`, `create_pr`, `mark_ready`, `screenshots`; new plans also specify `publish_audit`, `create_follow_up_issues` and `restack_owned_branches` |
 | `constraints` | Non-empty list of scope, decision, risk-acceptance, model, and operational constraints |
 
-`create_follow_up_issues` authorizes the existing `draft` and `ready` workers
+`create_follow_up_issues` authorizes `draft`, `publish`, `draft-status` and `ready` workers
 to create deduplicated follow-ups under [FOLLOW_UPS.md](FOLLOW_UPS.md).
 Omission means false and preserves older approval identities. Issue creation
 has an independent feature opt-out and never becomes a readiness prerequisite.
@@ -90,15 +90,15 @@ dependency must be an ancestor in that chain. A predecessor has at most one
 stacked successor. Independent chains can share the same ultimate target.
 These relationships use existing schema-1 fields without rewriting approvals.
 `base` remains the known approved ancestor; the not-yet-created predecessor
-commit is resolved from accepted execution evidence, not predicted in the plan.
+commit is resolved from verified publication evidence, not predicted in the plan.
 
-Preparation follows the predecessor's completed review and publication, not
-its merge. Return `data.base` and `data.dependency_heads`, mapping prerequisite
-PR IDs to their accepted published commits (empty when there are none).
+Preparation follows the predecessor's verified draft publication, not its
+review, readiness or merge. Return `data.base` and `data.dependency_heads`, mapping prerequisite
+PR IDs to their published commits (empty when there are none).
 The controller verifies all those commits are ancestors of the prepared base.
-For a stack, that base must equal the immediate predecessor's accepted commit
+For a stack, that base must equal the immediate predecessor's published commit
 and its fetched remote-tracking ref. It becomes the child's comparison base,
-so task and PR reviews exclude earlier increments. Legacy nonstacked preparation
+so the PR review excludes earlier increments. Legacy nonstacked preparation
 receipts with `merged_dependencies` remain readable; their commits must still
 satisfy ancestry checks. The old field is not an instruction to merge.
 
@@ -110,7 +110,19 @@ An available tool requires `gh-stack`, not the fallback. Preserve old stack
 membership and read back the reported base and membership after publication.
 Waiting PRs do not prevent independent increments from proceeding.
 Neither the controller nor any worker ever merges, enables auto-merge or queues
-a merge. There is no merge permission to request. No force-push is permitted.
+a merge. There is no merge permission to request.
+
+Parent corrections can make a published child's base stale. The separate
+`restack_owned_branches` permission, false when omitted, authorizes only the
+run's named child branches with an explicit expected-head lease. The `refresh`
+assignment pins old/new bases, dependency heads, the published child head and a
+backup ref. Preserve that ref, rebase only child commits, run the supplied checks,
+then push with `--force-with-lease=refs/heads/<owned-branch>:<pinned-old-head>`
+and an explicit owned-branch refspec. Never use unrestricted force, implicit
+leases, default-branch updates or a new lease after rejection. A race, conflict
+outside scope or unavailable authority leaves the draft incomplete and other
+eligible work available. The next PR review includes conflict resolutions.
+Use available `gh stack` support without unsafe bulk updates or membership loss.
 
 Each task contains `id`, `pr`, `goal`, `dependencies`, `artifacts`,
 `checks`, `compatibility`, and `completion`. Do not predict an edit allowlist.
@@ -144,6 +156,13 @@ report may instead supply `data.acceptance_checks` with the full reviewed
 unchanged snapshot. It supplements, never rewrites, the review ledger and uses
 the existing bounded report-correction protocol. Legacy reports with complete
 named ledger checks remain valid without this field.
+
+Lifecycle-2 implementation, review, refresh and final verification reports also
+return `data.verification`. It maps each supplied `task:<id>` or `pr:<id>`
+scope to the same snapshot/check structure above. The final implementation task
+and later review/verification cover all tasks and the whole PR. This preserves
+task obligations and disambiguates repeated check names across tasks.
+Failed, missing or stale checks do not authorize a commit or readiness.
 
 ### Planning records
 
@@ -423,9 +442,15 @@ failure. Review workers ignore them and use only their explicit purpose-specific
 ruleset. This does not require a new approval identity, a suppression setting,
 or another preflight for an existing run.
 
-Review results supply the absolute external `data.ledger` path, plus `data.plan` and `data.handoff` for
-the final full phase's frozen category plan and handoff in this run's private
-`reports/`. Retain complete plans and attempt history in the shared ledger as
+Review results supply the absolute external `data.ledger` path, plus `data.plan` and `data.handoff`
+in this run's private `reports/`. Full-confirmation reviews return the final full
+phase; focused completion returns the original full baseline and ordered
+`data.corrections: [{plan, handoff}, ...]` for every subsequent correction.
+Initialize the ledger with the assignment's immutable `--completion-policy`.
+Each correction binds its before/after snapshots, full delta, affected files,
+category coverage, separate adjudication and a validator's snapshot-bound impact
+assessment. Missing links, changed policy/applicability and unreviewed changes
+cannot inherit baseline acceptance. Retain complete plans and attempt history in the shared ledger as
 specified by `PACKETS.md`, not just these file references.
 New review assignments pin `review_storage` under
 `<private-run-store>/reviews/<worktree-identity>/`. Pass it as `init --storage`.
@@ -494,7 +519,7 @@ back into rejected storage or rewrite `RUN.json` manually.
 
 The controller verifies the reported ledger's completion, base, current snapshot, exact allowances,
 and passing named acceptance checks. It also runs the shared category-record
-checker and binds the full plan to that root, base and snapshot. Missing
+checker and binds the full baseline and correction chain to that root, base and final snapshot. Missing
 changed files, missing categories, missing adjudication or unresolved
 applicability cannot authorize a commit. Complete-with-exceptions results remain
 visible in PR progress; they are not relabeled as clean reviews.
@@ -502,12 +527,22 @@ The file inventory covers the pinned comparison base through the current
 worktree, including committed changes and non-ignored untracked files.
 Additional context files may be reviewed, but cannot substitute for changed files.
 
-Task review finishes before commit. Full-PR review follows draft publication.
-Approved audit publication adds `audit-initial` after `draft`, and `audit-final`
-after the final commit and any UI evidence, before `ready`. These are separate
-assignment keys with independent retry accounting. Final readiness requires an
+New runs record lifecycle 2 separately from their unchanged manifest identity.
+Existing lifecycle-1 runs retain their original ordering under their pinned
+executor; never reinterpret an old numeric position or reset its allowances.
+
+Each task runs `implement -> commit` with verification, not independent review.
+Deliver every eligible draft in dependency order before starting the first PR
+review. Initial audit publication, when approved, precedes that PR's review.
+The acceptance path is `review -> commit -> publish -> verify`, optional UI
+evidence, optional final audit, then `ready`. `publish` updates the existing draft
+with accepted corrections; `verify` runs the approved task/PR checks, including
+required CI, for that exact published head before final audit or readiness.
+Initial publication never establishes review acceptance.
+These are separate assignment keys with independent retry accounting. Final readiness requires an
 accepted audit receipt for the current code commit while the feature is enabled.
-Commit receipts must extend the reviewed HEAD and preserve the accepted content.
+Commit receipts must extend the prior HEAD and preserve verified task content
+or accepted review content, according to their assignment.
 Commit accounting uses the first implementation baseline, not the latest retry.
 Additions left by failed attempts must be included; unchanged setup files need
 not be committed.
@@ -519,6 +554,14 @@ head, the pushed wiki commit and the PR body's links. This is not independent
 authentication of a hand-edited local receipt. Older branch/comment receipts
 remain in history but cannot satisfy a pending wiki-publication readiness step;
 reconcile for a counted review and audit.
+
+Exhausted or failed work becomes a per-PR incomplete outcome. Published drafts
+get bounded `draft-status` and, when authorized, `audit-incomplete` assignments.
+These report existing findings without pushing attempted fixes or marking ready.
+Finite reporting capacity is reserved before optional work consumes it; failed
+publication remains visibly unpublished. Continue eligible independent work,
+retain all counters and evidence, and finish the run as incomplete rather than
+accepted. Initial and incomplete audits cannot satisfy final-audit readiness.
 
 ## Durable monitoring
 
