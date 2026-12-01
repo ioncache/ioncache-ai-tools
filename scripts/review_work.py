@@ -81,6 +81,29 @@ def load(packet):
     return value
 
 
+def merge_claims(previous, update):
+    incoming, retained = {}, {}
+    for field in ("candidates", "rejected_hypotheses"):
+        rows = update.get(field, [])
+        require(isinstance(rows, list), f"{field} must be a list")
+        incoming[field] = {}
+        retained[field] = {row["key"]: copy.deepcopy(row) for row in previous.get(field, [])}
+        for row in rows:
+            require(isinstance(row, dict), f"{field} entries must be objects")
+            key = text(row.get("key"), "Stable claim key")
+            if field == "rejected_hypotheses":
+                text(row.get("reason"), "Rejected hypothesis reason")
+            incoming[field][key] = copy.deepcopy(row)
+    require(not incoming["candidates"].keys() & incoming["rejected_hypotheses"].keys(),
+            "A claim needs one classification per update; supply it in candidates or "
+            "rejected_hypotheses, not both")
+    for field, other in (("candidates", "rejected_hypotheses"), ("rejected_hypotheses", "candidates")):
+        for key, row in incoming[field].items():
+            retained[field][key] = row
+            retained[other].pop(key, None)
+    return {field: list(rows.values()) for field, rows in retained.items()}
+
+
 def checkpoint(packet, update):
     require(isinstance(update, dict) and
             update.keys() <= {"reads", "callers", "caller_exclusions", "claim_sources",
@@ -122,22 +145,7 @@ def checkpoint(packet, update):
             row["ranges"].append([start, end])
         if evidence not in row["evidence"]:
             row["evidence"].append(evidence)
-    candidates = update.get("candidates", [])
-    require(isinstance(candidates, list), "Draft candidates must be a list")
-    retained = {row["key"]: row for row in value["candidates"]}
-    for candidate in candidates:
-        require(isinstance(candidate, dict), "Draft candidate must be an object")
-        retained[text(candidate.get("key"), "Stable draft candidate key")] = candidate
-    value["candidates"] = list(retained.values())
-    rejected = update.get("rejected_hypotheses", [])
-    require(isinstance(rejected, list), "Rejected hypotheses must be a list")
-    retained = {row["key"]: row for row in value.get("rejected_hypotheses", [])}
-    for row in rejected:
-        require(isinstance(row, dict), "Rejected hypotheses must be objects")
-        key = text(row.get("key"), "Rejected hypothesis key")
-        text(row.get("reason"), "Rejected hypothesis reason")
-        retained[key] = copy.deepcopy(row)
-    value["rejected_hypotheses"] = list(retained.values())
+    value.update(merge_claims(value, update))
     for note in strings(update.get("notes", []), "Continuation notes"):
         if note not in value["notes"]:
             value["notes"].append(note)
@@ -202,13 +210,13 @@ def write_report(packet, draft):
         claims[row["key"]] = copy.deepcopy(row)
     if claims:
         result["coverage"]["claim_sources"] = list(claims.values())
-    rejected = {row["key"]: row for row in progress["rejected_hypotheses"]}
-    rejected.update({row["key"]: row for row in result["coverage"].get("rejected_hypotheses", [])})
-    if rejected:
-        result["coverage"]["rejected_hypotheses"] = list(rejected.values())
-    candidates = {row["key"]: row for row in progress["candidates"]}
-    candidates.update({row["key"]: row for row in result["candidates"]})
-    result["candidates"] = list(candidates.values())
+    merged = merge_claims(progress, {
+        "candidates": result["candidates"],
+        "rejected_hypotheses": result["coverage"].get("rejected_hypotheses", []),
+    })
+    if merged["rejected_hypotheses"] or "rejected_hypotheses" in result["coverage"]:
+        result["coverage"]["rejected_hypotheses"] = merged["rejected_hypotheses"]
+    result["candidates"] = merged["candidates"]
     checked = check_result(packet, result)["normalized_result"]
     write_json(paths(packet)[1], checked)
     return checked

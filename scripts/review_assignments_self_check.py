@@ -1651,6 +1651,67 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing whole-file reads"):
             assignments.check_report(opted_out, attempt)
 
+    def test_claim_reclassification_survives_resume_and_retains_reopened_findings(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("source\n")
+        for boundary in ("checkpoint", "report"):
+            with self.subTest(boundary=boundary):
+                packet = assignments.prepare(self.request)["packets"]["correctness"]
+                candidate = {"key": "reconsidered", "severity": "High",
+                             "evidence": "Actual caller confirms the original concern"}
+                rejected = {"key": candidate["key"], "reason": "Initial caller trace appeared safe"}
+                review_work.checkpoint(packet, {
+                    "reads": [{"path": name, "start": 1, "end": 1, "evidence": "Complete source read"}
+                              for name in self.request["files"]],
+                    "candidates": [candidate],
+                    "claim_sources": [{"key": candidate["key"], "paths": self.request["files"],
+                                       "status": "complete", "reason": "Traced the actual caller"}],
+                })
+                draft = self.attempt(packet)["result"]
+                if boundary == "checkpoint":
+                    review_work.checkpoint(packet, {"rejected_hypotheses": [rejected]})
+                    resumed = review_work.status(json.loads(json.dumps(packet)))
+                    self.assertEqual(resumed["candidates"], [])
+                    self.assertEqual(resumed["rejected_hypotheses"], [rejected])
+                else:
+                    draft["coverage"]["rejected_hypotheses"] = [rejected]
+                report = review_work.write_report(packet, draft)
+                self.assertEqual(report["candidates"], [])
+                self.assertEqual(report["coverage"]["rejected_hypotheses"], [rejected])
+
+                review_work.checkpoint(packet, {"rejected_hypotheses": [rejected]})
+                draft["coverage"].pop("rejected_hypotheses", None)
+                if boundary == "checkpoint":
+                    review_work.checkpoint(packet, {"candidates": [candidate]})
+                else:
+                    draft["candidates"] = [candidate]
+                report = review_work.write_report(packet, draft)
+                self.assertEqual(report["candidates"], [candidate])
+                self.assertEqual(report["coverage"].get("rejected_hypotheses", []), [])
+                self.assertTrue(assignments.check_result(packet, report)["structurally_complete"])
+
+    def test_claim_reclassification_rejects_ambiguous_updates_without_losing_state(self):
+        import review_work
+
+        for name in self.request["files"]:
+            (self.root / name).write_text("source\n")
+        packet = assignments.prepare(self.request)["packets"]["correctness"]
+        review_work.checkpoint(packet, {"notes": ["Retain the original investigation"]})
+        before = Path(packet["progress_file"]).read_bytes()
+        ambiguous = {"candidates": [{"key": "same-claim"}],
+                     "rejected_hypotheses": [{"key": "same-claim", "reason": "Conflicting classification"}]}
+        with self.assertRaisesRegex(ValueError, "one classification"):
+            review_work.checkpoint(packet, ambiguous)
+        self.assertEqual(Path(packet["progress_file"]).read_bytes(), before)
+        draft = self.attempt(packet)["result"]
+        draft["candidates"] = ambiguous["candidates"]
+        draft["coverage"]["rejected_hypotheses"] = ambiguous["rejected_hypotheses"]
+        with self.assertRaisesRegex(ValueError, "one classification"):
+            review_work.write_report(packet, draft)
+        self.assertFalse(Path(packet["result_file"]).exists())
+
     def adjudication_fixture(self, plan, handoff):
         reports = [self.report_assessment(attempt) for attempt in handoff["attempts"]]
         merge = {

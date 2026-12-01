@@ -197,6 +197,11 @@ disposition rather than losing it during compaction.
 Claim-source and rejected-hypothesis updates also merge by stable key and survive
 compaction. Each rejected hypothesis has `key` and `reason`; unknown extension
 fields are preserved. A source entry has `key`, `paths`, `status` and `reason`.
+Supplying a saved key as a rejected hypothesis moves it out of candidates;
+supplying it as a candidate reopens it and removes the old rejection. This
+applies to checkpoint updates and final drafts without removing its source trace.
+Supply only one classification for a key in each update. Omitted keys remain
+retained; an ambiguous update leaves the previous checkpoint and report intact.
 Open entries may have no known paths yet; complete entries need source paths.
 Those paths join the pending read inventory even when not listed in `callers`.
 An exclusion cannot waive a path still referenced by a claim; correct that
