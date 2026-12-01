@@ -290,7 +290,10 @@ Use [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for unresolved reporting independently
 of fix scope. Retain these fields for pre-existing, ignored and out-of-scope
 issues too, not just findings selected for correction.
 
-Incremental report adjudicators return these full assessment fields once.
+Incremental report adjudicators explicitly judge these assessment fields.
+With `decision_contract: 1`, they return ASSESSMENT.md's judgments and necessary
+corrections; code carries unchanged candidate payload into the full assessment.
+Legacy or opted-out packets return the full assessment fields once.
 With code assembly enabled, the final judge uses ASSEMBLY.md's reference-based
 decisions instead of repeating them. Unchanged fields are copied, including
 private evidence and extension fields. The judge still verifies and owns the

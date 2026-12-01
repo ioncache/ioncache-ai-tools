@@ -425,8 +425,14 @@ incomplete while other authorized work continues.
 
 With `configuration.incremental_adjudication_enabled`, keep a caller-owned
 private `adjudication.json` with exactly `reports` (initially `[]`) and `merge`
-(initially `null`). A report adjudicator with an `assessment_binding` packet
-returns the semantic result, without copying identity bookkeeping:
+(initially `null`). New plans freeze `decision_contract: 1` when
+`review-assessment-decisions` is enabled. Report adjudicators then return
+ASSESSMENT.md's explicit `decisions`, and the same `bind-assessment` command
+expands them from original candidates. The packet supplies the exact fields.
+Do not retrofit this format onto a saved phase.
+
+For legacy or opted-out `assessment_binding` packets, the semantic result
+uses full assessments without copying identity bookkeeping:
 
 ```json
 {
@@ -457,7 +463,8 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" bind-assessment \
 
 Use `--unknown-worker` instead when the host exposes no native identity.
 Code supplies `attempt`, `packet_identity`, `result_identity` and `worker`,
-then checks all original candidate keys. It retains substantive fields unchanged
+then checks all original candidate keys. Decision-only packets also assemble
+unchanged candidate data and explicit judgments. It retains original evidence
 and adds `source_assessment` with the assessment-packet identity, original
 parsed-output identity and the child's reported worker value. The native
 producer observation owns `worker`, even if the child copied the source

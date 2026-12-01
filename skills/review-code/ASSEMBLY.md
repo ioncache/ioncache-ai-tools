@@ -88,7 +88,9 @@ Omitted `changes` means keep the assessment fields unchanged. To reject,
 reprioritize or correct an assessment, add `changes` containing only the
 affected CONTRACTS.md fields. Changes to validation, disposition, severity,
 priority level, action or materiality must include the revised assessment
-`reason`. Keep dependent wording consistent, but do not rephrase sound text
+`reason`. If the assessment has a `reason_code`, explicitly reconsider that code
+too; do not carry a supporting code into a changed rejection by omission.
+Keep dependent wording consistent, but do not rephrase sound text
 for style. Unknown original extension fields remain untouched. If a changed
 assessment had a `public` presentation, explicitly renew it or set it to null;
 earlier disclosure clearance does not cover changed content.

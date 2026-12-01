@@ -65,6 +65,8 @@ The JSON response names the retained `handoff`, `adjudication`, `progress`,
 `waiting` assignments, failures and next `actions`. Code checks each completed
 report immediately, retains the original, and reserves its independent report
 adjudicator without waiting for other category workers.
+For decision-only packets, binding also expands explicit judgments from the
+original candidate data. The caller does not reconstruct full assessments.
 
 | Action | Caller responsibility |
 | --- | --- |

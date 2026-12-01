@@ -16,8 +16,9 @@ import review_reporting
 CHANGE_FIELDS = set("""key validation disposition severity reachability confidence priority
 report_action reason evidence material title summary next_step basis priority_level introduced
 done_when locations sensitive public anchor suggestion prior_thread effort fix_steps uncertainty
-material_reason""".split())
-JUDGMENT_FIELDS = {"validation", "disposition", "severity", "priority_level", "report_action", "material"}
+material_reason reason_code""".split())
+JUDGMENT_FIELDS = {"validation", "disposition", "severity", "priority_level", "report_action", "material",
+                   "reason_code"}
 
 
 def reference(value):
@@ -130,6 +131,8 @@ def decisions_for(manifest, judgment):
                         "Changes may alter assessment fields, not provenance or identities")
         if JUDGMENT_FIELDS & changes.keys():
             records.text(changes.get("reason"), "Changed judgment reason")
+            records.require("reason_code" not in source[key] or "reason_code" in changes,
+                            "Changed judgment needs an explicitly reconsidered reason_code")
         records.require(not changes or source[key].get("public") is None or "public" in changes,
                         "Changed assessment needs renewed public presentation or explicit public: null")
         decisions[key] = item
@@ -138,6 +141,10 @@ def decisions_for(manifest, judgment):
 
 
 def checked_fields(item, *, complete, posting):
+    if "reason_code" in item:
+        from review_assessment import REASONS
+
+        records.require(item["reason_code"] in REASONS, "Invalid structured reason code")
     for field, choices in (
         ("validation", ("valid", "invalid", "uncertain", "pending")),
         ("severity", ("High", "Medium", "Low")),

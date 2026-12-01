@@ -265,8 +265,10 @@ Report assembler and Timing renderer are code, not agents.
 
 Every native adjudicator file needs `outcome` (`complete`, `partial`, `failed`
 or `blocked`) and a meaningful nonempty `summary`. A Report adjudicator also
-returns `coverage`, `evidence` and `assessments`, with every original candidate
-key. For new phases, create its frozen assessment packet with the original
+returns `coverage`, `evidence` and the frozen packet's `decisions` or full
+`assessments`, with every original candidate key. `decision_contract: 1` uses
+review-code/ASSESSMENT.md's explicit judgments and necessary corrections; code
+copies unchanged candidate payload. For new phases, create its frozen assessment packet with the original
 `--attempt`. After collection, use review-code/PACKETS.md's `bind-assessment`
 command with the packet, original attempt, original native report and observed
 adjudicator identity (or `--unknown-worker`). Select the code-bound copy; preserve
@@ -274,7 +276,7 @@ the native archive unchanged. Code supplies `attempt`, `worker`,
 `packet_identity` and `result_identity`; the leaf does not copy them.
 Older packets retain their original format, where `worker` is the adjudicator's
 own identity or null, never the source reviewer. For a clean
-report, `assessments: []` still requires the outcome, summary and coverage
+report, `decisions: []` (or legacy `assessments: []`) still requires the outcome, summary and coverage
 evidence. Explain the actual coverage judgment and limitations; never fabricate
 findings or evidence to fill the envelope. The Merge adjudicator uses its
 frozen merge contract, including the complete identity-bound judgment envelope

@@ -29,7 +29,13 @@ def bind_assessment(packet, attempt, draft, worker):
                     "Supply an observed native adjudicator identity or --unknown-worker")
     records.require(worker is None or worker != attempt["worker"], "Assessment reused a reviewer context")
     records.require("source_assessment" not in draft, "Bind the original leaf output, not an already bound copy")
-    result = {**copy.deepcopy(draft), **binding, "worker": worker,
+    if packet.get("decision_contract") == 1:
+        from review_assessment import expand
+
+        expanded = expand(attempt, draft)
+    else:
+        expanded = copy.deepcopy(draft)
+    result = {**expanded, **binding, "worker": worker,
               "source_assessment": {"packet_identity": packet["identity"],
                                     "result_identity": records.digest(draft),
                                     "reported_worker": draft.get("worker")}}

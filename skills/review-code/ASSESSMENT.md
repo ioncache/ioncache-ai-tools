@@ -80,8 +80,8 @@ work yourself, waive a read prohibition, or rewrite the original report.
 Assess format-only repairs against the preserved original report. A schema
 mismatch alone does not invalidate otherwise complete review work. Use the
 PACKETS.md recovery path without rewriting findings or filling evidence gaps.
-For an `assessment_binding` packet, return coverage, evidence and assessments,
-not copied worker or report identity fields. Code binds the original attempt
+For an `assessment_binding` packet, return coverage, evidence and its requested
+decisions or assessments, not copied worker or report identity fields. Code binds the original attempt
 and observed adjudicator identity afterward, preserving your original output.
 The source reviewer's identity is never your own identity.
 
@@ -98,6 +98,40 @@ candidate validation, not as a synonym for incomplete coverage. The merge may
 consolidate settled findings, but cannot repair or erase the gap. Additional
 validation is for a disputed finding, not a second audit confirming already
 documented missing discovery.
+
+## Decision-only report output
+
+New `decision_contract: 1` packets require `coverage`, `evidence` and `decisions`.
+Return one decision per original candidate key, including rejected candidates.
+For a clean report return `decisions: []` with independently assessed coverage
+and evidence. This reduces copying, not source investigation or independence.
+
+Each decision has `key`, `judgment` and optional `changes`. The frozen packet's
+output contract lists every required judgment field, permitted value and correction
+field. Explicitly judge validity, severity, priority, action, materiality,
+disposition, confidence, reachability, basis, introduction and disclosure.
+Include a source-grounded `reason`, supporting `evidence` and a `reason_code`:
+`supported`, `premise-refuted`, `unreachable`, `pre-existing`, `out-of-scope`,
+`not-material`, `insufficient-evidence`, `duplicate`, or `other`. The code is a
+comparison label, not a substitute for the rationale or a validity rule.
+A pre-existing or out-of-scope claim is not automatically false.
+
+Code copies the original candidate payload and unfamiliar evidence fields.
+Use `changes` only for necessary presentation corrections or missing fields,
+not unchanged titles, summaries, locations or fix descriptions. Do not copy
+provenance, change a key, or let inherited reviewer judgments stand in for
+independent decisions. Unknown optional values remain explicitly null.
+Missing candidates, repeated keys or omitted judgment fields fail structural
+collection without overwriting the original. The ordinary bounded recovery
+and honest incomplete-result paths remain available.
+
+The existing `bind-assessment` command expands these decisions and binds the
+observed worker identity in one operation. It retains the original output digest.
+No new adjudicator, coverage audit or full validation stage is added.
+Legacy packets and the `review-assessment-decisions` opt-out retain full
+assessment output. A saved phase keeps its original contract on resume.
+If the merge later changes a coded judgment, it must reconsider `reason_code`
+explicitly along with its explanatory reason.
 
 ## Human report
 

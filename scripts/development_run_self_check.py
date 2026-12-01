@@ -3390,6 +3390,8 @@ class DevelopmentRunTests(unittest.TestCase):
                 packet = assignments.assessment_packet(
                     phase, "report-adjudicator", f"assessment-{index}", path,
                     [attempt["packet"]["result_file"]], attempt=attempt)
+                if packet.get("decision_contract") == 1:
+                    results[path]["decisions"] = results[path].pop("assessments")
                 bindings[path] = (packet, attempt)
                 requests.append({"role": "adjudicator", "result_file": path,
                                  "prompt": "Report adjudicator: use only this frozen packet: " +

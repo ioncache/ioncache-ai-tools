@@ -60,6 +60,8 @@ def verify_plan(plan):
             "Unsupported read contract; retain original history and use a counted new phase")
     require(type(plan.get("assessment_contract", 0)) is int and
             plan.get("assessment_contract", 0) in (0, 1), "Unsupported assessment binding contract")
+    require(type(plan.get("decision_contract", 0)) is int and
+            plan.get("decision_contract", 0) in (0, 1), "Unsupported report-decision contract")
     execution = plan.get("execution_contract", 0)
     require(type(execution) is int and execution in (0, 1), "Unsupported execution contract")
     require(isinstance(plan.get("phase_id"), str) and
@@ -269,6 +271,8 @@ def freeze_existing(registry, previous, request):
             "Changed partial consolidation contract requires a new phase")
     require(claim_sources_enabled(request) == claim_sources_enabled(previous["request"]),
             "Changed claim-source contract requires a new phase")
+    require(assessment_decisions_enabled(request) == assessment_decisions_enabled(previous["request"]),
+            "Changed report-decision contract requires a new phase")
     require(request["review_options"]["configuration"].get("incremental_adjudication_enabled", True) ==
             previous["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True),
             "Changed adjudication topology requires a new phase")
@@ -315,6 +319,13 @@ def claim_sources_enabled(request):
     value = request["review_options"]["configuration"].get("claim_sources_enabled", True)
     require(type(value) is bool, "claim_sources_enabled must be boolean")
     return value
+
+
+def assessment_decisions_enabled(request):
+    config = request["review_options"]["configuration"]
+    value = config.get("assessment_decisions_enabled", False)
+    require(type(value) is bool, "assessment_decisions_enabled must be boolean")
+    return value and config.get("incremental_adjudication_enabled", True)
 
 
 def progress_file(request, filename):
@@ -372,6 +383,8 @@ def prepare(request, previous=None):
     phase_id = previous["phase_id"] if previous is not None else uuid4().hex
     read_contract = previous.get("read_contract", 0) if previous is not None else 2
     assessment_contract = previous.get("assessment_contract", 0) if previous is not None else 1
+    decision_contract = previous.get("decision_contract", 0) if previous is not None else int(
+        assessment_decisions_enabled(request))
     execution_contract = previous.get("execution_contract", 0) if previous is not None else 1
     applicability = technical_applicability(request, registry)
     required_categories = []
@@ -408,6 +421,7 @@ def prepare(request, previous=None):
         })
     return seal({"schema": PLAN_SCHEMA, "phase_id": phase_id, "read_contract": read_contract,
                  "assessment_contract": assessment_contract,
+                 "decision_contract": decision_contract,
                  "execution_contract": execution_contract,
                  "policy_resources": resources,
                  "request": request, "registry": registry,
@@ -946,11 +960,37 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "valid, invalid, uncertain or pending. Preserve additional substantive fields. "
             "For a native development job also include outcome and a meaningful summary; those "
             "transport fields do not change the caller-owned identity binding.")
+    decisions = binding is not None and plan.get("decision_contract", 0) == 1
+    if decisions:
+        from review_assessment import CORRECTIONS, JUDGMENTS, REASONS
+
+        contracts[role] = (
+            "Write coverage (complete/incomplete), evidence (nonempty text list) and decisions, not "
+            "copied assessments. Each decision has key (original candidate key), judgment and optional "
+            "changes. Include exactly one decision per candidate, including rejections; no candidates "
+            "means decisions: []. Independently supply every judgment field: " +
+            ", ".join(sorted(JUDGMENTS)) + ". evidence is a nonempty list; reason is a source-grounded "
+            "explanation. reason_code is one of " + ", ".join(REASONS) + ". "
+            "validation: valid/invalid/uncertain/pending; severity: High/Medium/Low; report_action: "
+            "Act/Decide/Investigate/None; material: boolean; priority_level: P1/P2/P3 or null. "
+            "disposition, confidence, reachability and priority are nonempty text. basis: observed/inferred "
+            "or null; introduced and sensitive: boolean or null. Independently judge these values, "
+            "not candidate defaults. Invalid/pending or immaterial claims require report_action: None. "
+            "Material valid/uncertain claims require priority_level, title, summary, locations, "
+            "basis, introduced, sensitive, next_step and done_when. For nonmaterial "
+            "or rejected claims, priority_level/basis/introduced/sensitive may be null when unestablished. "
+            "Code copies unchanged candidate payload and unknown evidence fields. changes may contain only: " +
+            ", ".join(sorted(CORRECTIONS)) + ". Supply missing presentation fields when reportable; retain "
+            "null for genuinely unknown optional values. Never alter keys, origins or provenance. "
+            "The caller binds identities and expands decisions through bind-assessment. Native development "
+            "jobs additionally require outcome and a meaningful summary. Coverage and candidate validity "
+            "are separate; do not infer missing reads or repeat discovery.")
     request = plan["request"]
     return seal({
         **{key: request[key] for key in ("root", "base", "snapshot", "objective", "constraints")},
         "role": role, "assignment": text(assignment, "Assignment"),
         "execution_instructions": execution_instructions(role),
+        **({"decision_contract": 1} if decisions else {}),
         **({"assessment_binding": binding} if binding is not None else {}),
         "result_file": private_result(request, filename), "inputs": inputs,
         "checks": check_policy(request),

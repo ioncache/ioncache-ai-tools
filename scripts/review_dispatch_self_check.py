@@ -9,6 +9,7 @@ import sys
 import pytest
 
 import review_assignments
+import review_assessment
 import review_dispatch as dispatch
 import review_options
 import review_progress
@@ -84,8 +85,11 @@ class Fixture:
     def finish_assessment(self, job, *, coverage="complete", assessments=None):
         assignment = job["assignment"]
         self.register(assignment)
-        self.write(assignment, {"coverage": coverage, "evidence": ["Offline independent assessment"],
-                                "assessments": assessments or []})
+        draft = {"coverage": coverage, "evidence": ["Offline independent assessment"],
+                 "assessments": assessments or []}
+        if review_setup.read(job["packet"]).get("decision_contract") == 1:
+            draft["decisions"] = [decision(row) for row in draft.pop("assessments")]
+        self.write(assignment, draft)
         return self.terminal(assignment)
 
     def finish_merge(self, result, *, fence=False):
@@ -104,6 +108,18 @@ class Fixture:
 @pytest.fixture
 def review(source):
     return Fixture(source)
+
+
+def decision(assessment):
+    judgment = {
+        "validation": "invalid", "severity": "Low", "priority_level": None, "report_action": "None",
+        "material": False, "disposition": "refuted", "confidence": "High", "reachability": "Fixture caller",
+        "priority": "No action", "reason": "Offline fixture judgment", "reason_code": "other",
+        "evidence": ["Offline source evidence"], "basis": None, "introduced": None, "sensitive": None,
+    }
+    judgment.update({key: value for key, value in assessment.items() if key in review_assessment.JUDGMENTS})
+    return {"key": assessment["key"], "judgment": judgment,
+            "changes": {key: value for key, value in assessment.items() if key in review_assessment.CORRECTIONS}}
 
 
 def test_first_report_prepares_assessment_before_other_review_finishes(review):
@@ -182,6 +198,8 @@ def test_observed_format_repairs_and_copied_identity_preserve_originals(review):
     assert handoff["attempts"][0]["observation"]["json_repairs"]["changes"] == [{"kind": "code_fence"}]
     review.register(job["assignment"], worker="observed-judge")
     draft = copy.deepcopy(FIXTURES["copied_reviewer_identity"])
+    if review_setup.read(job["packet"]).get("decision_contract") == 1:
+        draft["decisions"] = draft.pop("assessments")
     review.write(job["assignment"], draft)
     result = review.terminal(job["assignment"])
     bound = review_setup.read(result["adjudication"])["reports"][0]
@@ -398,7 +416,7 @@ def test_syntax_recovery_toggle_reevaluates_unprocessed_output_and_preserves_rec
 def test_missing_candidate_assessment_retains_original_and_requires_evidence_recovery(review):
     job = review.finish_review("security-initial", candidate={"key": "credible-issue", "summary": "Retain me"})
     review.register(job["assignment"])
-    review.write(job["assignment"], {"coverage": "complete", "evidence": ["fixture"], "assessments": []})
+    review.write(job["assignment"], {"coverage": "complete", "evidence": ["fixture"], "decisions": []})
     result = review.terminal(job["assignment"])
     assert any("omits or adds" in row.get("error", "") for row in result["actions"])
     assert review_setup.read(result["adjudication"])["reports"] == []
