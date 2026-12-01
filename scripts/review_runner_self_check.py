@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import review_assignments
+import review_compare
 import review_dispatch
 import review_options
 import review_process
@@ -78,9 +79,18 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert len(launches) == 5 and len(set(launches)) == 5
     assert "## Runtime" in first and "### Agents" in first and "handback:" in first
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    comparison_path = review.private / "runner/comparison.json"
+    comparison = review_setup.read(comparison_path)
+    original_comparison = comparison_path.read_bytes()
+    assert comparison["measurements"]["lifecycle"]["complete"]
+    assert len(comparison["measurements"]["native_processes"]) == 5
+    assert all(row["model"] == "fixture-model" for row in comparison["context"]["observed_execution"]["workers"])
+    assert comparison["context"]["observed_execution"]["complete"] is False
+    assert str(comparison_path) in first
     assert review_runner.main(["run", review.path]) == 0
     assert capsys.readouterr().out == first
     assert len(launches) == 5
+    assert comparison_path.read_bytes() == original_comparison
     defaults = review_options.plugin_config.defaults
     monkeypatch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-timing": False})
     assert review_runner.main(["run", review.path]) == 0
@@ -91,6 +101,25 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert review_runner.main(["run", review.path]) == 2
     assert "canonical report changed" in capsys.readouterr().err
     assert len(launches) == 5
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_comparison_opt_out_or_failure_never_changes_completed_review(
+        source, native, monkeypatch, capsys, disabled):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    if disabled:
+        monkeypatch.setattr(review_compare, "enabled", lambda project: False)
+    else:
+        def unavailable(args):
+            raise OSError("Offline capture storage failure")
+        monkeypatch.setattr(review_compare, "capture", unavailable)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert len(launches) == 5
+    assert not (review.private / "runner/comparison.json").exists()
+    assert ("Automatic comparison capture unavailable" in text) is not disabled
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
 
 
 def test_failure_finishes_incomplete_and_preserves_original_reports(source, native, monkeypatch, capsys):

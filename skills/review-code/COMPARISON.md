@@ -6,7 +6,15 @@ review's outcome. Keep snapshots, matching annotations and comparison output
 in private storage outside repositories. Do not feed previous findings to
 independent discovery workers.
 
-After log closure, execute DISPATCH.md's optional `comparison_command`. This
+The native runner captures `runner/comparison.json` automatically after log closure
+and links it from the canonical report. It also retains the execution profile,
+native observed models, session-declared effort when attributable, and available
+native usage/turn measurements. Unknown observations remain unknown, not requested
+defaults. Missing model or effort observations leave execution comparability
+unverified. A capture failure is reported locally and never changes review
+acceptance, restarts workers or prevents delivery.
+
+Direct callers execute DISPATCH.md's optional `comparison_command` after closure. This
 captures original handoff and assessment records, source-file hashes, the frozen
 scope/configuration, report-stage decisions, canonical merge decisions and the
 existing finalized timing/lifecycle measurements. The original duplicate records

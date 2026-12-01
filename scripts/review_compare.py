@@ -198,7 +198,9 @@ def compare(snapshots, matches):
     drift = {key: value for key, value in contexts.items()
              if len({json.dumps(item, sort_keys=True) for item in value.values()}) > 1}
     unavailable = {run: sorted(key for key in ("governing_sources", "review_inputs", "options",
-                                             "observed_execution") if value["context"].get(key) is None)
+                                             "observed_execution") if value["context"].get(key) is None or
+                              key == "observed_execution" and
+                              not value["context"][key].get("complete", False))
                    for run, value in by_run.items()}
     return {
         "schema": 1, "snapshots": matches["snapshots"], "context_differences": drift,
@@ -222,6 +224,42 @@ def read(path):
                                                       "sha256": storage.digest(content)}
 
 
+def execution(state):
+    directory = Path(state["plan"]["request"]["scratch_directory"]) / "runner"
+    configuration = directory / "configuration.json"
+    if not configuration.exists():
+        return None, [], []
+    config, origin = read(configuration)
+    records.verify_identity(config)
+    records.require(config["plan"] == state["plan"]["identity"], "Execution profile belongs to another plan")
+    sources, workers, processes = [origin], [], []
+    for path in sorted(directory.glob("job-*/job.json")):
+        job, job_origin = read(path)
+        records.verify_identity(job)
+        records.require(job["profile"] == config["profile"], "Native job differs from the frozen execution profile")
+        row = state["assignments"][job["assignment"]]
+        receipt_path = path.with_name("receipt.json")
+        receipt, receipt_origin = read(receipt_path) if receipt_path.exists() else ({}, None)
+        records.require(not receipt or receipt["job"] == job["identity"] and receipt["worker"] == row["worker"],
+                        "Native receipt belongs to a different assignment")
+        observed = {key: receipt.get(key) for key in ("model", "effort")}
+        workers.append({"role": row["role"], "category": row["category"], **observed})
+        processes.append({"assignment": row["assignment"], "worker": row["worker"], "status": row["status"],
+                          "requested": job["selection"], "observed": observed,
+                          "native_version": receipt.get("version"), "usage": receipt.get("usage"),
+                          "turns": receipt.get("turns"),
+                          "receipt": str(receipt_path) if receipt_origin else None})
+        sources.extend([job_origin, *([receipt_origin] if receipt_origin else [])])
+    profile = {key: config["profile"][key] for key in ("host", "executable", "version", "allow_tools")}
+    return {
+        "complete": bool(workers) and all(all(row[key] is not None for key in ("model", "effort")) for row in workers),
+        "profile": profile, "concurrency": config["concurrency"],
+        "workers": sorted(workers, key=lambda row: json.dumps(row, sort_keys=True)),
+        "version_source": "native CLI preflight query; not inferred from requested model",
+        "effort_source": "native session-declared effort only when its model matches observed assistant messages",
+    }, processes, sources
+
+
 def capture(args):
     inputs = [read(getattr(args, key)) for key in ("plan", "handoff", "adjudication")]
     value = snapshot(args.run, *(item[0] for item in inputs))
@@ -234,10 +272,44 @@ def capture(args):
             "timing": review_timing.project(review_run.timing_document(state), finalization_verified=True),
             "lifecycle": review_run.finalized_evidence(args.run_log),
         }
+        observed, processes, sources = execution(state)
+        value["context"]["observed_execution"] = observed
+        value["measurements"]["native_processes"] = processes
+        value["sources"].extend(sources)
         value["sources"].append(read_log_identity(args.run_log))
     else:
         value["limitations"].append("No finalized lifecycle supplied; timing, tokens and turns are unavailable.")
     return records.seal({key: item for key, item in value.items() if key != "identity"})
+
+
+def automatic(runtime):
+    import review_setup
+    from types import SimpleNamespace
+
+    directory = runtime.private / "runner"
+    status_path = directory / "comparison-status.json"
+    if status_path.exists():
+        return review_setup.read(status_path)
+    if not enabled(runtime.setup["project"]):
+        return {"status": "disabled"}
+    destination = directory / "comparison.json"
+    try:
+        inputs = review_setup.read(directory / "comparison-inputs.json")
+        records.verify_identity(inputs)
+        records.require(inputs["plan"] == runtime.manifest["plan"] and inputs["run_log"] == runtime.log and
+                        inputs["run"] == runtime.state["run"], "Comparison inputs belong to another run")
+        value = capture(SimpleNamespace(**inputs))
+        review_setup.retain(destination, value)
+        result = {"status": "captured", "path": str(destination), "identity": value["identity"]}
+    except (OSError, ValueError, TypeError, KeyError, storage.LedgerError) as error:
+        result = {"status": "unavailable", "reason": str(error),
+                  "recovery": "Retain the finalized review and run review_compare.py capture with its original inputs."}
+    try:
+        review_setup.retain(status_path, result)
+    except (OSError, ValueError, storage.LedgerError) as error:
+        result = {"status": "unavailable", "reason": f"Comparison status could not be retained: {error}",
+                  "recovery": "Retain the finalized review and capture its original inputs at a writable private path."}
+    return result
 
 
 def read_log_identity(path):

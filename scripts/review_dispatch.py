@@ -450,6 +450,10 @@ class Dispatch:
                           "and log closure before rendering timing. No extra review pass.",
             })
             if review_compare.enabled(self.setup["project"]):
+                self.actions[-1]["comparison_inputs"] = {
+                    "run": self.state["run"], "plan": self.manifest["plan"],
+                    "handoff": self.projection("handoff", handoff),
+                    "adjudication": self.actions[-1]["adjudication"], "run_log": self.log}
                 self.actions[-1]["comparison_command"] = [
                     "python3", "-B", str(Path(review_compare.__file__).resolve()),
                     "--project", self.setup["project"], "capture", "--run", self.state["run"],

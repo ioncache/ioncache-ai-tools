@@ -98,3 +98,20 @@ def test_conflicting_native_identities_are_not_silently_adopted(tmp_path):
                     '{"type":"result","sessionId":"different","exitCode":0}\n')
     with pytest.raises(ValueError, match="Conflicting"):
         review_process.observations(path, "copilot")
+
+
+def test_native_session_selection_is_not_substituted_for_observed_model(tmp_path):
+    path = tmp_path / "events.jsonl"
+    events = [
+        {"type": "session.start", "data": {"sessionId": "native", "selectedModel": "requested",
+                                         "reasoningEffort": "high", "copilotVersion": "fixture"}},
+        {"type": "assistant.message", "data": {"model": "actual"}},
+        {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+        {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+        {"type": "result", "sessionId": "native", "exitCode": 0, "usage": {"premiumRequests": 1}},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in events))
+    value = review_process.observations(path, "copilot", details=True)
+    assert value["model"] == "actual" and value["effort"] is None
+    assert value["version"] == "fixture" and value["turns"] == 1
+    assert value["usage"] == {"premiumRequests": 1}

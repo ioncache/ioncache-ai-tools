@@ -11,6 +11,7 @@ import sys
 import time
 
 import review_assignments as records
+import review_compare
 import review_dispatch
 import review_ledger as storage
 import review_process
@@ -231,6 +232,13 @@ class Runner:
         state = review_run.load(runtime.log)
         outcome = "systemic" if state["systemic"] else (
             "incomplete" if cancelled else state["verification"]["data"]["outcome"])
+        final = next((row for row in result.get("actions", []) if row["action"] == "finalize"), {})
+        inputs = final.get("comparison_inputs")
+        if inputs is None and result.get("handoff") and result.get("adjudication"):
+            inputs = {"run": state["run"], "plan": runtime.manifest["plan"],
+                      "handoff": result["handoff"], "adjudication": result["adjudication"], "run_log": runtime.log}
+        if inputs is not None and review_compare.enabled(runtime.setup["project"]):
+            review_setup.retain(self.directory / "comparison-inputs.json", records.seal(inputs))
         review_run.finalize(runtime.log, "runner-close", outcome)
         return self.output()
 
@@ -247,7 +255,16 @@ class Runner:
             content = path.read_bytes()
             records.require(storage.digest(content) == saved["sha256"], "Retained canonical report changed")
             return {"outcome": saved["outcome"], "report": str(path), "text": content.decode()}
+        comparison = review_compare.automatic(runtime)
         value = review_report.document(runtime)
+        if comparison["status"] == "captured":
+            value["artifacts"]["comparison"] = comparison["path"]
+        elif comparison["status"] == "unavailable":
+            value["limitations"].append("Automatic comparison capture unavailable: " + comparison["reason"])
+            status_path = self.directory / "comparison-status.json"
+            if status_path.exists():
+                value["artifacts"]["comparison_status"] = str(status_path)
+        value = records.seal({key: item for key, item in value.items() if key != "identity"})
         name = "report-" + value["identity"]
         review_setup.retain(self.directory / (name + ".json"), value)
         path = self.directory / (name + ".md")

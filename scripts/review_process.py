@@ -80,8 +80,10 @@ def command(job):
     return args
 
 
-def observations(path, host):
+def observations(path, host, *, details=False):
     worker, model, finished = None, None, False
+    metadata = {"effort": None, "version": None, "usage": {}, "turns": None}
+    selected, effort, turns = None, None, set()
     with path.open("rb") as stream:
         while line := stream.readline(16 * 1024 * 1024 + 1):
             if len(line) > 16 * 1024 * 1024:
@@ -101,11 +103,13 @@ def observations(path, host):
                     model = message.get("model") or model
                 if event.get("type") == "result":
                     finished = event.get("subtype") == "success" and not event.get("is_error")
+                    metadata.update(usage=event.get("usage", {}), turns=event.get("num_turns"))
             elif host == "codex":
                 if event.get("type") == "thread.started":
                     worker = event.get("thread_id")
                 if event.get("type") == "turn.completed":
                     finished = True
+                    metadata["usage"] = event.get("usage", {})
                 if event.get("type") == "turn.failed":
                     finished = False
                 if event.get("type") == "turn.started":
@@ -115,15 +119,23 @@ def observations(path, host):
                 records.require(isinstance(data, dict), "Malformed native event data")
                 if event.get("type") == "session.start":
                     worker = data.get("sessionId")
+                    selected, effort = data.get("selectedModel"), data.get("reasoningEffort")
+                    metadata["version"] = data.get("copilotVersion")
                 if event.get("type") == "assistant.message":
                     model = data.get("model") or model
+                if event.get("type") == "assistant.turn_end":
+                    turns.add(str(data.get("turnId")))
+                    metadata["turns"] = len(turns)
                 if event.get("type") == "result":
                     worker = event.get("sessionId") or worker
                     finished = event.get("exitCode") == 0
+                    metadata["usage"] = event.get("usage", {})
             records.require(previous is None or worker == previous, "Conflicting native session identities")
     records.require(worker is None or isinstance(worker, str) and bool(worker.strip()),
                     "Invalid native session identity")
-    return {"worker": worker, "model": model, "finished": finished}
+    if model is not None and model == selected:
+        metadata["effort"] = effort
+    return {"worker": worker, "model": model, "finished": finished, **(metadata if details else {})}
 
 
 def paths(directory):
@@ -188,10 +200,11 @@ def supervise(directory):
                         os.killpg(process.pid, signal.SIGKILL)
                     time.sleep(0.1)
                 receipt["exit_code"] = process.wait()
-            observed = observations(files["stdout"], job["profile"]["host"])
+            observed = observations(files["stdout"], job["profile"]["host"], details=True)
             records.require(job["profile"]["host"] == "codex" or observed["worker"] in (None, job["session"]),
                             "Native CLI returned a different session identity")
             receipt.update(worker=observed["worker"], model=observed["model"])
+            receipt.update({key: observed[key] for key in ("effort", "version", "usage", "turns")})
             if cancelled:
                 receipt.update(status="cancelled", failure_kind=None)
             elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:
