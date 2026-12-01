@@ -271,11 +271,11 @@ class Runner:
             status_path = self.directory / "comparison-status.json"
             if status_path.exists():
                 value["artifacts"]["comparison_status"] = str(status_path)
+        path = self.directory / "report.md"
+        value["artifacts"]["canonical_report"] = str(path)
         value = records.seal({key: item for key, item in value.items() if key != "identity"})
-        name = "report-" + value["identity"]
-        review_setup.retain(self.directory / (name + ".json"), value)
-        path = self.directory / (name + ".md")
-        text = review_report.render(value) + "\nCanonical report: " + str(path) + "\n"
+        review_setup.retain(path.with_suffix(".json"), value)
+        text = review_report.render(value)
         if path.exists():
             records.require(path.read_text() == text, "Canonical report changed; retain the original")
         else:

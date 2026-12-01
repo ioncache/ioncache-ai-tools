@@ -56,7 +56,7 @@ def test_entry_routes_normal_run_through_real_runner_and_keeps_resume_idempotent
     assert entry.main(args) == 0
     output = capsys.readouterr().out
     assert len(launches) == 5
-    assert "## Findings" in output and "Canonical report:" in output
+    assert "## Findings" in output and "canonical_report:" in output
     assert "| Input definition | " + manifest["input_bundle"] + " |" in output
     assert "Input definition: " + manifest["input_bundle"] in output
     route = setup.read(Path(started["setup_file"]).parent / "execution-route.json")

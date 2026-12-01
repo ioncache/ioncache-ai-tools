@@ -108,7 +108,7 @@ def render(value):
               value["posting"]["source"], "", "## Runtime", "",
               review_timing.render(value["timing"], details=options.get("run_details", False)),
               "", "## Artifacts", ""]
-    lines.extend(f"{name}: {path}" for name, path in value["artifacts"].items())
+    lines.extend(f"{name}: {path}" for name, path in sorted(value["artifacts"].items()))
     return "\n".join(lines) + "\n"
 
 

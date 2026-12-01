@@ -12,6 +12,7 @@ import review_dispatch_self_check
 import review_options
 import review_process
 import review_publication
+import review_report
 import review_run
 import review_runner
 import review_setup
@@ -80,6 +81,11 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert len(launches) == 5 and len(set(launches)) == 5
     assert "## Runtime" in first and "### Agents" in first and "handback:" in first
     assert first.count("| fixture-model | completed |") == 5
+    delivery = review_setup.read(review.private / "runner/final-report.json")
+    report_path = review.private / "runner" / delivery["filename"]
+    report_value = review_setup.read(report_path.with_suffix(".json"))
+    assert report_path.read_text() == review_report.render(report_value)
+    assert report_value["artifacts"]["canonical_report"] == str(report_path)
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
     comparison_path = review.private / "runner/comparison.json"
     comparison = review_setup.read(comparison_path)
