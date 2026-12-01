@@ -1,0 +1,360 @@
+"""Offline setup boundaries and interrupted preparation; never launch native agents."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+import review_assignments
+import review_ledger
+import review_options
+import review_run
+import review_setup as setup
+
+
+@pytest.fixture
+def source(tmp_path, repository_seeds, monkeypatch):
+    root = tmp_path / "source"
+    shutil.copytree(repository_seeds["ReviewLedgerTests"], root)
+    (root / "app.txt").write_text("after\n")
+    original = review_options.plugin_config.defaults
+
+    def defaults():
+        catalog = original()
+        for row in review_assignments.catalog()["categories"]:
+            catalog[row["feature"]] = row["id"] in ("correctness", "security", "jsdoc")
+        return catalog
+
+    monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
+    return root
+
+
+def decisions_for(result):
+    decisions = setup.read(result["decisions_file"])
+    decisions["objective"] = "Review the requested fixture changes"
+    for group in decisions["language_groups"]:
+        group.update(languages=[], evidence="Read the fixture's plain-text source")
+    decisions["readiness"] = {
+        "mode": "flat", "delegation": "Offline fake native-tool declaration, not a live-host claim",
+        "collection": "Offline terminal notice fixture", "cancellation": "Offline native stop fixture",
+        "worker_storage": "Fixture allows the assigned private paths",
+        "requirements": "No separate governing design in this fixture",
+    }
+    decisions["selection"].update(
+        mode="configured", evidence="Offline configured-default fixture",
+        disclosure="Configured defaults; no observed worker identity until native dispatch")
+    return decisions
+
+
+def started(source, **kwargs):
+    return setup.start(source, "HEAD", "branch:fixture", [], **kwargs)
+
+
+def test_setup_freezes_bound_launches_without_changing_source(source):
+    before = review_ledger.fingerprint(None, source)
+    result = started(source)
+    decisions = decisions_for(result)
+    manifest = setup.finish(result["setup_file"], decisions)
+    plan = setup.read(manifest["plan"])
+    review_assignments.verify_plan(plan)
+    assert set(plan["required"]) == {"correctness", "security"}
+    assert plan["request"]["files"] == ["app.txt"]
+    assert manifest["delivery"] == "prepared"
+    assert manifest["selection"] == decisions["selection"]
+    assert manifest["readiness"] == decisions["readiness"]
+    state = review_run.load(manifest["run_log"])
+    assert set(state["assignments"]) == {"correctness-initial", "security-initial"}
+    for row in manifest["launches"]:
+        packet = setup.read(row["packet"])
+        review_assignments.verify_packet(plan, packet)
+        assert packet["scope_files"] == ["app.txt"]
+        binding = json.loads(row["prompt"].splitlines()[0].split("=", 1)[1])
+        assert binding == {"packet": row["packet"], "role": "category-reviewer"}
+        assert row["result_file"] == packet["result_file"]
+        assert not Path(row["result_file"]).exists()
+        assert "Compaction continues this same assignment" in packet["execution_instructions"]["contract"]
+        assert state["assignments"][row["assignment"]]["worker"] is None
+    assert review_ledger.fingerprint(None, source) == before
+
+
+def test_resume_preserves_identity_and_registered_workers(source):
+    result = started(source)
+    decisions = decisions_for(result)
+    first = setup.finish(result["setup_file"], decisions)
+    log = Path(first["run_log"])
+    review_run.record(log, {
+        "id": "native-register", "type": "register",
+        "data": {"assignment": "correctness-initial", "worker": "actual-native-fixture-id",
+                 "source": "Offline native dispatch result"},
+    })
+    original = log.read_bytes()
+    second = setup.finish(result["setup_file"], decisions)
+    assert second["plan_identity"] == first["plan_identity"]
+    assert second["launches"] == first["launches"]
+    assert second["delivery"] == "resume-reconcile-native-state"
+    assert log.read_bytes() == original
+    inspected = setup.inspect(result["setup_file"])
+    assert inspected["assignments"]["correctness-initial"]["worker"] == "actual-native-fixture-id"
+    changed = copy.deepcopy(decisions)
+    changed["objective"] = "Different review"
+    with pytest.raises(ValueError, match="Prepared decisions changed"):
+        setup.finish(result["setup_file"], changed)
+    assert log.read_bytes() == original
+
+
+def test_interrupted_reservations_recover_same_plan(source, monkeypatch):
+    result = started(source)
+    decisions = decisions_for(result)
+    original = review_run.record
+    count = 0
+
+    def fail_second(log, event):
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise OSError("fixture disk unavailable")
+        return original(log, event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_run, "record", fail_second)
+        with pytest.raises(OSError, match="disk unavailable"):
+            setup.finish(result["setup_file"], decisions)
+    retained = setup.inspect(result["setup_file"])
+    identity = setup.read(retained["plan"])["identity"]
+    manifest = setup.finish(result["setup_file"], decisions)
+    assert manifest["plan_identity"] == identity
+    state = review_run.load(manifest["run_log"])
+    assert len(state["assignments"]) == 2
+    assert Path(manifest["run_log"]).read_text().count('"type":"reserve"') == 2
+
+
+def test_invalid_decisions_recover_without_allocating_a_plan(source):
+    result = started(source)
+    decisions = decisions_for(result)
+    decisions["language_groups"][0]["languages"] = None
+    with pytest.raises(ValueError, match="needs a list"):
+        setup.finish(result["setup_file"], decisions)
+    assert setup.inspect(result["setup_file"])["plan"] is None
+    decisions["language_groups"][0]["languages"] = []
+    assert setup.finish(result["setup_file"], decisions)["delivery"] == "prepared"
+
+
+def test_snapshot_drift_does_not_replace_prepared_work(source):
+    result = started(source)
+    decisions = decisions_for(result)
+    manifest = setup.finish(result["setup_file"], decisions)
+    before = Path(manifest["run_log"]).read_bytes()
+    (source / "app.txt").write_text("concurrent change\n")
+    with pytest.raises(ValueError, match="Source snapshot changed"):
+        setup.finish(result["setup_file"], decisions)
+    assert Path(manifest["run_log"]).read_bytes() == before
+    (source / "app.txt").write_text("after\n")
+    assert setup.finish(result["setup_file"], decisions)["plan_identity"] == manifest["plan_identity"]
+
+
+def test_deleted_and_symlink_inputs_are_readable_without_following_targets(source, tmp_path):
+    import review_work
+
+    (source / "app.txt").unlink()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("not in the snapshot\n")
+    (source / "pointer").symlink_to(outside)
+    result = started(source)
+    manifest = setup.finish(result["setup_file"], decisions_for(result))
+    plan = setup.read(manifest["plan"])
+    files = plan["request"]["files"]
+    assert len(files) == 2
+    assert all(Path(path).is_relative_to(Path(manifest["records"]["scratch_directory"])) for path in files)
+    assert {Path(path).read_text() for path in files} == {"before\n", str(outside)}
+    assert any("original path app.txt" in item for item in plan["request"]["constraints"])
+    assert any("not target content" in item for item in plan["request"]["constraints"])
+    assert outside.read_text() == "not in the snapshot\n"
+    packet = setup.read(manifest["launches"][0]["packet"])
+    for path in files:
+        assert review_work.source(packet, path)["lines"] >= 1
+    state = setup.load(result["setup_file"])
+    assert setup.verify_sources(state)["source_integrity"] == "unchanged"
+    original = Path(files[0]).read_bytes()
+    Path(files[0]).write_text("corrupted private source")
+    with pytest.raises(ValueError, match="baseline/link source changed"):
+        setup.verify_sources(state)
+    Path(files[0]).write_bytes(original)
+    assert setup.verify_sources(state)["source_integrity"] == "unchanged"
+
+
+def test_pinned_head_base_and_explicit_scope(source):
+    (source / "new.py").write_text("value = 1\n")
+    (source / "ignored.txt").write_text("excluded\n")
+    head = review_ledger.snapshot(source)["head"]
+    result = started(source, files=["new.py"], head=head)
+    assert result["scope"]["base"] == head
+    assert set(result["scope"]["files"]) == {"new.py"}
+    for kwargs, message in (
+        ({"head": "wrong-head"}, "Requested head"),
+        ({"files": ["../outside"]}, "inside the worktree"),
+        ({"files": ["ignored.txt"]}, "excluded from the snapshot"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            started(source, **kwargs)
+    all_files = started(source, all_files=True)
+    assert ".gitignore" in all_files["scope"]["files"]
+    assert "ignored.txt" not in all_files["scope"]["files"]
+
+
+def test_storage_refuses_repository_and_symlink_destinations(source, tmp_path, monkeypatch):
+    monkeypatch.setattr(setup.review_records, "initialize", lambda *args: {"enabled": False})
+    with pytest.raises(review_ledger.LedgerError, match="outside"):
+        started(source, scratch_parent=source)
+    result = started(source, scratch_parent=tmp_path)
+    reports = Path(setup.load(result["setup_file"])["records"]["scratch_directory"])
+    reports.rmdir()
+    reports.symlink_to(source, target_is_directory=True)
+    before = set(source.iterdir())
+    with pytest.raises(review_ledger.LedgerError, match="Symlink"):
+        setup.finish(result["setup_file"], decisions_for(result))
+    assert set(source.iterdir()) == before
+
+
+@pytest.mark.parametrize("feature", ["review-records", "review-run-log", "review-setup", "skill:review-code"])
+def test_feature_opt_outs_are_independent(source, feature, monkeypatch):
+    original = review_options.plugin_config.defaults
+
+    def defaults():
+        catalog = original()
+        catalog[feature] = False
+        return catalog
+
+    monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
+    result = started(source)
+    if feature in ("review-setup", "skill:review-code"):
+        assert result["enabled"] is False
+        assert result["skill_enabled"] is (feature != "skill:review-code")
+        assert not list(Path(os.environ["XDG_STATE_HOME"]).rglob("RUN.json"))
+        return
+    manifest = setup.finish(result["setup_file"], decisions_for(result))
+    assert len(manifest["launches"]) == 2
+    assert manifest["records"]["enabled"] is (feature != "review-records")
+    assert (manifest["run_log"] is None) is (feature == "review-run-log")
+    if feature == "review-records":
+        assert not list(Path(os.environ["XDG_STATE_HOME"]).rglob("RUN.json"))
+        shutil.rmtree(manifest["records"]["directory"])
+
+
+def test_archive_failure_falls_back_without_repeating_scope(source, tmp_path, monkeypatch):
+    def unavailable(*args):
+        raise OSError("fixture archive unavailable")
+
+    monkeypatch.setattr(setup.review_records, "initialize", unavailable)
+    result = started(source, scratch_parent=tmp_path)
+    manifest = setup.finish(result["setup_file"], decisions_for(result))
+    assert manifest["records"]["enabled"] is False
+    assert "archive unavailable" in manifest["limitations"][0]
+    assert len(manifest["launches"]) == 2
+    assert setup.finish(result["setup_file"], decisions_for(result))["plan_identity"] == manifest["plan_identity"]
+
+
+def test_project_standards_are_copied_by_code_and_frozen(source, tmp_path):
+    standard = tmp_path / "standard.md"
+    standard.write_text("Approved fixture requirement.\nUnrelated security purpose.\n")
+    result = started(source)
+    decisions = decisions_for(result)
+    decisions["project_sources"] = [{
+        "category": "correctness", "path": str(standard),
+        "applicability": "Fixture app", "exceptions": [], "ranges": [{"start": 1, "end": 1}],
+    }]
+    manifest = setup.finish(result["setup_file"], decisions)
+    plan = setup.read(manifest["plan"])
+    sources = plan["packets"]["correctness"]["instruction_set"]["project_sources"]
+    assert sources[0]["content"] == "Approved fixture requirement.\n"
+    assert sources[0]["source_identity"] == review_ledger.digest(standard.read_bytes())
+    assert plan["packets"]["security"]["instruction_set"]["project_sources"] == []
+    standard.unlink()
+    assert setup.finish(result["setup_file"], decisions)["plan_identity"] == plan["identity"]
+
+
+def test_explicit_choices_and_sweep_order_are_preserved(source):
+    result = setup.start(source, "HEAD", "fixture", [
+        "--reviewer-model", "explicit-fixture", "--strategy", "sweep-first", "--checks", "source"])
+    decisions = decisions_for(result)
+    with pytest.raises(ValueError, match="Explicit reviewer model"):
+        setup.finish(result["setup_file"], decisions)
+    decisions["selection"]["roles"]["reviewer"]["model"] = "explicit-fixture"
+    decisions["selection"]["mode"] = "mixed"
+    manifest = setup.finish(result["setup_file"], decisions)
+    launch = {row["category"]: row for row in manifest["launches"]}
+    assert launch["correctness"]["after"] == []
+    assert launch["security"]["after"] == ["correctness-initial"]
+    assert all(setup.read(row["packet"])["checks"] == "source" for row in manifest["launches"])
+
+
+def test_option_context_and_package_configuration_are_preserved(source):
+    project = source / "package"
+    setting = project / ".github/copilot/ioncache-ai-tools.local.json"
+    setting.parent.mkdir(parents=True)
+    setting.write_text('{"features":{"review-targeted-checks":false}}')
+    result = setup.start(project, "HEAD", "fixture", [], option_context={
+        "choices": {"reviewer_model": {"value": "conversation-model", "source": "Explicit user choice"}}})
+    assert result["review_options"]["effective_checks"] == "source"
+    assert result["review_options"]["roles"]["reviewer"]["model"] == "conversation-model"
+    assert result["review_options"]["configuration"]["project"] == str(project)
+    assert result["scope"]["root"] == str(source)
+    assert result["review_options"]["option_sources"]["reviewer_model"] == "Explicit user choice"
+    with pytest.raises(ValueError, match="context must contain"):
+        setup.start(project, "HEAD", "fixture", [], option_context=[])
+
+
+def test_configured_selection_cannot_introduce_an_automatic_override(source):
+    result = setup.start(source, "HEAD", "fixture", ["--model-selection", "configured"])
+    decisions = decisions_for(result)
+    decisions["selection"]["roles"]["reviewer"]["model"] = "unrequested-model"
+    with pytest.raises(ValueError, match="must not introduce overrides"):
+        setup.finish(result["setup_file"], decisions)
+    assert setup.inspect(result["setup_file"])["plan"] is None
+    decisions["selection"]["roles"]["reviewer"]["model"] = None
+    assert setup.finish(result["setup_file"], decisions)["delivery"] == "prepared"
+
+
+@pytest.mark.process
+def test_cli_preparation_and_resume_use_the_same_launch_manifest(source, tmp_path):
+    script = Path(setup.__file__)
+    began = subprocess.run(
+        [sys.executable, "-B", str(script), "start", "--root", str(source),
+         "--base", "HEAD", "--target", "branch:fixture", "--", "--model-selection", "configured"],
+        cwd=source, capture_output=True, text=True)
+    assert began.returncode == 0, began.stderr
+    result = json.loads(began.stdout)
+    decisions = decisions_for(result)
+    setup.save(Path(result["decisions_file"]), decisions)
+    command = [sys.executable, "-B", str(script), "finish", result["setup_file"],
+               "--decisions", result["decisions_file"]]
+    first = subprocess.run(command, cwd=source, capture_output=True, text=True)
+    assert first.returncode == 0, first.stderr
+    second = subprocess.run(command, cwd=source, capture_output=True, text=True)
+    assert second.returncode == 0, second.stderr
+    manifest, resumed = json.loads(first.stdout), json.loads(second.stdout)
+    assert manifest["plan_identity"] == resumed["plan_identity"]
+    assert manifest["launches"] == resumed["launches"]
+    assert resumed["delivery"] == "resume-reconcile-native-state"
+    assert setup.inspect(result["setup_file"])["assignments"]
+    assert not list(source.glob("*-packet.json"))
+
+
+@pytest.mark.process
+def test_cli_help_and_invalid_metadata_do_not_create_records(source, tmp_path):
+    script = Path(setup.__file__)
+    help_result = subprocess.run(
+        [sys.executable, "-B", str(script), "--help"], cwd=source, capture_output=True, text=True)
+    assert help_result.returncode == 0
+    assert "start" in help_result.stdout
+    invalid = subprocess.run(
+        [sys.executable, "-B", str(script), "start", "--root", str(source),
+         "--base", "missing-ref", "--target", "fixture"],
+        cwd=source, capture_output=True, text=True)
+    assert invalid.returncode == 2
+    assert "review-setup:" in invalid.stderr
+    assert not list(tmp_path.rglob("setup.json"))

@@ -5,6 +5,9 @@ installed skill. It reads JSON and writes JSON to stdout, never launches models
 or creates a state store. Keep request, plan and result files in caller-owned
 private storage outside the reviewed tree. Allocate that storage through
 [RECORDS.md](RECORDS.md); this packet helper remains storeless.
+New standalone Git invocations normally use [SETUP.md](SETUP.md) to compose
+these operations. This file remains the direct interface for pinned callers,
+exceptional scopes, returned-report processing and recovery.
 
 Before preparing packets, complete the caller's
 [pre-launch readiness](ORCHESTRATION.md#pre-launch-readiness) for authoritative
@@ -28,6 +31,11 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" assessment-packet "/
   --attempt "/private/security-attempt.json" \
   --input "/private/security-packet.json" --input "/private/security-result.json"
 ```
+
+For new category packets, `launch-prompt --compact` emits the same isolation
+marker and points to their frozen `execution_instructions`. Those carry the
+continuation and precheck instructions plus helper paths. Older packets without
+that field must use the full launch prompt; never retrofit dispatched packets.
 
 Persist each returned object before using it. Do not use `packet` to create
 extra allowances: it derives an immutable assignment, not permission to launch.

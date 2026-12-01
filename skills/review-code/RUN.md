@@ -7,6 +7,10 @@ or attempt name must not reset retry policy inside that run.
 
 ## Commands
 
+SETUP.md initializes the log and reserves the initial roster. Reuse that log and
+record actual native registrations and outcomes here; do not reserve a second
+roster. Its start time is the observed helper entry, not earlier target resolution.
+
 Use the installed plugin's absolute script path. `LOG`, `PLAN`, event files and
 retained evidence below are absolute paths. Create private storage outside the
 target repository before initialization. The log and all referenced files must

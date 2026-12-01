@@ -66,7 +66,11 @@ a portable option picker. Help is the portable discovery path.
 
 ## Normalize once, forward without reinterpretation
 
-Before new target discovery, resolve [../../scripts/review_options.py](../../scripts/review_options.py)
+SETUP.md's normal standalone entry calls this normalizer before source
+inspection or writes; pass original arguments to that entry without running a
+second normalization step. For help, pinned callers, resolved conversational
+choices or direct packet preparation, resolve
+[../../scripts/review_options.py](../../scripts/review_options.py)
 relative to the installed skill and run it from the consuming project:
 
 ```sh

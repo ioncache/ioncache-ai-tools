@@ -41,8 +41,14 @@ The remaining sections are for an unassigned invocation.
 
 ## Invocation
 
-Follow [OPTIONS.md](OPTIONS.md) before target discovery. Bare invocation runs
-with defaults; `--help` displays options without a review. Explicit role model
+Use [SETUP.md](SETUP.md) for a new standalone Git review. It composes the shipped
+helpers; never generate a per-run controller or inspect helper implementations
+to discover their interfaces. The caller supplies resolved scope and structured
+judgment inputs; code owns routine preparation and launch records.
+Read detailed contracts only for the current stage or an exceptional case.
+Pinned loop/development requests retain their owning controller's setup.
+Bare invocation runs with defaults; `--help` uses OPTIONS.md without a review.
+Explicit role model
 and effort flags override defaults within host restrictions. Automatic model
 selection is the default for unspecified roles, with configured-model recovery
 and an independent `review-auto-model-selection` opt-out.
@@ -68,9 +74,10 @@ to the change. Out-of-scope does not mean invalid.
 
 ## Before dispatch
 
-Follow [RECORDS.md](RECORDS.md) to initialize or reuse the shared run directory
-and record observed harness and per-role model metadata. Record every role's
-complete report there, not just the findings shown to the user.
+SETUP.md initializes storage, fingerprints the source, freezes purpose-specific
+packets and reserves the initial roster. Reuse its manifest after compaction.
+Do not repeat those operations manually. RECORDS.md describes archive collection
+and recovery; preserve every role's complete report, not only displayed findings.
 
 After valid option normalization, begin caller-owned timing capture under
 [RUN.md](RUN.md) and [TIMING.md](TIMING.md). Reserve attempts before dispatch.
@@ -90,8 +97,8 @@ read ranges, candidates and next steps through PACKETS.md's progress helper,
 then finish remaining work. Never append coordinator-invented capacity limits
 or instructions to return early to a generated launch prompt.
 
-Follow [ORCHESTRATION.md#pre-launch-readiness](ORCHESTRATION.md#pre-launch-readiness)
-before allocating dependent passes or launching a coordinator. Identify and
+Complete SETUP.md's readiness and selection fields
+before dependent dispatch or launching a coordinator. Identify and
 read the authoritative requirements and design, resolve essential reference
 access, and establish the actual collection and cancellation mechanisms.
 An inaccessible supporting copy does not displace an accessible authoritative
@@ -111,10 +118,12 @@ that purpose's review instructions. There is no inline or small-check exception.
 Do not combine standards, reuse a worker for another purpose, or treat separate
 pass records as separate contexts. This applies to full and focused reviews.
 
-Read [CRITERIA.md](CRITERIA.md), [CONTRACTS.md](CONTRACTS.md), and
-[PACKETS.md](PACKETS.md). They define the category inventory, bounded packet
-preparation and evidence handback. Use [ASSESSMENT.md](ASSESSMENT.md) for
-assessment and the human report. Establish the standards inventory
+The helper freezes the category inventory and purpose-specific policy
+into packets; the coordinator need not read the full catalog
+to reproduce them. Load [PACKETS.md](PACKETS.md) when processing returned reports
+or preparing an exceptional scope, not to hand-build routine setup.
+The assessment workers receive frozen assessment policy; use
+[ASSESSMENT.md](ASSESSMENT.md) for human-report questions. Establish the standards inventory
 before allocating passes. Apply the actionability policy to recommendations
 as well as presentation.
 
@@ -157,7 +166,8 @@ evidence-backed selection, otherwise preserve configured defaults and explain
 the evidenced limitation before launch. An omitted model flag alone does not
 justify fallback. Never ship or invent a model ranking.
 
-Reuse the caller's snapshot. For a standalone Git review, resolve
+Reuse the caller's snapshot. SETUP.md already captures the standalone identity;
+do not fingerprint it again during initial preparation. For other Git reviews, resolve
 `../../scripts/review_ledger.py` relative to this installed skill and run:
 
 ```sh

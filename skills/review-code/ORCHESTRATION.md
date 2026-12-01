@@ -1,7 +1,9 @@
 # Native review orchestration
 
-The review coordinator reads this file, [CRITERIA.md](CRITERIA.md), and
-[CONTRACTS.md](CONTRACTS.md) to prepare assignments. Workers receive only
+This is the detailed coordinator contract, not a mandatory initial read bundle.
+For standalone setup use [SETUP.md](SETUP.md); code freezes the category catalog
+and purpose-specific policies. Read sections here when their stage or an
+exception needs them. Workers receive only
 their assigned role, one purpose's review instructions, and the shared
 execution/evidence contract, not these complete catalogs.
 Do not invoke the review-code entry point recursively.
@@ -33,7 +35,8 @@ contains only that path and outcome; it is not the review record.
 
 Own the user's objective, scope, permissions, and surrounding workflow.
 Normalize invocation options once under [OPTIONS.md](OPTIONS.md), or reuse the
-caller's normalized request. Help returns before any review work. Forward role
+caller's normalized request. SETUP.md does this through the same normalizer.
+Never generate a one-off setup controller. Help returns before any review work. Forward role
 choices without reinterpreting configured defaults as explicit selections.
 Every review task runs in a fresh subagent, even for a single-file change.
 The caller and coordinator may schedule, collect, and check records, but
@@ -183,7 +186,10 @@ Retain an individual packet file and use PACKETS.md's `launch-prompt` output
 unchanged at the start of the native prompt. Use the internal `review-worker`
 profile when supported, with no agent messaging/control tools; verify native
 tool restrictions rather than presuming cross-host aliases.
-Use the generated continuation wording unchanged. Coordinator constraints carry
+Use the generated continuation wording unchanged. SETUP.md's short prompt
+points to the same obligations in the packet's frozen `execution_instructions`.
+Do not retype or shorten that packet contract.
+Coordinator constraints carry
 actual user limits and verified execution boundaries, not estimated token
 budgets, arbitrary time limits or advice to return partial before compaction.
 Unknown capacity is not a deadline or a reason to omit files. Native compaction

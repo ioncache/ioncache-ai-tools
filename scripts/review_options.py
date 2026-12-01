@@ -24,7 +24,8 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-report-json-recovery", "review-records", "review-incremental-adjudication",
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
-                        "review-work-progress", "review-partial-consolidation", "review-claim-sources")
+                        "review-work-progress", "review-partial-consolidation", "review-claim-sources",
+                        "review-setup")
 
 
 class PostingConflict(ValueError):
@@ -234,8 +235,8 @@ def merge_context(options, context):
                          "option_limitations": limitations}, values)
 
 
-def read_configuration(skill):
-    project = str(Path.cwd())
+def read_configuration(skill, project=None):
+    project = str(Path(project or Path.cwd()).resolve())
     catalog = plugin_config.defaults()
     disabled = plugin_config.synchronize(project, catalog=catalog, persist=False, strict=True)
     return {
@@ -258,10 +259,26 @@ def read_configuration(skill):
         "run_log_enabled": "review-run-log" in catalog and "review-run-log" not in disabled,
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
         "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
+        "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
         "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,
         "review_features": {name: name not in disabled for name in catalog
                             if name.startswith("review-") and name not in NON_CATEGORY_FEATURES},
     }
+
+
+def configured_options(options, configuration):
+    options = {**options, "configuration": configuration}
+    options["effective_checks"] = options["checks"] if configuration["targeted_checks_enabled"] else "source"
+    options["effective_model_selection"] = (
+        options["model_selection"] if configuration["auto_selection_enabled"] else "configured"
+    )
+    if "post_comments" in options:
+        options["effective_post_comments"] = options["post_comments"] and configuration["post_comments_enabled"]
+        if options["post_comments"] and not configuration["post_comments_enabled"]:
+            options["option_limitations"] = options["option_limitations"] + [
+                f"Posting was requested but {POSTING_FEATURE} is disabled; the review runs without posting."
+            ]
+    return options
 
 
 def main(argv=None):
@@ -287,20 +304,7 @@ def main(argv=None):
               "Continue authorized work without this skill; do not infer model override permission.",
               file=sys.stderr)
         return 2
-    options["configuration"] = configuration
-    options["effective_checks"] = options["checks"] if configuration["targeted_checks_enabled"] else "source"
-    options["effective_model_selection"] = (
-        options["model_selection"] if configuration["auto_selection_enabled"] else "configured"
-    )
-    if "post_comments" in options:
-        options["effective_post_comments"] = (
-            options["post_comments"] and configuration["post_comments_enabled"]
-        )
-        if options["post_comments"] and not configuration["post_comments_enabled"]:
-            options["option_limitations"] = options["option_limitations"] + [
-                f"Posting was requested but {POSTING_FEATURE} is disabled; the review runs without posting."
-            ]
-    print(json.dumps(options, indent=2))
+    print(json.dumps(configured_options(options, configuration), indent=2))
     return 0
 
 
