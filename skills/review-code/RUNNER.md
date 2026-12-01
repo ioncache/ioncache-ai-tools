@@ -80,3 +80,30 @@ host chat delivery still depends on the caller displaying that text unchanged.
 incremental adjudication, assembly or canonical output requires the existing
 direct protocol before starting workers. Disabling convenience automation never
 authorizes inline review, repeat discovery or weaker evidence checks.
+
+## Bounded native diagnostics
+
+The contributor helper below deliberately invokes a real configured model, not
+the offline self-check suite. Run it only for requested native diagnostics, with
+a new absolute directory outside every repository:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --directory "/private/new-access-probe"
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --helpers --directory "/private/new-helper-probe"
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --cancel --directory "/private/new-cancel-probe"
+```
+
+Replace `claude` with `copilot` or `codex` to exercise that adapter. The access
+probe requests one denied source-file write, then an allowed private marker.
+Read its native tool events to confirm the actual denial and recovery: unchanged
+source bytes alone do not prove an attempted write was denied. The helper probe
+executes both scoped record-helper launchers; the cancellation probe interrupts
+after a native session identity is observed. Each probe has a ninety-second
+diagnostic bound plus shutdown grace, never a limit on review assignments.
+
+Offline replay covers varied arrival order, duplicate and late notifications,
+independent assessments, stable finding IDs and report sections, and no relaunch
+after resume. Fake CLI processes cover terminal evidence, executable shims and
+owned-process cancellation. Native probes establish only their observed access
+and lifecycle behavior; neither proves model consistency, full-review quality,
+ambient-context compliance, or arbitrary shell containment.

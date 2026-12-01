@@ -31,7 +31,7 @@ def profile(host, allow=()):
     records.require(host != "codex" or not allow, "Codex uses its configured permission profile, not tool rules")
     records.require(all(isinstance(rule, str) and rule.strip() and "\0" not in rule for rule in allow),
                     "Native tool approval rules must be nonempty strings")
-    return {"host": host, "executable": str(Path(executable).resolve()),
+    return {"host": host, "executable": str(Path(executable).absolute()),
             "version": version.stdout.strip(), "allow_tools": list(allow)}
 
 
@@ -44,8 +44,8 @@ def command(job):
                 "--permission-mode", "dontAsk", "--session-id", job["session"],
                 "--add-dir", job["private"], "--strict-mcp-config",
                 "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
-                "--disallowedTools", f"Agent,Task,Write({job['root']}/**),Edit({job['root']}/**)"]
-        for rule in ["Read", "Glob", "Grep", f"Write({job['private']}/**)", f"Edit({job['private']}/**)",
+                "--disallowedTools", f"Agent,Task,Edit(/{job['root']}/**)"]
+        for rule in [f"Edit(/{job['private']}/**)",
                      *(f"Bash({path} *)" for path in job.get("helpers", {}).values())]:
             args += ["--allowedTools", rule]
         for rule in job["profile"]["allow_tools"]:

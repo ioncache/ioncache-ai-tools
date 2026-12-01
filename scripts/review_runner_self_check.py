@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 
 import review_assignments
+import review_dispatch
 import review_options
 import review_process
 import review_publication
 import review_run
 import review_runner
 import review_setup
-from review_dispatch_self_check import Fixture
+from review_dispatch_self_check import Fixture, decision
 from review_setup_self_check import source
 
 
@@ -24,7 +25,7 @@ def native(monkeypatch):
     return profile
 
 
-def install_launch(monkeypatch, review, *, failure=None, approve=True):
+def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False):
     launches = []
 
     def launch(runner, action, configuration):
@@ -32,9 +33,21 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True):
         directory = runner.job_directory(action["assignment"])
         job = review_process.prepare(directory, action, runner.runtime, configuration["profile"])
         if action["role"] == "category-reviewer":
-            value = review.report(action["assignment"])
+            candidate = None if not claims else {
+                "key": action["category"] + "-claim", "origin": "specialist", "title": "Reject invalid values",
+                "summary": "Invalid values pass through.", "locations": ["app.txt:1"], "basis": "inferred",
+                "introduced": True, "sensitive": False, "next_step": "Reject invalid values.",
+                "done_when": "Exercise invalid inputs.", "effort": "quick", "public": None}
+            value = review.report(action["assignment"], candidate=candidate)
         elif action["role"] == "report-adjudicator":
-            value = {"coverage": "complete", "evidence": ["Offline assessment"], "decisions": []}
+            valid = action["category"] == "security"
+            judgments = [] if not claims else [decision({
+                "key": action["category"] + "-claim", "validation": "valid" if valid else "invalid",
+                "severity": "High" if valid else "Low", "material": valid,
+                "disposition": "open" if valid else "refuted",
+                "priority_level": "P1" if valid else None, "report_action": "Act" if valid else "None",
+                "basis": "inferred", "introduced": True, "sensitive": False})]
+            value = {"coverage": "complete", "evidence": ["Offline assessment"], "decisions": judgments}
         elif action["role"] == "publication-inspector":
             packet = review_setup.read(action["packet"])
             bundle = review_setup.read(packet["inputs"][0])
@@ -45,7 +58,7 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True):
             merge = review_setup.read(packet["inputs"][0])
             value = {"schema": 1, "input_identity": merge["identity"], "worker": None,
                      "outcome": "complete", "summary": "Offline reconciliation", "evidence": ["Fixture"],
-                     "decisions": []}
+                     "decisions": [{"record": row["ref"], "reason": "Judgment stands"} for row in merge["records"]]}
         review_setup.save(Path(action["result_file"]), value)
         review_setup.retain(directory / "receipt.json", {
             "job": job["identity"], "worker": "observed-" + action["assignment"], "model": "fixture-model",
@@ -67,6 +80,16 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
     assert review_runner.main(["run", review.path]) == 0
     assert capsys.readouterr().out == first
+    assert len(launches) == 5
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-timing": False})
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == first
+    runner = review_runner.Runner(review.path)
+    saved = review_setup.read(runner.directory / "final-report.json")
+    (runner.directory / saved["filename"]).write_text("replacement report\n")
+    assert review_runner.main(["run", review.path]) == 2
+    assert "canonical report changed" in capsys.readouterr().err
     assert len(launches) == 5
 
 
@@ -126,6 +149,12 @@ def test_native_commands_keep_prompt_as_one_argument_without_bypassing_permissio
     assert job["prompt"] in args
     assert not {"--yolo", "--allow-all-tools", "--dangerously-skip-permissions",
                 "--dangerously-bypass-approvals-and-sandbox"}.intersection(args)
+    if host == "codex":
+        assert args[args.index("--cd") + 1] == job["private"]
+        assert "--add-dir" not in args and args[args.index("--sandbox") + 1] == "workspace-write"
+    if host == "claude":
+        assert "Edit(//source/**)" in args[args.index("--disallowedTools") + 1]
+        assert "Edit(//private/review space/**)" in args
 
 
 def test_missing_terminal_event_is_not_native_success(tmp_path):
@@ -162,3 +191,54 @@ def test_publication_requires_separate_identity_bound_judgment_and_never_repeats
     assert state["posting"]["data"]["outcome"] == ("complete" if approve else "skipped")
     assert review_runner.main(["run", review.path]) == 0
     assert len(launches) == 6 and len(posted) == int(approve)
+
+
+@pytest.mark.parametrize("order,delivery", [
+    ("forward", "normal"), ("reverse", "normal"), ("reverse", "duplicate"), ("forward", "late"),
+])
+def test_arrival_and_duplicate_delivery_preserve_classifications_and_report_shape(
+        source, native, monkeypatch, capsys, order, delivery):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review, claims=True)
+    jobs = review_runner.Runner.jobs
+    collect = review_runner.Runner.collect
+    finish = review_runner.Runner.finish
+    late = []
+    monkeypatch.setattr(review_runner.Runner, "jobs",
+                        lambda self: sorted(jobs(self), reverse=order == "reverse"))
+
+    def replay(runner, path):
+        result = collect(runner, path)
+        key = review_setup.read(path / "job.json")["assignment"]
+        data = review_run.load(runner.runtime.log)["assignments"][key]["terminal"]["data"]
+        event = {"id": "runner-terminal-" + key, "type": "terminal", "data": data}
+        if delivery == "duplicate":
+            before = Path(runner.runtime.log).read_bytes()
+            review_dispatch.operate(review.path, event)
+            assert Path(runner.runtime.log).read_bytes() == before
+        elif delivery == "late":
+            late.append(event)
+        return result
+
+    def close(runner, result, **kwargs):
+        for event in reversed(late):
+            before = Path(runner.runtime.log).read_bytes()
+            review_dispatch.operate(review.path, event)
+            assert Path(runner.runtime.log).read_bytes() == before
+        return finish(runner, result, **kwargs)
+
+    monkeypatch.setattr(review_runner.Runner, "collect", replay)
+    monkeypatch.setattr(review_runner.Runner, "finish", close)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert [line for line in text.splitlines() if line.startswith("## ")] == [
+        "## Scope", "## Findings", "## Known issues not fixed here",
+        "## Execution and limitations", "## Publication", "## Runtime", "## Artifacts"]
+    state = review_run.load(review.manifest["run_log"])
+    handback = review_setup.read(state["verification"]["data"]["assembly_file"])
+    assert handback["ids"] == {"security-claim": "SEC1"}
+    assert sorted((row["key"], row["validation"], row["severity"], row["report_action"])
+                  for row in handback["assessments"]) == [
+                      ("correctness-claim", "invalid", "Low", "None"),
+                      ("security-claim", "valid", "High", "Act")]
+    assert len(launches) == len(set(launches)) == 5

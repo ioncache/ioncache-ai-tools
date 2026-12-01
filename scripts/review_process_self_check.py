@@ -1,0 +1,100 @@
+"""Verify native process ownership offline with isolated fake CLI executables."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import review_process
+import review_setup
+
+
+@pytest.fixture
+def process_job(tmp_path, monkeypatch):
+    root, private = tmp_path / "source", tmp_path / "private"
+    root.mkdir()
+    private.mkdir()
+    shim = private / "shim.py"
+    shim.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, pathlib, sys, time\n"
+        "assert pathlib.Path(sys.argv[0]).name == 'copilot', 'shim name was resolved away'\n"
+        "if '--version' in sys.argv:\n"
+        "    print('fixture-cli'); sys.exit(0)\n"
+        "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "print(json.dumps({'type':'session.start','data':{'sessionId':session}}), flush=True)\n"
+        "if 'wait-for-cancel' in ' '.join(sys.argv):\n"
+        "    time.sleep(30)\n"
+        "print(json.dumps({'type':'result','sessionId':session,'exitCode':0}), flush=True)\n")
+    shim.chmod(0o700)
+    executable = private / "copilot"
+    executable.symlink_to(shim)
+    monkeypatch.setattr(review_process.shutil, "which", lambda host: str(executable))
+    runtime = SimpleNamespace(private=private, plan={"request": {"root": str(root)}},
+                              manifest={"selection": {"roles": {"lead": {"model": None, "effort": None}}}})
+    action = {"assignment": "offline-native", "role": "finding-validator", "prompt": "offline",
+              "result_file": str(private / "result.json")}
+    return runtime, action, private / "job"
+
+
+@pytest.mark.process
+def test_native_executable_shim_completes_once_and_retains_observed_identity(process_job):
+    runtime, action, directory = process_job
+    profile = review_process.profile("copilot")
+    job = review_process.prepare(directory, action, runtime, profile)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["status"] == "completed" and receipt["worker"] == job["session"]
+    before = {path.name: path.read_bytes() for path in directory.iterdir()}
+    review_process.supervise(directory)
+    assert before == {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+@pytest.mark.process
+def test_owned_native_process_cancels_and_releases_supervisor_lock(process_job):
+    runtime, action, directory = process_job
+    action["prompt"] = "wait-for-cancel"
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    child = subprocess.Popen([sys.executable, "-B", review_process.__file__, str(directory)])
+    try:
+        deadline = time.monotonic() + 10
+        while not (directory / "started.json").exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert review_process.active(directory)
+        assert (directory / "started.json").exists()
+    finally:
+        review_setup.retain(directory / "cancel.json", {"requested": True})
+        child.wait(timeout=15)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["status"] == "cancelled" and receipt["worker"]
+    assert not review_process.active(directory)
+    with pytest.raises(ProcessLookupError):
+        os.kill(receipt["pid"], 0)
+
+
+@pytest.mark.parametrize("events,host,finished", [
+    ([{"type": "system", "session_id": "native"},
+      {"type": "result", "session_id": "native", "subtype": "success", "is_error": False}], "claude", True),
+    ([{"type": "thread.started", "thread_id": "native"}, {"type": "turn.completed"},
+      {"type": "turn.started"}, {"type": "turn.failed"}], "codex", False),
+    ([{"type": "session.start", "data": {"sessionId": "native"}},
+      {"type": "result", "sessionId": "native", "exitCode": 1}], "copilot", False),
+])
+def test_native_terminal_events_do_not_turn_failed_or_unfinished_work_into_success(tmp_path, events, host, finished):
+    path = tmp_path / "events.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in events))
+    observed = review_process.observations(path, host)
+    assert observed["worker"] == "native" and observed["finished"] is finished
+
+
+def test_conflicting_native_identities_are_not_silently_adopted(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type":"session.start","data":{"sessionId":"first"}}\n'
+                    '{"type":"result","sessionId":"different","exitCode":0}\n')
+    with pytest.raises(ValueError, match="Conflicting"):
+        review_process.observations(path, "copilot")

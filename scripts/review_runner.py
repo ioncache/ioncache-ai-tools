@@ -236,6 +236,17 @@ class Runner:
 
     def output(self):
         runtime = review_dispatch.Dispatch(self.runtime.manifest_path)
+        receipt_path = self.directory / "final-report.json"
+        if receipt_path.exists():
+            saved = review_setup.read(receipt_path)
+            records.verify_identity(saved)
+            evidence = review_run.finalized_evidence(runtime.log, plan_identity=runtime.plan["identity"])
+            records.require(saved["head"] == evidence["head"] and saved["outcome"] == evidence["outcome"],
+                            "Retained report belongs to different finalized evidence")
+            path = storage.safe_path(self.directory, saved["filename"])
+            content = path.read_bytes()
+            records.require(storage.digest(content) == saved["sha256"], "Retained canonical report changed")
+            return {"outcome": saved["outcome"], "report": str(path), "text": content.decode()}
         value = review_report.document(runtime)
         name = "report-" + value["identity"]
         review_setup.retain(self.directory / (name + ".json"), value)
@@ -245,6 +256,9 @@ class Runner:
             records.require(path.read_text() == text, "Canonical report changed; retain the original")
         else:
             storage.atomic_write(path, text.encode())
+        review_setup.retain(receipt_path, records.seal({
+            "head": runtime.state["head"], "outcome": value["outcome"], "filename": path.name,
+            "sha256": storage.digest(text.encode())}))
         return {"outcome": value["outcome"], "report": str(path), "text": text}
 
     def execute(self, configuration):
