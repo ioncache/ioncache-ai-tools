@@ -136,6 +136,10 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
         review_records.observation(context.get("harness", {}), ("name", "version"))
         review_records.observation(context.get("lead", {}), ("model", "effort"))
     scope = source_scope(project, base, files=files, all_files=all_files, head=head)
+    return initialize(project, target, scope, options, started, scratch_parent, context)
+
+
+def initialize(project, target, scope, options, started, scratch_parent=None, context=None):
     records, limitations = allocate(project, target, scratch_parent, context)
     directory = Path(records["directory"])
     setup = directory / "setup.json"

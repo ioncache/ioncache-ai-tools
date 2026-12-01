@@ -142,6 +142,23 @@ deletion/link inputs. Changed or unavailable inputs leave coverage incomplete.
 
 ## Resume and failure
 
+For explicitly authorized comparable executions, freeze a completed setup once:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_inputs.py" freeze "/private/setup.json" --output "/private/cohort.json"
+python3 -B "/absolute/plugin/scripts/review_inputs.py" reuse "/private/cohort.json"
+```
+
+`reuse` prepares a fresh manifest from the same source scope, normalized options,
+governing documents, category policy, language decisions and requested role choices.
+It rejects drift rather than silently updating the cohort. New run/phase identities,
+private source material, result paths and lifecycle logs are allocated; no workers,
+reports, findings or consumed work are copied. The bundle stays immutable outside
+repositories. It neither launches workers nor authorizes another review. Verify
+native readiness still holds before using the fresh manifest, and pin the same
+runner host, source and permissions separately. Missing native observations remain
+unknown. `review-setup` controls these input-preparation commands too.
+
 ```sh
 python3 -B "/absolute/plugin/scripts/review_setup.py" inspect "/absolute/private/setup.json"
 ```

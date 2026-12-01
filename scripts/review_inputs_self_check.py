@@ -1,0 +1,83 @@
+"""Comparable inputs retain meaning, not another execution's lifecycle."""
+
+from pathlib import Path
+
+import pytest
+
+import review_assignments
+import review_inputs
+import review_run
+import review_setup
+from review_setup_self_check import decisions_for, source, started
+
+
+def frozen(source, tmp_path):
+    result = started(source)
+    manifest = review_setup.finish(result["setup_file"], decisions_for(result))
+    bundle = tmp_path / "inputs.json"
+    review_inputs.freeze(result["setup_file"], bundle)
+    return result, manifest, bundle
+
+
+def test_reuse_keeps_semantics_but_never_copies_workers_or_results(source, tmp_path):
+    original, first, bundle = frozen(source, tmp_path)
+    review_run.record(first["run_log"], {
+        "id": "native-worker", "type": "register", "data": {
+            "assignment": "correctness-initial", "worker": "prior-worker", "source": "Offline fixture"}})
+    log_before = Path(first["run_log"]).read_bytes()
+    second = review_inputs.reuse(bundle)
+    before = bundle.read_bytes()
+    review_inputs.freeze(second["setup_file"], bundle)
+    assert bundle.read_bytes() == before
+    assert second["plan_identity"] != first["plan_identity"]
+    assert second["records"]["run_id"] != first["records"]["run_id"]
+    assert Path(first["run_log"]).read_bytes() == log_before
+    assert all(row["worker"] is None for row in review_run.load(second["run_log"])["assignments"].values())
+    assert {row["result_file"] for row in second["launches"]}.isdisjoint(
+        row["result_file"] for row in first["launches"])
+    assert all(not Path(row["result_file"]).exists() for row in second["launches"])
+
+
+@pytest.mark.parametrize("drift", ["source", "policy", "config", "disabled"])
+def test_changed_inputs_reject_reuse_without_touching_original_run(source, tmp_path, monkeypatch, drift):
+    original, manifest, bundle = frozen(source, tmp_path)
+    before = Path(manifest["run_log"]).read_bytes()
+    if drift == "source":
+        (source / "app.txt").write_text("different\n")
+    elif drift == "policy":
+        resource = review_assignments.resource
+        monkeypatch.setattr(review_assignments, "resource",
+                            lambda *args, **kwargs: {**resource(*args, **kwargs), "content": "different"})
+    else:
+        configuration = review_setup.review_options.read_configuration
+        monkeypatch.setattr(review_setup.review_options, "read_configuration",
+                            lambda *args: {**configuration(*args),
+                                           "setup_enabled" if drift == "disabled" else "timing_enabled": False})
+    with pytest.raises(ValueError, match="changed|disabled"):
+        review_inputs.reuse(bundle)
+    assert Path(manifest["run_log"]).read_bytes() == before
+
+
+def test_external_governing_source_drift_is_not_hidden_by_unchanged_git_snapshot(source, tmp_path):
+    document = tmp_path / "requirements.txt"
+    document.write_text("Preserve the original text.\n")
+    result = started(source)
+    decisions = decisions_for(result)
+    decisions["project_sources"] = [{"category": "correctness", "path": str(document),
+                                     "applicability": "All fixture text", "exceptions": []}]
+    review_setup.finish(result["setup_file"], decisions)
+    bundle = tmp_path / "inputs.json"
+    review_inputs.freeze(result["setup_file"], bundle)
+    document.write_text("Different requirements.\n")
+    with pytest.raises(ValueError, match="governing sources changed"):
+        review_inputs.reuse(bundle)
+
+
+def test_reused_deletions_receive_new_private_material_paths(source, tmp_path):
+    (source / "app.txt").unlink()
+    original, first, bundle = frozen(source, tmp_path)
+    second = review_inputs.reuse(bundle)
+    old = review_setup.read(first["plan"])["request"]["files"]
+    new = review_setup.read(second["plan"])["request"]["files"]
+    assert set(old).isdisjoint(new)
+    assert [Path(path).read_bytes() for path in old] == [Path(path).read_bytes() for path in new]
