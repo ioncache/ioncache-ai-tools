@@ -231,6 +231,7 @@ remain after synchronization finishes.
 | `review-comparison` | Retain private discovery and classification snapshots and compare explicitly matched issues without changing review decisions or launching models |
 | `review-assessment-decisions` | Let report adjudicators supply explicit judgments and corrections while code carries unchanged candidate data; disabling retains full assessment output, not weaker assessment |
 | `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
+| `review-source-batches` | Batch bounded source reads and checkpoint updates; requires work progress. Disabling retains native reads and the same coverage requirements, not automatic read credit |
 | `review-claim-sources` | Require source accounting for candidates and rejected hypotheses before reviewer completion; disabling it removes the structured accounting requirement, not necessary supporting reads or independent assessment |
 | `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
 | `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |

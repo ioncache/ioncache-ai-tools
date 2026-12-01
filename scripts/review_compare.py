@@ -86,6 +86,9 @@ def snapshot(run, plan, handoff, adjudication):
         "unkeyed": unkeyed,
         "originals": {"handoff": copy.deepcopy(handoff), "adjudication": copy.deepcopy(adjudication)},
         "sources": [], "measurements": None,
+        "source_batches": {
+            attempt["id"]: copy.deepcopy((attempt.get("result") or {}).get("coverage", {}).get(
+                "source_batch_metrics")) for attempt in handoff["attempts"]},
         "limitations": ["Record comparison does not establish semantic truth, native execution or model consistency.",
                         "Unmatched and ambiguous records are not evidence of a discovery miss.",
                         "Requested role settings do not establish observed models or effort."],
@@ -170,6 +173,7 @@ def compare(snapshots, matches):
         "unmatched": [{"run": identity[0], **copy.deepcopy(row)} for identity, row in sorted(candidates.items())
                       if identity not in selected],
         "measurements": {run: value["measurements"] for run, value in by_run.items()},
+        "source_batches": {run: value.get("source_batches") for run, value in by_run.items()},
         "unkeyed": {run: value["unkeyed"] for run, value in by_run.items()},
         "limitations": ["Matching is an explicit evidence-backed annotation, not a title/ID similarity guess.",
                         "No aggregate consistency score: missing judgments, ambiguous matches and changed "

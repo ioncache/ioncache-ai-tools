@@ -81,6 +81,18 @@ def test_historical_unkeyed_rejections_and_missing_judgments_remain_unresolved()
         {"run": "right", "ref": {"attempt": "review", "key": "one"}}]
 
 
+def test_source_batch_counters_survive_capture_without_inventing_historical_measurements():
+    left = captured("left", "one")
+    handoff = copy.deepcopy(left["originals"]["handoff"])
+    counters = {"calls": 3, "output_bytes": 11000, "receipts_issued": 6, "receipts_acknowledged": 5}
+    handoff["attempts"][0]["result"]["coverage"] = {"source_batch_metrics": counters}
+    plan = records.seal({"request": {**left["context"], "review_options": {"configuration": {}, "roles": {}}}})
+    right = compare.snapshot("right", plan, handoff, {"reports": [], "merge": None})
+    result = compare.compare([left, right], matches(left, right))
+    assert result["source_batches"] == {"left": {"review": None}, "right": {"review": counters}}
+    assert result["measurements"] == {"left": None, "right": None}
+
+
 def test_context_drift_and_stale_or_repeated_matches_are_visible():
     left, right = captured("left", "one"), captured("right", "two")
     right["context"]["snapshot"] = "changed"

@@ -273,6 +273,8 @@ def freeze_existing(registry, previous, request):
             "Changed claim-source contract requires a new phase")
     require(assessment_decisions_enabled(request) == assessment_decisions_enabled(previous["request"]),
             "Changed report-decision contract requires a new phase")
+    require(source_batches_enabled(request) == source_batches_enabled(previous["request"]),
+            "Changed source-batch contract requires a new phase")
     require(request["review_options"]["configuration"].get("incremental_adjudication_enabled", True) ==
             previous["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True),
             "Changed adjudication topology requires a new phase")
@@ -326,6 +328,13 @@ def assessment_decisions_enabled(request):
     value = config.get("assessment_decisions_enabled", False)
     require(type(value) is bool, "assessment_decisions_enabled must be boolean")
     return value and config.get("incremental_adjudication_enabled", True)
+
+
+def source_batches_enabled(request):
+    config = request["review_options"]["configuration"]
+    value = config.get("source_batches_enabled", False)
+    require(type(value) is bool, "source_batches_enabled must be boolean")
+    return value and config.get("work_progress_enabled", True)
 
 
 def progress_file(request, filename):
@@ -402,6 +411,8 @@ def prepare(request, previous=None):
             "candidate_files": request["files"], "scope_files": request["files"],
             "review_type": key, "assignment": f"{key}-initial",
             "instruction_set": instruction_set(entry, resources),
+            **({"source_batches_enabled": source_batches_enabled(request)} if previous is None or
+               any("source_batches_enabled" in item for item in previous["packets"].values()) else {}),
             **({"execution_instructions": execution_instructions()} if previous is None else {}),
             "technical_applicability": applicability[key],
             "correction": request.get("correction"),
@@ -1025,6 +1036,9 @@ def execution_instructions(role="category-reviewer"):
         "result_check_helper": str(Path(__file__).resolve()),
         "commands": "When progress_file is provided, use progress_helper status/checkpoint/report "
                     "with this packet and --input JSON. "
+                    "When source_batches_enabled is true, use progress_helper read --input JSON for bounded "
+                    "file batches, acknowledge only fully received and inspected receipts on the next read "
+                    "or final report, and combine checkpoint updates. Never credit truncated output. "
                     "Run result_check_helper check-result with this packet and final result.",
     }
     if role != "category-reviewer":

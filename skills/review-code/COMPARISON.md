@@ -12,6 +12,10 @@ scope/configuration, report-stage decisions, canonical merge decisions and the
 existing finalized timing/lifecycle measurements. The original duplicate records
 remain in the retained adjudication. Missing metrics stay unavailable; requested
 model choices are not observed identities.
+`source_batches` retains each attempt's reported batch counters when available.
+Prepared output bytes and issued receipts do not prove delivery or comprehension;
+acknowledged receipts remain reviewer claims. Missing historical counters stay
+unavailable. Compare these separately from native turns, tokens and wall time.
 
 For retained runs or direct callers:
 

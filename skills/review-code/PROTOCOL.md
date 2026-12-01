@@ -79,6 +79,16 @@ helper to persist actual returned read ranges, candidates and next steps after
 each bounded batch. Checkpoint before moving to the next large read, not only
 when writing the final report. Record only text actually received and inspected;
 requested ranges and truncated output do not establish completed reads.
+When `source_batches_enabled` is true, use `review_work.py read` with JSON
+`files` to receive several complete files or bounded line ranges per call.
+Include prior `acknowledgements` and a checkpoint `update` in that same call.
+Each file has its text, inclusive range, full-source hash and `receipt` ID.
+Acknowledge only receipts whose complete text you actually received and
+inspected, on the next read or in the final draft's `source_acknowledgements`.
+Delivery alone grants no coverage. Follow `next` for remaining ranges and paths;
+`unavailable` entries still need investigation or explicit limitations.
+Use PACKETS.md's batch contract. Disabled or unavailable batches retain native
+reads and explicit checkpoint evidence, without weaker coverage requirements.
 Checkpoint/report commands print compact receipts, not your growing draft.
 Use `status` after compaction to recover the full state; `--details` also
 prints full state after a write when genuinely needed.

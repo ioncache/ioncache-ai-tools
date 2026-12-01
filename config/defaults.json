@@ -49,6 +49,7 @@
     "review-dispatch": true,
     "review-comparison": true,
     "review-assessment-decisions": true,
+    "review-source-batches": true,
     "review-security": true,
     "review-targeted-checks": true,
     "review-test-coverage": true,

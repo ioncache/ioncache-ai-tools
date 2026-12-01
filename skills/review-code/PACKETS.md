@@ -243,6 +243,72 @@ The original worker must finish its reads and native precheck before returning;
 after native completion/collection, do not revise the archived result or launch
 a replacement as supposed compaction recovery.
 
+### Bounded source batches
+
+New category packets freeze `source_batches_enabled`, controlled independently
+by `review-source-batches` and requiring work progress. Saved packets without
+the field keep native reads. Do not change the frozen contract during a phase.
+The helper also honors a current opt-out without removing saved evidence.
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_work.py" read "/private/packet.json" --input - <<'JSON'
+{
+  "files": ["src/example.py", {"path": "src/native-caller.py", "start": 1}],
+  "acknowledgements": [],
+  "update": {"callers": ["src/native-caller.py"], "notes": ["Trace the runtime boundary."]}
+}
+JSON
+```
+
+`files` accepts up to 64 paths or objects with `path` and optional inclusive
+`start`/`end`. Paths resolve against the review root; absolute caller paths
+still need assignment authorization. `update` accepts the ordinary checkpoint
+fields except `reads`. This combines prior receipt acknowledgments, caller and
+claim updates, and the next source read without a one-off script.
+
+The JSON response contains `files`, `unavailable`, `next` and the packet identity.
+Each returned file contains `path`, `start`, `end`, `lines` (total file lines),
+`sha256` (the whole source), `text` and `receipt`. Empty files use `0..0`.
+Output defaults to 12000 encoded bytes including metadata and the final newline.
+`--max-bytes` accepts 1024 through 65536. The helper never cuts a source line
+or silently truncates text. Choose a lower limit if the host truncates output.
+
+`next: null` means the request was processed, not that coverage is complete.
+Otherwise `next.index` is the zero-based entry in this call's `files` to resume;
+`next.start` supplies its next line, or null to retry that entry unchanged.
+Resubmit that entry with the returned start and its remaining successors,
+preserving any requested end. Each `unavailable` entry identifies its request
+index and error; `detail_truncated` applies only to the diagnostic. Errors do
+not discard earlier returned text or prevent later paths from progressing.
+
+Only acknowledge complete, received and inspected receipts. Pass their IDs as
+`acknowledgements` on the next `read`, or `source_acknowledgements` in the
+ordinary draft sent to `report`. An acknowledgment-only read needs no `files`.
+Newly returned text remains uncredited (`coverage_credited: false`) even when
+that call acknowledges earlier receipts. Code verifies the unchanged source
+before recording ranges. Duplicate acknowledgments do not add coverage.
+These records preserve the reviewer's claims, not proof of understanding.
+
+Receipts are saved before stdout delivery; interruption may leave unreceived
+IDs in `status.unacknowledged`. Never acknowledge those IDs from status alone.
+Reread the missing text, then acknowledge only what was actually inspected.
+Changed sources remain incomplete; do not silently adopt a different snapshot.
+Private reports and progress files are not source inputs. Batches do not relax
+the assignment's read permissions.
+
+Disabled batches return `enabled: false`. Unsupported encodings, oversized
+lines, files above the helper's 8 MiB input limit and unavailable paths get
+explicit errors. Continue permitted native reads with actual checkpoint
+evidence. If the progress helper cannot represent that source, retain explicit
+evidence in the assigned draft and use the ordinary record-only precheck.
+Never waive full-file reads or use fallback to access prohibited paths.
+
+Final coverage retains `source_batch_metrics`: calls, prepared output bytes,
+issued receipts (including redeliveries), uniquely acknowledged receipts and
+acknowledgment/checkpoint updates. Prepared output is not confirmed delivery.
+COMPARISON.md retains these counters separately from native model turns,
+tokens and elapsed time; script counters cannot establish a live speedup.
+
 New plans freeze `execution_contract: 1`: after work begins, no new category
 reviewer may replace it. Historical contract-0 records remain inspectable but
 do not authorize legacy replacement behavior in a live run.

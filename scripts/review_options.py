@@ -25,7 +25,8 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
-                        "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions")
+                        "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
+                        "review-source-batches")
 
 
 class PostingConflict(ValueError):
@@ -263,6 +264,7 @@ def read_configuration(skill, project=None):
         "dispatch_enabled": "review-dispatch" in catalog and "review-dispatch" not in disabled,
         "assessment_decisions_enabled": "review-assessment-decisions" in catalog and
         "review-assessment-decisions" not in disabled,
+        "source_batches_enabled": "review-source-batches" in catalog and "review-source-batches" not in disabled,
         "report_json_recovery_enabled": "review-report-json-recovery" in catalog and
         "review-report-json-recovery" not in disabled,
         "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,
