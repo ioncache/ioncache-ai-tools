@@ -18,12 +18,13 @@ import review_assignments as records
 import review_ledger as storage
 import review_run
 import review_setup
+import review_source
 
 
 HOSTS = ("claude", "copilot", "codex")
 
 
-def profile(host, allow=()):
+def profile(host, allow=(), plugin_dir=None):
     records.require(host in HOSTS, "Choose claude, copilot or codex")
     executable = shutil.which(host)
     records.require(executable is not None, f"{host} is unavailable; use a supported native host")
@@ -31,8 +32,15 @@ def profile(host, allow=()):
     records.require(host != "codex" or not allow, "Codex uses its configured permission profile, not tool rules")
     records.require(all(isinstance(rule, str) and rule.strip() and "\0" not in rule for rule in allow),
                     "Native tool approval rules must be nonempty strings")
-    return {"host": host, "executable": str(Path(executable).absolute()),
-            "version": version.stdout.strip(), "allow_tools": list(allow)}
+    value = {"host": host, "executable": str(Path(executable).absolute()),
+             "version": version.stdout.strip(), "allow_tools": list(allow)}
+    if plugin_dir is not None:
+        records.require(host == "copilot", "Loaded-source receipts currently support only Copilot")
+        source = review_source.describe(plugin_dir)
+        records.require(Path(source["root"]) == Path(__file__).resolve().parents[1],
+                        "Run the helper from the same plugin source that native workers will load")
+        value["plugin_source"] = source
+    return value
 
 
 def command(job):
@@ -77,6 +85,8 @@ def command(job):
         args += [job["prompt"]]
     if choice["model"]:
         args += ["--model", choice["model"]]
+    if job["profile"].get("plugin_source"):
+        args += ["--plugin-dir", job["profile"]["plugin_source"]["root"]]
     return args
 
 
@@ -123,7 +133,7 @@ def observations(path, host, *, details=False):
                     metadata["version"] = data.get("copilotVersion")
                 if event.get("type") == "assistant.message":
                     model = data.get("model") or model
-                if event.get("type") == "assistant.turn_end":
+                if event.get("type") == "assistant.turn_end" and data.get("turnId") is not None:
                     turns.add(str(data.get("turnId")))
                     metadata["turns"] = len(turns)
                 if event.get("type") == "result":
@@ -180,7 +190,11 @@ def supervise(directory):
                 return
             with os.fdopen(review_run.regular_fd(files["stdout"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as out, \
                     os.fdopen(review_run.regular_fd(files["stderr"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as err:
-                process = subprocess.Popen(command(job), cwd=job["root"], stdin=subprocess.DEVNULL,
+                environment = os.environ.copy()
+                environment.pop(review_source.JOB_ENV, None)
+                if job["profile"].get("plugin_source"):
+                    environment[review_source.JOB_ENV] = str(files["job"])
+                process = subprocess.Popen(command(job), cwd=job["root"], stdin=subprocess.DEVNULL, env=environment,
                                            stdout=out, stderr=err, start_new_session=True)
                 receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
                 cancelled = False
@@ -205,6 +219,7 @@ def supervise(directory):
                             "Native CLI returned a different session identity")
             receipt.update(worker=observed["worker"], model=observed["model"])
             receipt.update({key: observed[key] for key in ("effort", "version", "usage", "turns")})
+            receipt["plugin_source"] = review_source.observation(job, directory)
             if cancelled:
                 receipt.update(status="cancelled", failure_kind=None)
             elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:
@@ -221,6 +236,9 @@ def supervise(directory):
 
 
 def prepare(directory, launch, runtime, native_profile):
+    if native_profile.get("plugin_source"):
+        records.require(review_source.describe(native_profile["plugin_source"]["root"]) == native_profile["plugin_source"],
+                        "Pinned plugin source changed; restore it before remaining native launches")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = paths(directory)["job"]
     if target.exists():

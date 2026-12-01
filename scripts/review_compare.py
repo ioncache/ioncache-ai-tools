@@ -243,16 +243,22 @@ def execution(state):
         records.require(not receipt or receipt["job"] == job["identity"] and receipt["worker"] == row["worker"],
                         "Native receipt belongs to a different assignment")
         observed = {key: receipt.get(key) for key in ("model", "effort")}
-        workers.append({"role": row["role"], "category": row["category"], **observed})
+        source = receipt.get("plugin_source", {"status": "unverified"})
+        workers.append({"role": row["role"], "category": row["category"], **observed,
+                        "plugin_source": source.get("identity"), "source_status": source["status"]})
         processes.append({"assignment": row["assignment"], "worker": row["worker"], "status": row["status"],
                           "requested": job["selection"], "observed": observed,
                           "native_version": receipt.get("version"), "usage": receipt.get("usage"),
                           "turns": receipt.get("turns"),
+                          "plugin_source": source,
                           "receipt": str(receipt_path) if receipt_origin else None})
         sources.extend([job_origin, *([receipt_origin] if receipt_origin else [])])
     profile = {key: config["profile"][key] for key in ("host", "executable", "version", "allow_tools")}
+    profile["plugin_source"] = config["profile"].get("plugin_source")
     return {
-        "complete": bool(workers) and all(all(row[key] is not None for key in ("model", "effort")) for row in workers),
+        "complete": bool(workers) and all(
+            all(row[key] is not None for key in ("model", "effort")) and row["source_status"] == "verified"
+            for row in workers),
         "profile": profile, "concurrency": config["concurrency"],
         "workers": sorted(workers, key=lambda row: json.dumps(row, sort_keys=True)),
         "version_source": "native CLI preflight query; not inferred from requested model",
@@ -300,7 +306,12 @@ def automatic(runtime):
                         inputs["run"] == runtime.state["run"], "Comparison inputs belong to another run")
         value = capture(SimpleNamespace(**inputs))
         review_setup.retain(destination, value)
-        result = {"status": "captured", "path": str(destination), "identity": value["identity"]}
+        execution = value["context"].get("observed_execution")
+        limitations = []
+        if execution and any(row["source_status"] != "verified" for row in execution["workers"]):
+            limitations.append("Native loaded-plugin source is unverified or mismatched; see comparison execution evidence.")
+        result = {"status": "captured", "path": str(destination), "identity": value["identity"],
+                  "limitations": limitations}
     except (OSError, ValueError, TypeError, KeyError, storage.LedgerError) as error:
         result = {"status": "unavailable", "reason": str(error),
                   "recovery": "Retain the finalized review and run review_compare.py capture with its original inputs."}

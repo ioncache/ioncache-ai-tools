@@ -19,6 +19,29 @@ efforts become native arguments; observed identities come only from native outpu
 deadline. Omit it unless an actual host limit or caller choice requires it.
 Do not invoke the runner and direct dispatch on the same manifest concurrently.
 
+For controlled Copilot comparisons, pin the same source as the invoked helper:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json" \
+  --host copilot --plugin-dir "/absolute/plugin"
+```
+
+The runner hashes shipped scripts, hooks, skills, configuration and manifests,
+passes the explicit directory to Copilot, and retains a session/job-bound receipt
+from the plugin's actual `sessionStart` adapter. It compares loaded bytes to that
+pin and checks for drift before later launches. Restore the original checkout to
+continue a drifted run; never silently substitute another source or restart workers.
+Missing or mismatched startup evidence is reported as unverified, not inferred from
+the flag, version string or model's assertion. It does not erase review results or
+grant permissions. The receipt proves that adapter executed, not that no other
+extensions were loaded or that a model followed every instruction.
+
+Loaded-source receipts currently support Copilot only. Other hosts retain their
+native execution evidence but loaded-plugin equivalence remains unverified.
+Source attestation is part of `review-runner` and follows its opt-out. Reuse
+SETUP.md's frozen input bundle for source/policy/options and use identical runner
+arguments across comparable runs. Native defaults can still resolve differently.
+
 ## Execution and access
 
 Complete SETUP.md readiness first. CLI installation or a successful text-only probe

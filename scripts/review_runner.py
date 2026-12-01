@@ -28,7 +28,7 @@ class Runner:
         self.config_path = storage.safe_path(self.directory, "configuration.json")
         self.children = {}
 
-    def configuration(self, host=None, allow=(), concurrency=None):
+    def configuration(self, host=None, allow=(), concurrency=None, plugin_dir=None):
         if self.config_path.exists():
             saved = review_setup.read(self.config_path)
             records.verify_identity(saved)
@@ -38,13 +38,17 @@ class Runner:
             records.require(concurrency is None or concurrency == saved["concurrency"],
                             "Resume the original scheduling limit")
             records.require(saved["plan"] == self.runtime.plan["identity"], "Runner belongs to another plan")
+            records.require(plugin_dir is None or str(Path(plugin_dir).resolve()) ==
+                            saved["profile"].get("plugin_source", {}).get("root"),
+                            "Resume the original pinned plugin source")
             return saved
         records.require(host is not None, "Choose a native host before starting the runner")
         records.require(concurrency is None or type(concurrency) is int and concurrency > 0,
                         "Concurrency must be a positive caller-supplied limit")
         records.require(all(row["status"] == "reserved" for row in self.runtime.state["assignments"].values()),
                         "Already-dispatched work remains owned by its native caller; do not adopt or relaunch it")
-        native = review_process.profile(host, allow)
+        native = (review_process.profile(host, allow) if plugin_dir is None else
+                  review_process.profile(host, allow, plugin_dir))
         value = records.seal({"schema": 1, "plan": self.runtime.plan["identity"],
                               "profile": native, "concurrency": concurrency})
         review_setup.retain(self.config_path, value)
@@ -259,6 +263,7 @@ class Runner:
         value = review_report.document(runtime)
         if comparison["status"] == "captured":
             value["artifacts"]["comparison"] = comparison["path"]
+            value["limitations"].extend(comparison.get("limitations", []))
         elif comparison["status"] == "unavailable":
             value["limitations"].append("Automatic comparison capture unavailable: " + comparison["reason"])
             status_path = self.directory / "comparison-status.json"
@@ -354,6 +359,7 @@ def main(argv=None):
     parser.add_argument("--host", choices=review_process.HOSTS)
     parser.add_argument("--allow-tool", action="append", default=[])
     parser.add_argument("--concurrency", type=int)
+    parser.add_argument("--plugin-dir", type=Path)
     args = parser.parse_args(argv)
     try:
         runner = Runner(args.manifest)
@@ -377,7 +383,7 @@ def main(argv=None):
         runner.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with os.fdopen(review_run.regular_fd(runner.directory / "controller.lock", os.O_CREAT | os.O_RDWR), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            configuration = runner.configuration(args.host, args.allow_tool, args.concurrency)
+            configuration = runner.configuration(args.host, args.allow_tool, args.concurrency, args.plugin_dir)
             print(review_report.startup(runtime), end="", flush=True)
             result = runner.execute(configuration)
         print(result.get("text", json.dumps(result, indent=2)), end="\n")

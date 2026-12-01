@@ -2,6 +2,7 @@
 """Translate Copilot CLI events to the existing hooks and their results back."""
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import sys
 import docs_cache
 import copilot_question
 import copilot_question_notice
+import review_source
 from docs_cache import DISTILLER_ENV
 from hook_adapter_common import ADAPTER_TIMEOUT_SECONDS, PATCH_REWRITE_REASON, InvocationDeadline, invocation_deadline, run_shared_hooks, unavailable
 from plugin_config import enabled, synchronize
@@ -161,6 +163,11 @@ def run_hook(event, data):
 
 def dispatch(event, data):
     hook_input = shared_input(data)
+    if event == 'sessionStart' and os.environ.get(review_source.JOB_ENV) and enabled('review-runner', hook_input):
+        try:
+            review_source.capture(data, Path(__file__).resolve().parents[2])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f'review-source: {error}', file=sys.stderr)
     if event == 'userPromptTransformed':
         return transform_prompt(data)
     synchronize(hook_input['cwd'], 'copilot')

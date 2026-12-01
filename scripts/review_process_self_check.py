@@ -115,3 +115,17 @@ def test_native_session_selection_is_not_substituted_for_observed_model(tmp_path
     assert value["model"] == "actual" and value["effort"] is None
     assert value["version"] == "fixture" and value["turns"] == 1
     assert value["usage"] == {"premiumRequests": 1}
+
+
+def test_explicit_plugin_source_is_passed_to_native_cli_and_drift_prevents_new_launches(process_job):
+    runtime, action, directory = process_job
+    root = Path(review_process.__file__).resolve().parents[1]
+    profile = review_process.profile("copilot", plugin_dir=root)
+    job = review_process.prepare(directory, action, runtime, profile)
+    command = review_process.command(job)
+    assert command[command.index("--plugin-dir") + 1] == str(root)
+    profile["plugin_source"]["identity"] = "changed"
+    with pytest.raises(ValueError, match="Pinned plugin source changed"):
+        review_process.prepare(directory, action, runtime, profile)
+    with pytest.raises(ValueError, match="only Copilot"):
+        review_process.profile("claude", plugin_dir=root)
