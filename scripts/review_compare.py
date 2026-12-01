@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Retain review evidence and compare explicitly matched issues without judging them."""
+
+import argparse
+import copy
+import json
+from pathlib import Path
+import sys
+
+import report_json
+import review_assignments as records
+import review_options
+import review_records
+import review_run
+import review_timing
+import review_ledger as storage
+
+
+FEATURE = "review-comparison"
+FIELDS = ("validation", "severity", "priority_level", "report_action", "disposition",
+          "material", "reason_code")
+
+
+def enabled(project):
+    catalog = review_options.plugin_config.defaults()
+    disabled = review_options.plugin_config.synchronize(str(project), catalog=catalog, persist=False, strict=True)
+    return FEATURE in catalog and FEATURE not in disabled
+
+
+def ref(value):
+    records.require(isinstance(value, dict) and set(value) == {"attempt", "key"},
+                    "Issue reference needs attempt and key")
+    return tuple(records.text(value[key], key) for key in ("attempt", "key"))
+
+
+def snapshot(run, plan, handoff, adjudication):
+    records.verify_identity(plan)
+    request = plan["request"]
+    active = {key for values in handoff["active"].values() for key in values}
+    discoveries, judgments, unkeyed, seen = [], [], [], set()
+    for attempt in handoff["attempts"]:
+        result = attempt.get("result")
+        if result is None:
+            continue
+        for kind, candidates in (
+            ("candidate", result["candidates"]),
+            ("rejected-hypothesis", result.get("coverage", {}).get("rejected_hypotheses", [])),
+        ):
+            for candidate in candidates:
+                if "key" not in candidate:
+                    unkeyed.append({"attempt": attempt["id"], "category": attempt["packet"]["review_type"],
+                                    "kind": kind, "record": copy.deepcopy(candidate)})
+                    continue
+                reference = {"attempt": attempt["id"], "key": candidate["key"]}
+                identity = ref(reference)
+                records.require(identity not in seen, "Repeated discovery reference")
+                seen.add(identity)
+                discoveries.append({"ref": reference, "category": attempt["packet"]["review_type"],
+                                    "kind": kind, "active": attempt["id"] in active,
+                                    "candidate": copy.deepcopy(candidate)})
+    for report in adjudication["reports"]:
+        for item in report["assessments"]:
+            judgments.append({"stage": "report", "ref": {"attempt": report["attempt"], "key": item["key"]},
+                              "assessment": copy.deepcopy(item)})
+    merge = adjudication.get("merge")
+    if merge is not None:
+        for item in merge.get("assembly", merge).get("assessments", []):
+            if item.get("duplicate_of"):
+                continue
+            records.require(bool(item.get("sources")), "Merged assessments need original discovery references")
+            for source in item["sources"]:
+                judgments.append({"stage": "merge", "ref": copy.deepcopy(source),
+                                  "assessment": copy.deepcopy(item)})
+    for judgment in judgments:
+        records.require(ref(judgment["ref"]) in seen, "Assessment has no retained discovery source")
+    identities = [(item["stage"], ref(item["ref"])) for item in judgments]
+    records.require(len(identities) == len(set(identities)), "Repeated stage assessment reference")
+    return records.seal({
+        "schema": 1, "run": records.text(run, "Run identity"),
+        "context": {**{key: copy.deepcopy(request[key]) for key in ("target", "base", "snapshot", "files")},
+                    "configuration": copy.deepcopy(request["review_options"]["configuration"]),
+                    "roles": copy.deepcopy(request["review_options"].get("roles")),
+                    "policy_identity": records.digest(plan.get("policy_resources", {}))},
+        "discoveries": sorted(discoveries, key=lambda row: ref(row["ref"])),
+        "judgments": sorted(judgments, key=lambda row: (row["stage"], ref(row["ref"]))),
+        "unkeyed": unkeyed,
+        "originals": {"handoff": copy.deepcopy(handoff), "adjudication": copy.deepcopy(adjudication)},
+        "sources": [], "measurements": None,
+        "limitations": ["Record comparison does not establish semantic truth, native execution or model consistency.",
+                        "Unmatched and ambiguous records are not evidence of a discovery miss.",
+                        "Requested role settings do not establish observed models or effort."],
+    })
+
+
+def differences(observations):
+    conflicts, unavailable = {}, []
+    for field in FIELDS:
+        groups = {}
+        for observation in observations:
+            value = observation["assessment"].get(field)
+            if value is None:
+                unavailable.append({"run": observation["run"], "ref": observation["ref"], "field": field})
+                continue
+            groups.setdefault(json.dumps(value, sort_keys=True), []).append(
+                {"run": observation["run"], "ref": observation["ref"]})
+        if len(groups) > 1:
+            conflicts[field] = [{"value": json.loads(value), "sources": sources}
+                                for value, sources in sorted(groups.items())]
+    return {"disagreements": conflicts, "unavailable": unavailable,
+            "observations": observations}
+
+
+def compare(snapshots, matches):
+    records.require(len(snapshots) >= 2, "Compare at least two retained runs")
+    by_run = {}
+    for value in snapshots:
+        records.verify_identity(value)
+        records.require(value["schema"] == 1 and value["run"] not in by_run, "Duplicate run or unknown schema")
+        by_run[value["run"]] = value
+    records.require(set(matches) == {"schema", "snapshots", "issues"} and matches["schema"] == 1,
+                    "Match map needs schema, snapshots and issues")
+    records.require(matches["snapshots"] == {key: value["identity"] for key, value in by_run.items()},
+                    "Match map targets different snapshots; retain the old mapping and reconcile explicitly")
+    candidates = {(run, *ref(row["ref"])): row for run, value in by_run.items()
+                  for row in value["discoveries"]}
+    selected, issues, issue_ids = set(), [], set()
+    for issue in matches["issues"]:
+        records.require(set(issue) == {"issue", "status", "reason", "occurrences"},
+                        "Match needs issue, status, reason and occurrences")
+        key = records.text(issue["issue"], "Underlying issue key")
+        records.require(key not in issue_ids, "Repeated underlying issue key")
+        issue_ids.add(key)
+        records.require(issue["status"] in ("confirmed", "ambiguous"), "Match status is confirmed or ambiguous")
+        records.text(issue["reason"], "Source-grounded matching reason")
+        records.require(isinstance(issue["occurrences"], list) and bool(issue["occurrences"]),
+                        "Match needs discovery occurrences")
+        occurrences = []
+        for occurrence in issue["occurrences"]:
+            records.require(set(occurrence) == {"run", "attempt", "key"}, "Invalid match occurrence")
+            identity = (occurrence["run"], *ref({key: occurrence[key] for key in ("attempt", "key")}))
+            records.require(identity in candidates and identity not in selected,
+                            "Unknown or multiply matched discovery")
+            selected.add(identity)
+            occurrences.append((identity, candidates[identity]))
+        row = {**copy.deepcopy(issue), "discovered_by": {}, "classifications": {}}
+        if issue["status"] == "confirmed":
+            row["discovered_by"] = {
+                run: sorted({candidate["category"] for identity, candidate in occurrences
+                             if identity[0] == run and candidate["active"] and candidate["kind"] == "candidate"})
+                for run in by_run}
+            for stage in ("report", "merge"):
+                observations = [{"run": run, **copy.deepcopy(judgment)}
+                                for run, value in by_run.items() for judgment in value["judgments"]
+                                if judgment["stage"] == stage and
+                                any(identity == (run, *ref(judgment["ref"])) and candidate["active"]
+                                    for identity, candidate in occurrences)]
+                row["classifications"][stage] = differences(observations)
+                assessed = {(item["run"], *ref(item["ref"])) for item in observations}
+                row["classifications"][stage]["missing_assessments"] = [
+                    {"run": identity[0], "ref": candidate["ref"]}
+                    for identity, candidate in occurrences if candidate["active"] and identity not in assessed]
+        issues.append(row)
+    contexts = {key: {run: value["context"][key] for run, value in by_run.items()}
+                for key in next(iter(by_run.values()))["context"]}
+    drift = {key: value for key, value in contexts.items()
+             if len({json.dumps(item, sort_keys=True) for item in value.values()}) > 1}
+    return {
+        "schema": 1, "snapshots": matches["snapshots"], "context_differences": drift,
+        "issues": sorted(issues, key=lambda row: row["issue"]),
+        "unmatched": [{"run": identity[0], **copy.deepcopy(row)} for identity, row in sorted(candidates.items())
+                      if identity not in selected],
+        "measurements": {run: value["measurements"] for run, value in by_run.items()},
+        "unkeyed": {run: value["unkeyed"] for run, value in by_run.items()},
+        "limitations": ["Matching is an explicit evidence-backed annotation, not a title/ID similarity guess.",
+                        "No aggregate consistency score: missing judgments, ambiguous matches and changed "
+                        "contexts must remain visible. Inspect original reasons and evidence."],
+    }
+
+
+def read(path):
+    content = report_json.read_bytes(Path(path))
+    return report_json.strict_loads(content.decode()), {"path": str(Path(path).absolute()),
+                                                      "sha256": storage.digest(content)}
+
+
+def capture(args):
+    inputs = [read(getattr(args, key)) for key in ("plan", "handoff", "adjudication")]
+    value = snapshot(args.run, *(item[0] for item in inputs))
+    value["sources"] = [item[1] for item in inputs]
+    if args.run_log:
+        state = review_run.load(args.run_log)
+        records.require(state["plan"]["identity"] == inputs[0][0]["identity"],
+                        "Measurements belong to another phase")
+        value["measurements"] = {
+            "timing": review_timing.project(review_run.timing_document(state), finalization_verified=True),
+            "lifecycle": review_run.finalized_evidence(args.run_log),
+        }
+        value["sources"].append(read_log_identity(args.run_log))
+    else:
+        value["limitations"].append("No finalized lifecycle supplied; timing, tokens and turns are unavailable.")
+    return records.seal({key: item for key, item in value.items() if key != "identity"})
+
+
+def read_log_identity(path):
+    return {"path": str(Path(path).absolute()), "sha256": storage.digest(report_json.read_bytes(Path(path)))}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--project", type=Path, default=Path.cwd())
+    commands = parser.add_subparsers(dest="command", required=True)
+    collect = commands.add_parser("capture")
+    for name in ("run", "plan", "handoff", "adjudication", "output"):
+        collect.add_argument("--" + name, required=True)
+    collect.add_argument("--run-log")
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("snapshots", nargs="+", type=Path)
+    comparison.add_argument("--matches", type=Path, required=True)
+    comparison.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if not enabled(args.project):
+            print(json.dumps({"enabled": False, "reason": "Review comparison is disabled; retain originals."}))
+            return 0
+        output = Path(args.output).absolute()
+        storage.external_directory(output.parent)
+        storage.safe_path(output.parent, output.name)
+        value = capture(args) if args.command == "capture" else compare(
+            [read(path)[0] for path in args.snapshots], read(args.matches)[0])
+        content = review_records.bounded_encode(value)
+        review_records.private_directory(output.parent)
+        if output.exists():
+            records.require(report_json.read_bytes(output) == content, "Output exists with different evidence")
+        else:
+            storage.atomic_write(output, content)
+        print(json.dumps({"enabled": True, "output": str(output), "identity": value.get("identity")}))
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, storage.LedgerError) as error:
+        print(f"review-compare: {error}; retain originals and correct the explicit input or match map",
+              file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

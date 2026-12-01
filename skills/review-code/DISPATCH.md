@@ -92,6 +92,11 @@ supplemental findings; use the direct protocols for those paths.
 
 ## Resume and recovery
 
+After closing the log, execute a final action's `comparison_command` when present.
+It retains the private comparison snapshot under [COMPARISON.md](COMPARISON.md).
+This is code-only evidence capture, not another agent or acceptance gate.
+If capture is unavailable, retain the original reports and deliver the review.
+
 Run the same command without `--event` to resume from saved native evidence.
 Do not call SETUP.md to obtain another phase or reallocate outputs. Registration,
 report collection, assessment binding and merge preparation are idempotent.

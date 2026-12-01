@@ -1,0 +1,26 @@
+{
+  "description": "Sanitized projection of the shared-flag documentation claim in two retained PR 97 trials. Reasons are paraphrased; original records and run mappings remain private. These are historical classifications, not correctness labels.",
+  "issue": "shared-flag-table-omission",
+  "assessments": [
+    {
+      "validation": "valid",
+      "severity": "Low",
+      "priority_level": null,
+      "report_action": "None",
+      "disposition": "ignored",
+      "material": false,
+      "reason": "The omission is real, but shared documentation and parser help expose both flags; no consequential mistake was established.",
+      "evidence": ["Shared options documentation and parser help"]
+    },
+    {
+      "validation": "invalid",
+      "severity": "Low",
+      "priority_level": null,
+      "report_action": "None",
+      "disposition": "rejected",
+      "material": false,
+      "reason": "The flags are supported and documented; no requirement to repeat every shared flag in every table or consequential mistake was established.",
+      "evidence": ["Shared options documentation and parser help"]
+    }
+  ]
+}

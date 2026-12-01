@@ -8,6 +8,7 @@ import sys
 
 import report_json
 import review_assembly
+import review_compare
 import review_assignments as assignments
 import review_ledger as storage
 import review_options
@@ -392,6 +393,14 @@ class Dispatch:
                 "reason": "Complete permitted posting, terminal cleanup, optional native lifecycle import "
                           "and log closure before rendering timing. No extra review pass.",
             })
+            if review_compare.enabled(self.setup["project"]):
+                self.actions[-1]["comparison_command"] = [
+                    "python3", "-B", str(Path(review_compare.__file__).resolve()),
+                    "--project", self.setup["project"], "capture", "--run", self.state["run"],
+                    "--plan", self.manifest["plan"], "--handoff", self.projection("handoff", handoff),
+                    "--adjudication", self.actions[-1]["adjudication"], "--run-log", self.log,
+                    "--output", str(self.path("comparison", self.plan["identity"])),
+                ]
         except (OSError, ValueError, KeyError, TypeError, storage.LedgerError) as error:
             self.recover(row, error)
 

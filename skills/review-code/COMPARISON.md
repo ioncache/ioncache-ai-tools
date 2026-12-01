@@ -1,0 +1,58 @@
+# Offline review comparison
+
+`review_compare.py` retains discoveries and judgments separately. It never
+reviews source, decides which claims are true, launches workers or changes a
+review's outcome. Keep snapshots, matching annotations and comparison output
+in private storage outside repositories. Do not feed previous findings to
+independent discovery workers.
+
+After log closure, execute DISPATCH.md's optional `comparison_command`. This
+captures original handoff and assessment records, source-file hashes, the frozen
+scope/configuration, report-stage decisions, canonical merge decisions and the
+existing finalized timing/lifecycle measurements. The original duplicate records
+remain in the retained adjudication. Missing metrics stay unavailable; requested
+model choices are not observed identities.
+
+For retained runs or direct callers:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_compare.py" --project "/absolute/project" capture \
+  --run "retained-run-id" --plan "/private/plan.json" \
+  --handoff "/private/handoff.json" --adjudication "/private/adjudication-final.json" \
+  --run-log "/private/run.jsonl" --output "/private/comparison/run.json"
+python3 -B "/absolute/plugin/scripts/review_compare.py" --project "/absolute/project" compare \
+  "/private/comparison/one.json" "/private/comparison/two.json" \
+  --matches "/private/comparison/matches.json" --output "/private/comparison/result.json"
+```
+
+Omit `--run-log` for historical captures without valid finalized lifecycle
+evidence. The snapshot explicitly lacks those measurements; it does not claim
+completion. Output is immutable and repeatable. Use a new destination for changed
+evidence instead of overwriting history. The `review-comparison` opt-out disables
+capture and comparison without affecting review, posting or timing.
+
+Matching is a source-grounded annotation, not string similarity. A schema-1
+match map contains `snapshots`, mapping each run ID to its capture identity, and
+`issues`. Each issue has a stable underlying `issue` key, `status` (`confirmed`
+or `ambiguous`), an evidence-backed `reason`, and `occurrences` containing
+`{run, attempt, key}` references. Include multiple category sightings when they
+describe the same failure. Similar titles, shared line numbers and public IDs
+alone do not establish equivalence. Preserve unmatched and ambiguous records.
+Historical reason codes remain missing unless recorded by the original judge;
+never infer a rejection rationale from its severity or invent a coded reason.
+
+For confirmed matches, output distinguishes which categories discovered the
+issue from how report and merge adjudicators classified it. It compares validity,
+severity, priority level, action, disposition, materiality and recorded reason
+codes, retaining the original prose reasons and evidence. Differences inside
+one run remain visible alongside cross-run differences. Missing values are not
+agreement. Context differences are reported, not silently normalized away.
+These records measure consistency of captured decisions, not correctness or
+future model reproducibility.
+
+Before a controlled rerun, pin source snapshot, scope, policy, host and role
+settings. Retain observed models, effort, native turns/tokens and timing when
+exposed. Unknown values remain unknown. Code replay checks preservation and
+comparison logic; repeated comparable native runs are still needed to measure
+model consistency. Do not start a live run solely to populate this corpus
+without caller authorization.

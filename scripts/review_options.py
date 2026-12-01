@@ -25,7 +25,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
-                        "review-setup", "review-dispatch")
+                        "review-setup", "review-dispatch", "review-comparison")
 
 
 class PostingConflict(ValueError):
