@@ -22,9 +22,10 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures/review_dispatch.json").
 
 
 class Fixture:
-    def __init__(self, root, argv=()):
-        self.started = review_setup.start(root, "HEAD", "fixture", list(argv))
-        self.manifest = review_setup.finish(self.started["setup_file"], decisions_for(self.started))
+    def __init__(self, root, argv=(), *, manifest=None):
+        self.started = review_setup.start(root, "HEAD", "fixture", list(argv)) if manifest is None else None
+        self.manifest = (review_setup.finish(self.started["setup_file"], decisions_for(self.started))
+                         if manifest is None else manifest)
         self.path = self.manifest["manifest_file"]
         self.plan = review_setup.read(self.manifest["plan"])
         self.private = Path(self.manifest["records"]["scratch_directory"])

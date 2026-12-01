@@ -6,6 +6,12 @@ review's outcome. Keep snapshots, matching annotations and comparison output
 in private storage outside repositories. Do not feed previous findings to
 independent discovery workers.
 
+Ordinary SETUP.md entry calls automatically share one frozen input definition when
+source, project, options, original request, host and plugin content match. The
+canonical startup and report identify that definition. Different input identities
+or execution observations are not a controlled cohort, even with the same PR.
+Reusing inputs does not make model judgments deterministic or authorize another run.
+
 The native runner captures `runner/comparison.json` automatically after log closure
 and links it from the canonical report. It also retains the execution profile,
 native observed models, session-declared effort when attributable, and available

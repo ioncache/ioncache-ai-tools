@@ -183,6 +183,13 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   Run IDs propagate through new phase packets; old phases remain readable.
   Preserve originals and rejected candidates, record only observed native
   identities, and keep the `review-records` opt-out independent of review coverage.
+- `review_entry.py` owns ordinary standalone entry and native routing. Matching
+  source, options, original user intent, host and plugin content share immutable
+  input definitions, never workers or findings. Serialize first-writer preparation,
+  preserve both proposed and selected decisions, and expose the definition identity.
+  Check CLI availability/flags in code; actual worker receipts establish access
+  and lifecycle behavior. Unknown readiness alone is not a direct-dispatch reason.
+  Keep real native invocation checks distinct from offline runner fixtures.
 - `scripts/review_comments.py` publishes review-code findings for the
   `--post-comments` caller step in `skills/review-code/POSTING.md`. It checks
   eligibility, anchors comments to the merge-base diff, applies the sensitive

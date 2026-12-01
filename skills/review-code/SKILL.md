@@ -41,14 +41,15 @@ The remaining sections are for an unassigned invocation.
 
 ## Invocation
 
-Use [SETUP.md](SETUP.md) for a new standalone Git review. It composes the shipped
-helpers; never generate a per-run controller or inspect helper implementations
-to discover their interfaces. The caller supplies resolved scope and structured
-judgment inputs; code owns routine preparation and launch records.
-Continue with [RUNNER.md](RUNNER.md) for code-owned native CLI sessions, scheduling,
-collection, assessment, publication and canonical reporting. Use [DISPATCH.md](DISPATCH.md)
-when the runner is disabled or native execution prerequisites are unavailable.
-Never generate a per-run bookkeeping controller.
+Use [SETUP.md](SETUP.md)'s `review_entry.py` for every new standalone Git review.
+Execute its returned `next_command`; do not choose between the runner and native
+task dispatch yourself. Code checks installed CLI capabilities, selects the route,
+reuses the same frozen inputs for matching requests, and owns execution and reporting.
+An unverified prerequisite is not an observed failure. Do not invent a separate
+diagnostic-model approval requirement or skip the entry because no probe was run.
+Use [DISPATCH.md](DISPATCH.md) only for the entry's explicit `mode: direct`
+fallback, a native denial of the entry command, or the setup opt-out.
+Never generate a controller or inspect helper implementations to discover interfaces.
 Read detailed contracts only for the current stage or an exceptional case.
 Pinned loop/development requests retain their owning controller's setup.
 Bare invocation runs with defaults; `--help` uses OPTIONS.md without a review.

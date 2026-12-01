@@ -82,6 +82,26 @@ def reuse(bundle, *, scratch_parent=None, context=None):
     return {**manifest, "input_bundle": value["identity"]}
 
 
+def reference(private, plan):
+    marker = Path(private) / "input-bundle.json"
+    if not marker.exists():
+        return None
+    pointer = setup.read(marker)
+    path = Path(pointer["path"])
+    storage.external_directory(path.parent, Path(plan["request"]["root"]))
+    value = setup.read(path)
+    assignments.verify_identity(value)
+    request = plan["request"]
+    assignments.require(value["identity"] == pointer["identity"] and
+                        all(value["scope"][key] == request[key] for key in ("root", "base", "snapshot")) and
+                        value["review_options"] == request["review_options"] and
+                        value["governing_sources"] == {
+                            key: request[key] for key in ("project_sources", "project_categories")} and
+                        value["policy"] == policy(plan),
+                        "Input definition does not match the frozen review; recover its original reference")
+    return pointer
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)

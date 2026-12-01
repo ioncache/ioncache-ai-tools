@@ -261,6 +261,7 @@ def read_configuration(skill, project=None):
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
         "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
         "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
+        "input_reuse_enabled": "review-input-reuse" in catalog and "review-input-reuse" not in disabled,
         "dispatch_enabled": "review-dispatch" in catalog and "review-dispatch" not in disabled,
         "assessment_decisions_enabled": "review-assessment-decisions" in catalog and
         "review-assessment-decisions" not in disabled,

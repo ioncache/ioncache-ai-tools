@@ -280,6 +280,10 @@ def capture(args):
         }
         observed, processes, sources = execution(state)
         value["context"]["observed_execution"] = observed
+        import review_inputs
+
+        definition = review_inputs.reference(Path(args.run_log).parent, inputs[0][0])
+        value["context"]["input_definition"] = definition["identity"] if definition else None
         value["measurements"]["native_processes"] = processes
         value["sources"].extend(sources)
         value["sources"].append(read_log_identity(args.run_log))

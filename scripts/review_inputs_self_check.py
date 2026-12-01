@@ -81,3 +81,18 @@ def test_reused_deletions_receive_new_private_material_paths(source, tmp_path):
     new = review_setup.read(second["plan"])["request"]["files"]
     assert set(old).isdisjoint(new)
     assert [Path(path).read_bytes() for path in old] == [Path(path).read_bytes() for path in new]
+
+
+def test_input_reference_cannot_claim_a_different_definition(source, tmp_path):
+    _, first, bundle = frozen(source, tmp_path)
+    second = review_inputs.reuse(bundle)
+    private = Path(second["records"]["scratch_directory"])
+    plan = review_setup.read(second["plan"])
+    pointer = review_inputs.reference(private, plan)
+    assert pointer["identity"] == review_setup.read(bundle)["identity"]
+    wrong = {**pointer, "identity": "different"}
+    review_setup.save(private / "input-bundle.json", wrong)
+    with pytest.raises(ValueError, match="does not match"):
+        review_inputs.reference(private, plan)
+    review_setup.save(private / "input-bundle.json", pointer)
+    assert review_inputs.reference(private, plan) == pointer

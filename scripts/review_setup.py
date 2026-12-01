@@ -388,8 +388,9 @@ def finish(setup, decisions):
         retain(manifest_path, manifest)
     return {**manifest, "manifest_file": str(manifest_path),
             "delivery": "resume-reconcile-native-state" if previously_delivered else "prepared",
-            "next": "Disclose selection; dispatch through native tools only. Reservations are not launches. "
-                    "On resume reconcile native history before any dispatch; never rerun the roster."}
+            "next": "Standalone reviews continue through review_entry.py run; code selects the execution route. "
+                    "Pinned controllers retain their existing dispatch protocol. Reservations are not launches; "
+                    "reconcile retained native state before dispatch and never rerun the roster."}
 
 
 def inspect(setup):

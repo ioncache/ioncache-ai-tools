@@ -9,6 +9,7 @@ import sys
 import review_assembly
 import review_assignments as records
 import review_dispatch
+import review_inputs
 import review_ledger as storage
 import review_run
 import review_setup
@@ -32,6 +33,9 @@ def startup(runtime):
         ("Checks", options.get("effective_checks", options.get("checks", "unavailable"))),
         ("Run details", "enabled" if options.get("run_details") else "disabled"),
     ]
+    definition = review_inputs.reference(runtime.private, runtime.plan)
+    if definition is not None:
+        rows.append(("Input definition", definition["identity"]))
     lines = ["# Review started", "", "| Field | Value |", "| --- | --- |"]
     for label, value in rows:
         cell = " ".join(str(value).splitlines()).replace("\\", "\\\\").replace("|", "\\|")
@@ -50,12 +54,14 @@ def document(runtime):
     handback_path = evidence["assembly"]["path"]
     handback = review_setup.read(handback_path)
     options = runtime.plan["request"]["review_options"]
+    definition = review_inputs.reference(runtime.private, runtime.plan)
     timing = review_timing.project(review_run.timing_document(state), finalization_verified=True)
     timing["enabled"] = bool(runtime.config["timing_enabled"] and
                              options["configuration"].get("timing_enabled", True))
     return records.seal({
         "schema": 1, "run": state["run"], "outcome": evidence["outcome"],
         "request": runtime.plan["request"], "selection": runtime.manifest["selection"],
+        "input_definition": definition,
         "required_categories": runtime.plan["required"],
         "deferred_categories": runtime.manifest["deferred_categories"],
         "limitations": list(dict.fromkeys([*runtime.manifest["limitations"], *state["limitations"]])),
@@ -65,7 +71,7 @@ def document(runtime):
                              options["configuration"].get("known_issues_enabled", True)),
         "artifacts": {"manifest": str(runtime.manifest_path), "plan": runtime.manifest["plan"],
                       "handback": handback_path, "checks": evidence["checks"]["path"],
-                      "timing": runtime.log},
+                      "timing": runtime.log, **({"input_bundle": definition["path"]} if definition else {})},
     })
 
 
@@ -78,8 +84,10 @@ def render(value):
              f"Objective: {request['objective']}",
              "Files: " + (", ".join(request["files"]) or "none"),
              "Required categories: " + (", ".join(value["required_categories"]) or "none"),
-             "Deferred categories: " + (", ".join(value["deferred_categories"]) or "none"),
-             "", "## Findings", ""]
+             "Deferred categories: " + (", ".join(value["deferred_categories"]) or "none")]
+    if value.get("input_definition"):
+        lines.append("Input definition: " + value["input_definition"]["identity"])
+    lines += ["", "## Findings", ""]
     handback = value["handback"]
     if isinstance(handback.get("merge"), dict) and "assembly" in handback["merge"]:
         lines.append(review_assembly.render(

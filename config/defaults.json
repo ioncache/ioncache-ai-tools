@@ -46,6 +46,7 @@
     "review-research-cache": true,
     "review-run-log": true,
     "review-setup": true,
+    "review-input-reuse": true,
     "review-dispatch": true,
     "review-comparison": true,
     "review-canonical-output": true,

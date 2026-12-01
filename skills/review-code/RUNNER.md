@@ -46,10 +46,13 @@ arguments across comparable runs. Native defaults can still resolve differently.
 
 ## Execution and access
 
-Complete SETUP.md readiness first. CLI installation or a successful text-only probe
-does not prove source access, private output access, instruction isolation or
-cancellation. Verify those for the actual host, configuration and source before
-review. Never use a runner to bypass a missing native capability or permission.
+SETUP.md's entry owns route selection. It checks executable/version and required
+flags before launching. Installation and help output do not prove source access,
+private output access, instruction isolation or cancellation. The actual work
+retains those native observations; failures remain failures and preserve partial
+evidence. Do not require a separate diagnostic model before ordinary authorized
+reviews or fall back merely because readiness is described as unverified.
+Never use a runner to bypass a native denial or missing permission.
 
 Claude and Copilot expose a bounded file/read/shell/web tool set without worker
 launch tools. Source file edits are denied; private report writes and generated
