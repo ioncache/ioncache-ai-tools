@@ -202,6 +202,18 @@ def review_requests(assignment, requests):
     return copy.deepcopy(requests)
 
 
+def check_dispatch_budget(assignment, requests, calls):
+    fresh = [item for item in requests if item["result_file"] not in assignment["review_dispatch"]["reservations"]]
+    recovery_count = sum(item["role"] == "reviewer" and bool(item.get("packet", {}).get("coverage_recovery"))
+                         for item in requests)
+    remaining = recovery_count + 4 if recovery_count else 1
+    plan.require(calls + len(fresh) + remaining <= assignment["limits"]["review_dispatches"],
+                 "Review dispatch allowance cannot cover the requested leaves and " +
+                 ("independent coverage assessment, merge and owner handbacks; retain originals, "
+                  "consolidate within remaining capacity and report incomplete" if recovery_count else
+                  "owner handback"))
+
+
 def selection(assignment, role):
     policy = assignment["model_selection"]
     options = policy["review_options"]
@@ -235,6 +247,9 @@ def instructions(assignment, request, executor):
             "completion is the handoff notification. " +
             assignments.continuation_instructions() +
             "If progress_file is supplied, its private checkpoint is also an allowed output. "
+            "With source_batches_enabled, the helper may also write your own bounded source pages; "
+            "use prepare-reads, then separate parallel native reads of those exact paths, acknowledging "
+            "only fully received and inspected receipts. Serialize checkpoint/helper writes. "
             f"Use {executor}/scripts/review_work.py with the coordinator-written packet at "
             f"{request['result_file']}.packet.json; never inspect sibling jobs. "
             "Use --input - for checkpoint/report JSON on stdin. Complete the native check-report "
@@ -369,11 +384,7 @@ def validate(assignment, job, report):
         if report["outcome"] == "dispatch":
             plan.require(report["result_file"] == "", "Dispatch owner result_file must be empty")
             review_requests(assignment, report["requests"])
-            fresh = [item for item in report["requests"]
-                     if item["result_file"] not in assignment["review_dispatch"]["reservations"]]
-            plan.require(assignment["review_dispatch"]["calls"] + len(fresh) <
-                         assignment["limits"]["review_dispatches"],
-                         "Review dispatch allowance cannot cover the requested leaves and owner handback")
+            check_dispatch_budget(assignment, report["requests"], assignment["review_dispatch"]["calls"])
         else:
             plan.require(report["requests"] == [] and report["result_file"] == assignment["result_file"],
                          "Owner completion must reference the assigned development report with no requests")

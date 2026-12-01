@@ -28,8 +28,9 @@ def read_json(path):
     return decode(content)
 
 
-def write_json(path, value):
-    content = json.dumps(value, ensure_ascii=True, allow_nan=False, indent=2).encode() + b"\n"
+def write_json(path, value, *, encoder=None):
+    content = (encoder(value) if encoder else
+               json.dumps(value, ensure_ascii=True, allow_nan=False, indent=2).encode() + b"\n")
     require(len(content) <= MAX_BYTES, "Progress output exceeds the size limit")
     temporary = None
     try:
@@ -189,6 +190,8 @@ def status(packet):
     pending, read_log, unavailable = {}, [], {}
     claims = value.get("claim_sources", [])
     names = dict.fromkeys([*packet.get("scope_files", []), *value.get("callers", []), *value["reads"],
+                          *(path for gap in packet.get("coverage_recovery", {}).get("gaps", [])
+                            for path in gap["files"]),
                           *(path for row in claims for path in row["paths"])])
     for name in names:
         row = value["reads"].get(name)
@@ -243,6 +246,18 @@ def batch_encode(value):
     return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode() + b"\n"
 
 
+def page_encode(value):
+    value = copy.deepcopy(value)
+    for row in value["files"]:
+        content = row.pop("text")
+        row["text_fragments"] = [line[start:start + 128] for line in content.splitlines(keepends=True)
+                                 for start in range(0, len(line), 128)]
+    content = json.dumps(value, ensure_ascii=True, indent=1, allow_nan=False).encode() + b"\n"
+    require(all(len(line) <= 1800 for line in content.splitlines()),
+            "Source page metadata exceeds the line limit; use bounded native reads")
+    return content
+
+
 def batch_entry(packet, row):
     if isinstance(row, str):
         row = {"path": row}
@@ -251,8 +266,16 @@ def batch_entry(packet, row):
     name = text(row["path"], "Source path")
     path = Path(name)
     resolved = (Path(packet["root"]) / path).resolve()
-    owned = {(Path(packet["root"]) / Path(item)).resolve() for item in packet["scope_files"]}
-    private = Path(packet["result_file"]).parent.resolve()
+    allowed = set(packet["scope_files"])
+    allowed.update(name for gap in packet.get("coverage_recovery", {}).get("gaps", []) for name in gap["files"]
+                   if name in packet["candidate_files"])
+    owned = {(Path(packet["root"]) / Path(item)).resolve() for item in allowed}
+    directory = packet.get("research", {}).get("directory")
+    require(isinstance(directory, str) and Path(directory).is_absolute(),
+            "Frozen private source boundary unavailable; use native source reads and checkpoint")
+    private = Path(directory).parent.resolve()
+    require(Path(packet["result_file"]).resolve().is_relative_to(private),
+            "Result differs from the frozen private boundary; use native source reads and checkpoint")
     require(resolved in owned or not resolved.is_relative_to(private),
             "Read reviewed source, not a worker's private reports, drafts or notes")
     require(not resolved.name.endswith(".progress.json"), "Use status for your own checkpoint, never source reads")
@@ -267,7 +290,7 @@ def batch_entry(packet, row):
     return name, lines, start, end, {"sha256": hashlib.sha256(content).hexdigest(), "lines": len(lines)}
 
 
-def fitted_entry(packet, name, lines, start, end, observed, result, budget):
+def fitted_entry(packet, name, lines, start, end, observed, result, budget, *, encode=batch_encode):
     lower, upper, best = start if lines else 0, end, None
     while lower <= upper:
         finish = (lower + upper) // 2
@@ -276,14 +299,14 @@ def fitted_entry(packet, name, lines, start, end, observed, result, budget):
         item = {"path": name, "start": start, "end": finish, **observed,
                 "text": "".join(lines[start - 1:finish]) if lines else "",
                 "receipt": receipt["identity"]}
-        if len(batch_encode({**result, "files": [*result["files"], item]})) <= budget:
+        if len(encode({**result, "files": [*result["files"], item]})) <= budget:
             best, lower = item, finish + 1
         else:
             upper = finish - 1
     return best
 
 
-def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES):
+def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES, page_format=False):
     verify_identity(packet)
     if not packet.get("progress_file") or not packet.get("source_batches_enabled", False) or not review_options.read_configuration(
             "review-code", packet["root"])["source_batches_enabled"]:
@@ -297,6 +320,7 @@ def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES):
     if request.get("acknowledgements") or request.get("update"):
         acknowledge(packet, request.get("acknowledgements", []), request.get("update"))
     value = load(packet)
+    encode = page_encode if page_format else batch_encode
     result = {"enabled": True, "packet_identity": packet["identity"], "files": [], "unavailable": [],
               "next": None, "coverage_credited": False}
     delivered = value.setdefault("source_deliveries", {})
@@ -305,10 +329,10 @@ def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES):
         try:
             name, lines, start, end, observed = batch_entry(packet, row)
             result["next"]["start"] = end + 1
-            item = fitted_entry(packet, name, lines, start, end, observed, result, max_bytes - 64)
+            item = fitted_entry(packet, name, lines, start, end, observed, result, max_bytes - 64, encode=encode)
             if item is None and (result["files"] or result["unavailable"]):
                 empty = {**result, "files": [], "unavailable": []}
-                if fitted_entry(packet, name, lines, start, start, observed, empty, max_bytes - 64):
+                if fitted_entry(packet, name, lines, start, start, observed, empty, max_bytes - 64, encode=encode):
                     result["next"]["start"] = start
                     break
             require(item is not None, "One source line exceeds this output limit; use a larger batch or native reads")
@@ -318,7 +342,7 @@ def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES):
             while len(batch_encode(detail)) > 512:
                 detail = detail[:len(detail) // 2]
             problem = {"index": index, "error": detail, "detail_truncated": detail != str(error)}
-            if len(batch_encode({**result, "unavailable": [*result["unavailable"], problem]})) > max_bytes - 64:
+            if len(encode({**result, "unavailable": [*result["unavailable"], problem]})) > max_bytes - 64:
                 break
             result["unavailable"].append(problem)
             continue
@@ -330,13 +354,48 @@ def read_batch(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES):
             break
     else:
         result["next"] = None
-    content = batch_encode(result)
+    content = encode(result)
     require(len(content) <= max_bytes, "Batch metadata exceeds output limit; request fewer paths")
     metrics = value.setdefault("source_batch_metrics", {})
     for key, amount in (("calls", 1), ("output_bytes", len(content)), ("receipts_issued", len(result["files"]))):
         metrics[key] = metrics.get(key, 0) + amount
     write_json(paths(packet)[0], seal({key: row for key, row in value.items() if key != "identity"}))
     return result
+
+
+def prepare_reads(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES, max_batches=4):
+    require(type(max_batches) is int and 1 <= max_batches <= 8, "Prepare between 1 and 8 source pages")
+    remaining = copy.deepcopy(request)
+    pages, offset, cursor = [], 0, None
+    for _ in range(max_batches):
+        batch = read_batch(packet, remaining, max_bytes=max_bytes, page_format=True)
+        if not batch["enabled"]:
+            return batch
+        directory = Path(str(paths(packet)[0]) + ".sources")
+        require(not directory.is_symlink(), "Source page directory cannot be a symlink; use native reads")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        content = page_encode(batch)
+        page = directory / (hashlib.sha256(content).hexdigest() + ".json")
+        if page.exists():
+            with os.fdopen(regular_fd(page, os.O_RDONLY), "rb") as stream:
+                retained = stream.read(max_bytes + 1)
+            require(retained == content,
+                    "Retained source page changed; preserve evidence and use native reads")
+        else:
+            write_json(page, batch, encoder=page_encode)
+        pages.append({"path": str(page), "bytes": len(content)})
+        cursor = batch["next"]
+        if cursor is None:
+            break
+        offset += cursor["index"]
+        files = remaining["files"][cursor["index"]:]
+        if cursor["start"] is not None:
+            files[0] = ({"path": files[0]} if isinstance(files[0], str) else files[0]) | {
+                "start": cursor["start"]}
+        remaining = {"files": files}
+    return {"enabled": True, "packet_identity": packet["identity"], "batches": pages,
+            "next": None if cursor is None else {"index": offset, "start": cursor["start"]},
+            "coverage_credited": False}
 
 
 def write_report(packet, draft):
@@ -372,11 +431,12 @@ def write_report(packet, draft):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("status", "checkpoint", "report", "read"))
+    parser.add_argument("command", choices=("status", "checkpoint", "report", "read", "prepare-reads"))
     parser.add_argument("packet", type=Path)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--details", action="store_true", help="Print full state after writes; status always does")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_BATCH_BYTES, help="Encoded source-batch output limit")
+    parser.add_argument("--max-batches", type=int, default=4, help="Source pages per preparation, from 1 through 8")
     args = parser.parse_args(argv)
     try:
         packet = read_json(args.packet)
@@ -394,11 +454,13 @@ def main(argv=None):
                 update = read_json(args.input)
             if args.command == "read":
                 value = read_batch(packet, update, max_bytes=args.max_bytes)
+            elif args.command == "prepare-reads":
+                value = prepare_reads(packet, update, max_bytes=args.max_bytes, max_batches=args.max_batches)
             else:
                 value = (checkpoint if args.command == "checkpoint" else write_report)(packet, update)
         exit_code = int(args.command == "report" and
                         (value["outcome"] != "complete" or value["coverage"]["isolation"] == "contaminated"))
-        if args.command not in ("status", "read") and not args.details:
+        if args.command not in ("status", "read", "prepare-reads") and not args.details:
             value = {"packet_identity": packet["identity"], "result_file": packet["result_file"],
                      "progress_file": packet["progress_file"],
                      "read_count": sum(row["how"] == "whole" for row in

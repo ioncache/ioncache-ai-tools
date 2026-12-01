@@ -64,6 +64,8 @@ def verify_plan(plan):
             plan.get("decision_contract", 0) in (0, 1), "Unsupported report-decision contract")
     execution = plan.get("execution_contract", 0)
     require(type(execution) is int and execution in (0, 1), "Unsupported execution contract")
+    require(type(plan.get("coverage_contract", 0)) is int and plan.get("coverage_contract", 0) in (0, 1),
+            "Unsupported coverage recovery contract")
     require(isinstance(plan.get("phase_id"), str) and
             re.fullmatch(r"[0-9a-f]{32}", plan["phase_id"]), "Invalid phase identity")
     resources = plan.get("policy_resources")
@@ -78,6 +80,9 @@ def verify_plan(plan):
         content = text(value.get("content"), "Frozen resource content")
         require(value.get("identity") == digest(content), "Frozen instruction resource identity mismatch")
     for category, packet in plan["packets"].items():
+        if plan.get("coverage_contract", 0) == 1:
+            require(packet.get("coverage_recovery_enabled") is True,
+                    "Packet differs from the frozen coverage recovery contract")
         require(packet["instruction_set"] == instruction_set(plan["registry"][category], resources),
                 "Packet differs from frozen instruction resources")
         if read_contract >= 1:
@@ -344,6 +349,8 @@ def progress_file(request, filename):
 
 
 def prepare(request, previous=None):
+    import review_coverage
+
     require(isinstance(request, dict), "Request must be an object")
     request = copy.deepcopy(request)
     required = {"objective", "kind", "target", "base", "snapshot", "root", "files",
@@ -397,6 +404,10 @@ def prepare(request, previous=None):
     decision_contract = previous.get("decision_contract", 0) if previous is not None else int(
         assessment_decisions_enabled(request))
     execution_contract = previous.get("execution_contract", 0) if previous is not None else 1
+    coverage_contract = previous.get("coverage_contract", 0) if previous is not None else int(
+        review_coverage.enabled(request))
+    require(previous is None or review_coverage.enabled(request) ==
+            review_coverage.enabled(previous["request"]), "Changed coverage recovery requires a new phase")
     applicability = technical_applicability(request, registry)
     required_categories = []
     for key in enabled_categories(request, registry):
@@ -422,6 +433,7 @@ def prepare(request, previous=None):
                 key, {"history": [], "settled_decisions": []}),
             "checks": checks,
             "boundary_traces_required": read_contract >= 1 and key == "integration",
+            **({"coverage_recovery_enabled": True} if coverage_contract else {}),
             **({"claim_sources_required": claim_sources_enabled(request)} if read_contract >= 2 else {}),
             "premises": request.get("premises", []),
             "research": {
@@ -436,13 +448,15 @@ def prepare(request, previous=None):
                  "assessment_contract": assessment_contract,
                  "decision_contract": decision_contract,
                  "execution_contract": execution_contract,
+                 **({"coverage_contract": coverage_contract} if previous is None or
+                    "coverage_contract" in previous else {}),
                  "policy_resources": resources,
                  "request": request, "registry": registry,
                  "technical_applicability": applicability, "packets": packets,
                  "required": required_categories, "replacement_rounds": rounds})
 
 
-def derive_packet(plan, category, assignment, filename, files=None, *, archived=False):
+def derive_packet(plan, category, assignment, filename, files=None, *, archived=False, recovery=None):
     verify_plan(plan)
     require(category in plan["packets"] and (archived or category in plan["required"]),
             "Category is not required by this phase plan")
@@ -455,7 +469,15 @@ def derive_packet(plan, category, assignment, filename, files=None, *, archived=
                                   if value["progress_file"] is not None else None)
     value["scope_files"] = value["candidate_files"] if files is None else strings(files, "Shard files")
     require(set(value["scope_files"]) <= set(value["candidate_files"]), "Shard widens candidate scope")
-    require(bool(value["scope_files"]) or not value["candidate_files"], "An empty shard cannot skip work")
+    if recovery is not None:
+        import review_coverage
+
+        require(plan.get("coverage_contract", 0) == 1, "Coverage recovery is disabled for this frozen phase")
+        review_coverage.validate(recovery)
+        require(value["scope_files"] == [], "Coverage supplements own named missing source work, not a new shard")
+        value["coverage_recovery"] = copy.deepcopy(recovery)
+    require(recovery is not None or bool(value["scope_files"]) or not value["candidate_files"],
+            "An empty shard cannot skip work")
     return seal(value)
 
 
@@ -464,7 +486,7 @@ def verify_packet(plan, packet):
     category = packet["review_type"]
     require(category in plan["packets"], "Packet category is not required or registered")
     expected = derive_packet(plan, category, packet["assignment"], packet["result_file"],
-                             packet["scope_files"], archived=True)
+                             packet["scope_files"], archived=True, recovery=packet.get("coverage_recovery"))
     require(packet == expected, "Packet changed frozen instructions, constraints or scope")
 
 
@@ -629,7 +651,13 @@ def checked_reads(packet, result, *, complete):
     callers = strings(coverage.get("caller_files", []), "Supporting caller files")
     required = list(dict.fromkeys([
         *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete),
-        *claim_reads(packet, result, complete=complete)]))
+        *claim_reads(packet, result, complete=complete),
+        *(path for gap in packet.get("coverage_recovery", {}).get("gaps", []) for path in gap["files"])]))
+    if packet.get("coverage_recovery"):
+        expected = {gap["id"] for gap in packet["coverage_recovery"]["gaps"]}
+        resolved = strings(coverage.get("resolved_gaps", []), "Resolved coverage gaps")
+        require(set(resolved) <= expected and (not complete or set(resolved) == expected),
+                "Complete the named coverage gaps or retain a partial supplement")
     records = coverage.get("read_log")
     require(isinstance(records, list), "coverage.read_log needs one record per owned file")
     reads = {}
@@ -741,7 +769,13 @@ def attempt_index(plan, records, errors, assessments):
             attempt = checked_attempt(plan, record)
             key, packet, worker = attempt["id"], attempt["packet"], attempt["worker"]
             category, number = packet["review_type"], attempt["round"]
-            partition = (category, number, tuple(sorted(packet["scope_files"])))
+            recovery = packet.get("coverage_recovery")
+            if recovery:
+                from review_coverage import check_attempt
+
+                check_attempt(attempt, indexed)
+            partition = ((category, number, "coverage", recovery["attempt"]) if recovery else
+                         (category, number, tuple(sorted(packet["scope_files"]))))
             require(key not in indexed, "Duplicate attempt ID")
             require(packet["assignment"] not in assignments, "Assignment reused for another attempt")
             reused_worker = worker is not None and worker in workers
@@ -749,8 +783,9 @@ def attempt_index(plan, records, errors, assessments):
             require(partition not in partitions, "Renaming an identical attempt cannot reset allowance")
             require(not owned.get((category, number), set()).intersection(packet["scope_files"]),
                     "Repeated owned files require another replacement round, not renamed shards")
-            require(number >= rounds.get(category, 0), "Category replacement round was reset")
-            require(number <= rounds.get(category, -1) + 1, "Missing earlier attempt history")
+            if not recovery:
+                require(number >= rounds.get(category, 0), "Category replacement round was reset")
+                require(number <= rounds.get(category, -1) + 1, "Missing earlier attempt history")
             indexed[key] = dict(attempt, result_error=None, isolation_assessment=None,
                                 normalized_result=attempt["result"], format_changes=[])
             if worker is not None:
@@ -759,9 +794,11 @@ def attempt_index(plan, records, errors, assessments):
             assignments.add(packet["assignment"])
             partitions.add(partition)
             owned.setdefault((category, number), set()).update(packet["scope_files"])
-            rounds[category] = number
+            if not recovery:
+                rounds[category] = number
             try:
-                startup_retry(plan, attempt, indexed)
+                if not recovery:
+                    startup_retry(plan, attempt, indexed)
                 normalized, changes = repair_result(attempt)
                 indexed[key].update(normalized_result=normalized, format_changes=changes)
                 require(not reused_worker, "Observed worker context reused")
@@ -804,7 +841,8 @@ def active_coverage(plan, active, indexed, errors, limitations):
                               "or report the collection failure")
                 complete = False
                 continue
-            if result["outcome"] != "complete" and assessment is None:
+            if result["outcome"] != "complete" and assessment is None and not attempt["packet"].get(
+                    "coverage_recovery"):
                 errors.append(f"Active attempt {key}: reported {result['outcome']} work; "
                               "inspect the preserved coverage and limitations")
                 limitations.extend(result["limitations"])
@@ -1007,6 +1045,14 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "The caller binds identities and expands decisions through bind-assessment. Native development "
             "jobs additionally require outcome and a meaningful summary. Coverage and candidate validity "
             "are separate; do not infer missing reads or repeat discovery.")
+    if role == "report-adjudicator" and plan.get("coverage_contract", 0) == 1:
+        contracts[role] += (
+            " If coverage is incomplete and all remaining gaps are bounded source investigations, "
+            "include coverage_gaps: a list of {id, description, files}, enumerating ALL missing work. "
+            "Use concrete source paths and a precise missing trace, not another full review. Otherwise "
+            "omit coverage_gaps or return []; the limitation remains explicit. Complete coverage requires "
+            "no open gaps. For a coverage supplement, judge only its named gaps and new candidates; "
+            "do not re-assess the original findings or repeat completed discovery.")
     request = plan["request"]
     return seal({
         **{key: request[key] for key in ("root", "base", "snapshot", "objective", "constraints")},
@@ -1047,9 +1093,19 @@ def execution_instructions(role="category-reviewer"):
         "result_check_helper": str(Path(__file__).resolve()),
         "commands": "When progress_file is provided, use progress_helper status/checkpoint/report "
                     "with this packet and --input JSON. "
-                    "When source_batches_enabled is true, use progress_helper read --input JSON for bounded "
-                    "file batches, acknowledge only fully received and inspected receipts on the next read "
+                    "When source_batches_enabled is true, prefer progress_helper prepare-reads --input JSON "
+                    "to prepare four bounded source pages, then read the returned batch paths with separate "
+                    "parallel native file-read calls. Do not combine their output into one tool response. "
+                    "Preparation is not a read receipt. Acknowledge only fully received and inspected "
+                    "receipts on the next prepare-reads/read "
                     "or final report, and combine checkpoint updates. Never credit truncated output. "
+                    "Use the preparation's next cursor against your original files list, not each page's cursor. "
+                    "Use read for a single page or native reads if the host cannot read pages separately. "
+                    "Serialize helper writes to your checkpoint; only the native page reads run in parallel. "
+                    "If coverage_recovery is present, complete only its named missing source investigations "
+                    "using this same category's instructions. Do not repeat the original review. Read all "
+                    "gap files and necessary callers; preserve new candidates. Record completed gap IDs in "
+                    "coverage.resolved_gaps; report partial if any gap remains. "
                     "Run result_check_helper check-result with this packet and final result.",
     }
     if role != "category-reviewer":
@@ -1109,6 +1165,12 @@ def main():
     packet_parser.add_argument("--assignment", required=True)
     packet_parser.add_argument("--result-file", required=True)
     packet_parser.add_argument("--file", action="append")
+    recovery_parser = commands.add_parser("coverage-packet")
+    recovery_parser.add_argument("plan")
+    recovery_parser.add_argument("attempt")
+    recovery_parser.add_argument("assessment")
+    recovery_parser.add_argument("--assignment", required=True)
+    recovery_parser.add_argument("--result-file", required=True)
     check_parser = commands.add_parser("check")
     check_parser.add_argument("plan")
     check_parser.add_argument("handoff")
@@ -1145,6 +1207,11 @@ def main():
         elif args.command == "packet":
             value = derive_packet(read_json(args.plan), args.category, args.assignment,
                                   args.result_file, args.file)
+        elif args.command == "coverage-packet":
+            import review_coverage
+
+            value = review_coverage.packet(read_json(args.plan), read_json(args.attempt),
+                                           read_json(args.assessment), args.assignment, args.result_file)
         elif args.command == "check-report":
             value = check_report(read_json(args.plan), read_json(args.attempt))
         elif args.command == "check-result":

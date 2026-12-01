@@ -263,6 +263,19 @@ assesses one original report; a Finding validator checks an optional specific
 claim; the Merge adjudicator reconciles completed assessments.
 Report assembler and Timing renderer are code, not agents.
 
+For an otherwise-complete report with an actionable coverage gap, use
+review-code/PACKETS.md's `coverage-packet` helper and frozen coverage contract.
+Request one same-category reviewer through the normal owner/leaf protocol,
+then a separate adjudicator for its result. Both leaves and owner continuations
+consume the existing approved dispatch allowance. Reserve enough capacity for
+assessment and final merge first; a rejected request leaves the original
+reports available for incomplete consolidation. Keep the original and supplement
+active, with both assessments. Never rewrite a collected report, treat recovery
+as a free retry, or recursively supplement the supplement.
+Unknown/non-actionable gaps and exhausted recovery remain incomplete and cannot
+establish development acceptance. The shared final checker verifies resolutions
+against the original report and assessment identities.
+
 Every native adjudicator file needs `outcome` (`complete`, `partial`, `failed`
 or `blocked`) and a meaningful nonempty `summary`. A Report adjudicator also
 returns `coverage`, `evidence` and the frozen packet's `decisions` or full

@@ -27,6 +27,69 @@ class Runner:
         self.directory = storage.safe_path(self.runtime.private, "runner")
         self.config_path = storage.safe_path(self.directory, "configuration.json")
         self.children = {}
+        self.last_progress = None
+        self.last_progress_at = None
+        self.last_progress_log = None
+
+    def progress_snapshot(self, state=None):
+        state = review_run.load(self.runtime.log) if state is None else state
+        jobs = {review_setup.read(path / "job.json")["assignment"] for path in self.jobs()}
+        workers = [
+            {"assignment": key, "role": row["role"], "category": row["category"],
+             "worker": row["worker"],
+             "coverage_for": row.get("coverage_recovery", {}).get("attempt"),
+             "status": "launching" if row["status"] == "reserved" and key in jobs else row["status"],
+             "result": row["result"]["outcome"] if row["result"] else None}
+            for key, row in state["assignments"].items()]
+        end = state["closed"]["at"] if state["closed"] is not None else review_run.now()
+        elapsed = review_run.instant(end) - review_run.instant(state["started"]["at"])
+        return {"elapsed_seconds": max(0, int(elapsed)), "workers": workers,
+                "closed": state["closed"],
+                "evidence_limit": "Native lifecycle observations, not proof of complete review coverage."}
+
+    def emit_progress(self, state=None):
+        frozen = self.runtime.plan["request"]["review_options"]["configuration"]
+        if sys.stderr is None or not self.runtime.config.get("live_progress_enabled", False) or not frozen.get(
+                "live_progress_enabled", False):
+            return
+        now = time.monotonic()
+        try:
+            log_version = Path(self.runtime.log).stat().st_mtime_ns
+            if self.last_progress_log == log_version and self.last_progress_at is not None and (
+                    now - self.last_progress_at < 30):
+                return
+            snapshot = self.progress_snapshot(state)
+            self.last_progress_log = log_version
+            signature = records.digest({"workers": snapshot["workers"], "closed": snapshot["closed"]})
+            if signature == self.last_progress and self.last_progress_at is not None and (
+                    now - self.last_progress_at < 30):
+                return
+            workers = snapshot["workers"]
+            active = [row for row in workers if row["status"] in ("registered", "launching")]
+            finished = sum(row["status"] in review_run.TERMINAL for row in workers)
+            failed = [row["assignment"] for row in workers if row["status"] in ("failed", "cancelled")]
+            incomplete = [row["assignment"] for row in workers if row["result"] == "incomplete"]
+            elapsed = snapshot["elapsed_seconds"]
+            message = (f"[review {elapsed // 60:02d}:{elapsed % 60:02d}] Native CLI workers: "
+                       f"{len(active)} active, {finished}/{len(workers)} terminal, "
+                       f"{sum(row['status'] == 'reserved' for row in workers)} queued")
+            if active:
+                message += "; " + ", ".join(
+                    f"{row['role']}:{row['category'] or row['assignment']} ({row['status']})" +
+                    (f" supplement for {row['coverage_for']}" if row["coverage_for"] else "") for row in active)
+            if failed:
+                message += "; failed/cancelled: " + ", ".join(failed)
+            if incomplete:
+                message += "; incomplete results: " + ", ".join(incomplete)
+            print(message, file=sys.stderr, flush=True)
+            self.last_progress, self.last_progress_at = signature, now
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            if self.last_progress != "unavailable":
+                try:
+                    print(f"[review] Progress unavailable: {error}; native work continues.", file=sys.stderr, flush=True)
+                except (OSError, ValueError):
+                    pass
+            self.last_progress, self.last_progress_at = "unavailable", now
 
     def configuration(self, host=None, allow=(), concurrency=None, plugin_dir=None):
         if self.config_path.exists():
@@ -289,6 +352,7 @@ class Runner:
         while True:
             if (self.directory / "publication.json").exists():
                 if self.publication(None, configuration, facts):
+                    self.emit_progress()
                     time.sleep(0.1)
                     continue
                 final = review_setup.read(self.directory / "publication.json")["final"]
@@ -342,6 +406,7 @@ class Runner:
                         break
                     self.launch(action, configuration)
                     running.append(self.job_directory(key))
+            self.emit_progress(state)
             if not running:
                 if not cancelled and self.publication(result, configuration, facts):
                     continue
@@ -362,7 +427,7 @@ def main(argv=None):
         runner = Runner(args.manifest)
         if args.command == "inspect":
             print(json.dumps({"jobs": [str(path) for path in runner.jobs()],
-                              "closed": runner.runtime.state["closed"]}, indent=2))
+                              **runner.progress_snapshot()}, indent=2))
             return 0
         if args.command == "cancel":
             runner.stop()

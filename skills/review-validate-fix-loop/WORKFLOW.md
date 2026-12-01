@@ -222,6 +222,12 @@ Recheck saved assignment and instruction-set identities too. Do not adopt
 bundled-worker or inline-review coverage from an older plan as independent;
 report the remaining coverage gap without rediscovery. Never relabel the old
 worker as several reviewers or use reconciliation to repeat the same roster.
+For a current phase's otherwise-complete single-category report, follow
+review-code/PACKETS.md's bounded coverage completion when enabled and within
+remaining dispatch capacity. Keep the original and supplement history. This
+does not repair bundled-worker or inline-review coverage, refund a round, or
+permit another full discovery pass. Unresolved gaps still require an incomplete
+outcome rather than a `review_done` or `fixes_reviewed` event.
 Put the merged request in the `resume` reason, or the next phase event's
 reason/evidence when continuing a running run. Never replace saved role choices
 with the parser's omitted-option defaults.

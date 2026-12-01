@@ -1763,6 +1763,53 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual(recovered["reports"][1:], state["reports"][1:])
         self.assertEqual(set(assignments.check(plan, revised, recovered)["replacement_rounds_used"].values()), {0})
 
+    def test_parent_bound_supplement_and_sibling_startup_retry_preserve_rounds_and_merge(self):
+        import review_coverage
+
+        self.request["review_options"]["configuration"].update(
+            incremental_adjudication_enabled=True, report_assembly_enabled=True,
+            partial_consolidation_enabled=True, coverage_recovery_enabled=True)
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        others = [row for row in handoff["attempts"] if row["packet"]["review_type"] != "security"]
+        parent = self.attempt(self.packet(plan, "security-a", ["producer.py"]))
+        failed = self.attempt(self.packet(plan, "security-b", ["consumer.py"]))
+        self.startup_failure(failed)
+        retry = self.attempt(self.packet(plan, "security-b-retry", ["consumer.py"]), number=1)
+        assessment = self.report_assessment(parent)
+        assessment.update(coverage="incomplete", coverage_gaps=[
+            {"id": "producer", "description": "Trace the producer's boundary.", "files": ["producer.py"]}])
+        supplement = self.attempt(review_coverage.packet(
+            plan, parent, assessment, "security-a-coverage", str(self.scratch / "coverage.json")))
+        supplement["result"]["coverage"].update(
+            resolved_gaps=["producer"], read_log=copy.deepcopy(parent["result"]["coverage"]["read_log"]))
+        handoff["active"]["security"] = [parent["id"], retry["id"], supplement["id"]]
+        reports = [self.report_assessment(row) for row in [*others, retry, supplement]] + [assessment]
+        handoff["other_workers"] = [{"role": "adjudicator", "worker": row["worker"]} for row in reports]
+        handoff["other_workers"].append({"role": "adjudicator", "worker": "merge-worker"})
+        for last in ([retry, supplement], [supplement, retry]):
+            with self.subTest(order=[row["id"] for row in last]):
+                handoff["attempts"] = [*others, parent, failed, *last]
+                state = {"reports": reports, "merge": None}
+                progress = review_progress.progress(plan, handoff, state)
+                self.assertTrue(progress["merge_ready"], progress)
+                self.assertTrue(progress["coverage_complete"], progress)
+                manifest = review_assembly.prepare(plan, handoff, reports)
+                judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": "merge-worker",
+                            "outcome": "complete", "summary": "All retained source work reconciled",
+                            "evidence": ["Offline assessment and merge"], "decisions": []}
+                state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+                checked = assignments.check(plan, handoff, state)
+                self.assertTrue(checked["structurally_complete"], checked)
+                self.assertEqual(checked["replacement_rounds_used"]["security"], 1)
+                duplicate = self.attempt(review_coverage.packet(
+                    plan, parent, assessment, "second-coverage", str(self.scratch / "second-coverage.json")))
+                changed = copy.deepcopy(handoff)
+                changed["attempts"].append(duplicate)
+                self.assertFalse(assignments.check(plan, changed, state)["structurally_complete"])
+        self.assertIsNone(failed["result"])
+        self.assertEqual(assessment["coverage"], "incomplete")
+
     def test_incremental_validation_rejects_missing_candidates_and_reused_contexts(self):
         self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
         plan = assignments.prepare(self.request)

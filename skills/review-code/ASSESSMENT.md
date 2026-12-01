@@ -88,16 +88,27 @@ The source reviewer's identity is never your own identity.
 Return the compliance decision and evidence to the caller. The caller removes
 rejected attempts from the active map, without rewriting their original reports,
 only after representation errors have been repaired or explicitly diagnosed as
-unrecoverable. Missing or noncompliant work does not authorize fresh category
-reviewers. Retain precise incomplete coverage. Adjudicator source inspection and another
+unrecoverable. Missing or noncompliant work does not authorize replacement
+category reviews. Retain precise incomplete coverage. Adjudicator source inspection and another
 category's findings cannot replace the missing independent assignment.
+An otherwise-complete original report may receive PACKETS.md's separately
+bound coverage supplement when enabled. For bounded, actionable missing source
+work, return `coverage_gaps: [{id, description, files}]`, enumerating all gaps
+with concrete paths and the precise missing investigation. Omit it or use `[]`
+for non-actionable limitations; do not invent a task from vague uncertainty.
+Complete coverage cannot retain open gaps. The supplement uses the original
+category's rules in a fresh context and receives its own independent assessment.
+That assessment judges the named work and new candidates, not the original
+findings again. Neither assessment is rewritten to claim the original pass
+was complete; code records the bound resolution separately.
 Where partial consolidation is enabled, assess each original candidate despite
 a coverage gap. Mark coverage incomplete and settle each candidate as valid,
 invalid or uncertain on its own evidence; use pending only for unfinished
 candidate validation, not as a synonym for incomplete coverage. The merge may
 consolidate settled findings, but cannot repair or erase the gap. Additional
-validation is for a disputed finding, not a second audit confirming already
-documented missing discovery.
+claim validation is for a disputed finding, not a second audit confirming
+already documented missing discovery. Coverage completion uses the distinct
+same-category supplement above, not a finding validator.
 
 ## Decision-only report output
 

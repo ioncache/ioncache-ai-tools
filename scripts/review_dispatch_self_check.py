@@ -9,6 +9,7 @@ import sys
 import pytest
 
 import review_assignments
+import review_assembly
 import review_assessment
 import review_dispatch as dispatch
 import review_options
@@ -54,6 +55,9 @@ class Fixture:
     def report(self, assignment, *, candidate=None, partial=False):
         job = self.jobs[assignment]
         packet = review_setup.read(job["packet"])
+        files = list(dict.fromkeys([*packet["scope_files"],
+                                   *(path for gap in packet.get("coverage_recovery", {}).get("gaps", [])
+                                     for path in gap["files"])]))
         return {
             "assignment": assignment, "review_type": packet["review_type"], "worker": None,
             "packet_identity": packet["identity"], "instruction_set": packet["instruction_set"]["identity"],
@@ -62,9 +66,12 @@ class Fixture:
             "coverage": {
                 "files": packet["scope_files"], "isolation": "uncontaminated",
                 "read_log": [{"path": name, "how": "whole", "evidence": "Offline full-source receipt"}
-                             for name in packet["scope_files"]],
+                             for name in files],
+                **({"resolved_gaps": [] if partial else [
+                    gap["id"] for gap in packet["coverage_recovery"]["gaps"]]}
+                   if packet.get("coverage_recovery") else {}),
                 "claim_sources": [] if candidate is None else [{
-                    "key": candidate["key"], "paths": packet["scope_files"], "status": "complete",
+                    "key": candidate["key"], "paths": files, "status": "complete",
                     "reason": "Offline source-backed candidate fixture"}],
             },
             "candidates": [] if candidate is None else [candidate],
@@ -83,11 +90,13 @@ class Fixture:
         return next(action for action in result["actions"]
                     if action["action"] == "launch-native" and action["role"] == "report-adjudicator")
 
-    def finish_assessment(self, job, *, coverage="complete", assessments=None):
+    def finish_assessment(self, job, *, coverage="complete", assessments=None, gaps=None):
         assignment = job["assignment"]
         self.register(assignment)
         draft = {"coverage": coverage, "evidence": ["Offline independent assessment"],
                  "assessments": assessments or []}
+        if gaps is not None:
+            draft["coverage_gaps"] = gaps
         if review_setup.read(job["packet"]).get("decision_contract") == 1:
             draft["decisions"] = [decision(row) for row in draft.pop("assessments")]
         self.write(assignment, draft)
@@ -281,6 +290,217 @@ def test_assessed_coverage_gap_remains_incomplete_but_mergeable(review):
     assert not review_setup.read(final["checks"])["structurally_complete"]
 
 
+GAPS = [{"id": "producer-trace", "description": "Trace the source producer and its consuming contract.",
+         "files": ["app.txt"]}]
+
+
+def begin_recovery(review, candidate=None):
+    judge = review.finish_review("security-initial", candidate=candidate)
+    assessments = [] if candidate is None else [{
+        "key": candidate["key"], "validation": "valid", "severity": "High", "material": True,
+        "report_action": "Act", "disposition": "open", "priority_level": "P1",
+        "basis": "inferred", "introduced": True, "sensitive": False}]
+    result = review.finish_assessment(judge, coverage="incomplete", gaps=GAPS, assessments=assessments)
+    recovery = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+    assert not result["progress"]["merge_ready"]
+    return judge, recovery
+
+
+def test_missing_coverage_is_completed_and_independently_assessed_without_replacing_discovery(review):
+    judge, recovery = begin_recovery(review)
+    originals = {name: Path(review.jobs[name]["result_file"]).read_bytes()
+                 for name in ("security-initial", judge["assignment"])}
+    assert review_run.load(review.manifest["run_log"])["assignments"]["correctness-initial"]["status"] == "reserved"
+    packet = review_setup.read(recovery["packet"])
+    assert packet["scope_files"] == [] and packet["review_type"] == "security"
+    assert packet["coverage_recovery"]["gaps"] == GAPS
+    before = Path(review.manifest["run_log"]).read_bytes()
+    resumed = dispatch.operate(review.path)
+    assert Path(review.manifest["run_log"]).read_bytes() == before
+    assert next(row for row in resumed["actions"] if row.get("role") == "category-reviewer")["assignment"] == (
+        recovery["assignment"])
+    result = review.finish_assessment(review.finish_review("correctness-initial"))
+    assert result["merge_input"] is None
+    recovery_judge = review.finish_review(recovery["assignment"])
+    assert recovery_judge["assignment"] != judge["assignment"]
+    result = review.finish_assessment(recovery_judge)
+    assert result["progress"]["coverage_complete"], result
+    assert result["progress"]["coverage_resolutions"][0]["attempt"] == "security-initial"
+    result = review.finish_merge(result)
+    final = next(row for row in result["actions"] if row["action"] == "finalize")
+    assert final["outcome"] == "complete", result
+    assert len(review_setup.read(final["handback"])["attempts"]) == 3
+    for name, original in originals.items():
+        assert Path(review.jobs[name]["result_file"]).read_bytes() == original
+    assert review_run.load(review.manifest["run_log"])["verification"]["data"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("failure", ["partial", "failed", "cancelled"])
+def test_unresolved_supplement_is_bounded_and_still_delivers_the_original_findings(review, failure):
+    _, recovery = begin_recovery(review)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    if failure == "partial":
+        judge = review.finish_review(recovery["assignment"], partial=True)
+        result = review.finish_assessment(judge, coverage="incomplete", gaps=GAPS)
+    else:
+        review.register(recovery["assignment"])
+        result = review.terminal(recovery["assignment"], status=failure,
+                                 failure="runtime" if failure == "failed" else None, started=True)
+    assert result["progress"]["merge_ready"], result
+    assert not result["progress"]["coverage_complete"]
+    assert not any(row.get("role") == "category-reviewer" for row in result["actions"])
+    result = review.finish_merge(result)
+    final = next(row for row in result["actions"] if row["action"] == "finalize")
+    assert final["outcome"] == "incomplete"
+    handback = review_setup.read(final["handback"])
+    assert handback["merge"]["assembly"]["coverage"]["gaps"]
+    assert len([row for row in review_run.load(review.manifest["run_log"])["assignments"].values()
+                if row["role"] == "category-reviewer"]) == 3
+
+
+@pytest.mark.parametrize("when", ["before-freeze", "after-freeze"])
+def test_coverage_recovery_opt_out_keeps_the_gap_and_does_not_change_other_reviews(source, monkeypatch, when):
+    review = Fixture(source) if when == "after-freeze" else None
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-coverage-recovery": False})
+    review = review or Fixture(source)
+    for key in ("security-initial", "correctness-initial"):
+        result = review.finish_assessment(review.finish_review(key),
+                                          coverage="incomplete" if key == "security-initial" else "complete",
+                                          gaps=GAPS if key == "security-initial" else [])
+    assert result["progress"]["merge_ready"] and not result["progress"]["coverage_complete"]
+    assert len([row for row in review_run.load(review.manifest["run_log"])["assignments"].values()
+                if row["role"] == "category-reviewer"]) == 2
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "incomplete"
+
+
+def test_failed_supplement_assessment_retains_raw_candidates_and_merges_available_findings(review):
+    candidate = {"key": "original-finding", "origin": "specialist", "title": "Handle the failing branch",
+                 "summary": "The caller receives the wrong result.", "locations": ["app.txt:1"],
+                 "next_step": "Correct the branch.", "done_when": "Exercise the failing branch."}
+    _, recovery = begin_recovery(review, candidate)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    judge = review.finish_review(recovery["assignment"], candidate={"key": "unassessed", "origin": "specialist"})
+    review.register(judge["assignment"])
+    result = review.terminal(judge["assignment"], status="failed", failure="runtime", started=True)
+    assert result["progress"]["merge_ready"] and not result["progress"]["coverage_complete"], result
+    result = review.finish_merge(result)
+    final = next(row for row in result["actions"] if row["action"] == "finalize")
+    assert final["outcome"] == "incomplete"
+    handback = review_setup.read(final["handback"])
+    retained = next(row for row in handback["attempts"] if row["id"] == recovery["assignment"])
+    assert retained["result"]["candidates"] == [{"key": "unassessed", "origin": "specialist"}]
+    assert handback["ids"] == {"original-finding": "SEC1"}
+    assert handback["assessments"][0]["validation"] == "valid"
+    assert handback["merge"]["assembly"]["coverage"]["gaps"]
+
+
+@pytest.mark.parametrize("field,message", [("read_log", "whole-file"), ("resolved_gaps", "named coverage gaps")])
+def test_supplement_cannot_claim_completion_without_its_required_evidence(review, field, message):
+    _, recovery = begin_recovery(review)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    review.register(recovery["assignment"])
+    report = review.report(recovery["assignment"])
+    report["coverage"][field] = []
+    review.write(recovery["assignment"], report)
+    result = review.terminal(recovery["assignment"])
+    assert any(message in row.get("error", "") for row in result["actions"]), result
+    assert not result["progress"]["merge_ready"]
+    assert not any(row.get("role") == "category-reviewer" and row["action"] in (
+        "launch-native", "reconcile-native") for row in result["actions"])
+    assert json.loads(Path(recovery["result_file"]).read_text()) == report
+
+
+def test_supplement_cannot_replace_the_original_assessment_or_reuse_its_worker(review):
+    judge, recovery = begin_recovery(review)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    result = review.finish_assessment(review.finish_review(recovery["assignment"]))
+    handoff = review_setup.read(result["handoff"])
+    adjudication = review_setup.read(result["adjudication"])
+    changed = copy.deepcopy(adjudication)
+    original = next(row for row in changed["reports"] if row["attempt"] == "security-initial")
+    original["evidence"].append("Changed original assessment")
+    checked = review_progress.progress(review.plan, handoff, changed)
+    assert not checked["merge_ready"]
+    assert any("original assessment" in error for error in checked["errors"])
+    changed = copy.deepcopy(handoff)
+    supplement = next(row for row in changed["attempts"] if row["id"] == recovery["assignment"])
+    supplement["worker"] = "native-" + judge["assignment"]
+    checked = review_progress.progress(review.plan, changed, adjudication)
+    assert not checked["merge_ready"]
+    assert any("reused a worker" in error for error in checked["errors"])
+
+
+def test_category_opt_out_archives_recovery_without_requiring_inactive_assessments(review):
+    _, recovery = begin_recovery(review)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    result = review.finish_assessment(review.finish_review(recovery["assignment"]))
+    original = review_setup.read(result["handoff"])
+    assessments = review_setup.read(result["adjudication"])["reports"]
+    plan = review.plan
+    for enabled in (False, True):
+        request = copy.deepcopy(plan["request"])
+        request["review_options"]["configuration"]["review_features"]["review-security"] = enabled
+        plan = review_assignments.prepare(request, previous=plan)
+        assert ("security" in plan["required"]) is enabled
+        handoff = copy.deepcopy(original)
+        handoff["active"] = {key: value for key, value in handoff["active"].items() if key in plan["required"]}
+        active = {key for values in handoff["active"].values() for key in values}
+        reports = [row for row in assessments if row["attempt"] in active]
+        state = {"reports": reports, "merge": None}
+        progress = review_progress.progress(plan, handoff, state)
+        assert progress["merge_ready"] and progress["coverage_complete"], progress
+        manifest = review_assembly.prepare(plan, handoff, reports)
+        judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": None,
+                    "outcome": "complete", "summary": "Reconcile current category obligations",
+                    "evidence": ["Offline retained-history fixture"], "decisions": []}
+        state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
+        checked = review_assignments.check(plan, handoff, state)
+        assert checked["structurally_complete"], checked
+        assert handoff["attempts"] == original["attempts"]
+        assert plan["packets"] == review.plan["packets"]
+    stale = copy.deepcopy(state)
+    next(row for row in stale["reports"] if row["attempt"] == "security-initial")["evidence"].append("Changed")
+    checked = review_progress.progress(plan, handoff, stale)
+    assert not checked["merge_ready"]
+    assert any("original assessment" in error for error in checked["errors"])
+
+
+@pytest.mark.parametrize("other_gap", [False, True])
+def test_interrupted_coverage_reservation_cannot_freeze_a_premature_merge(review, monkeypatch, other_gap):
+    judge = review.finish_review("security-initial")
+    other = review.finish_assessment(review.finish_review("correctness-initial"),
+                                     coverage="incomplete" if other_gap else "complete",
+                                     gaps=GAPS if other_gap else [])
+    record = review_run.record
+
+    def interrupt(log, event, **kwargs):
+        if event["type"] == "reserve" and event["data"].get("coverage_recovery", {}).get(
+                "attempt") == "security-initial":
+            raise OSError("Interrupted coverage reservation")
+        return record(log, event, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_run, "record", interrupt)
+        interrupted = review.finish_assessment(judge, coverage="incomplete", gaps=GAPS)
+        if other_gap:
+            recovery = next(row for row in other["actions"] if row.get("role") == "category-reviewer")
+            interrupted = review.finish_assessment(review.finish_review(recovery["assignment"]))
+    assert not interrupted["progress"]["merge_ready"]
+    assert interrupted["merge_input"] is None
+    assert any("Interrupted coverage" in row.get("error", "") for row in interrupted["actions"])
+    resumed = dispatch.operate(review.path)
+    recovery = next(row for row in resumed["actions"] if row.get("role") == "category-reviewer")
+    assert recovery["action"] == "reconcile-native"
+    review.jobs[recovery["assignment"]] = recovery
+    result = review.finish_assessment(review.finish_review(recovery["assignment"]))
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "complete"
+    assert len(review_run.load(review.manifest["run_log"])["assignments"]) == (9 if other_gap else 7)
+
+
 @pytest.mark.parametrize("order", [
     ("security-initial", "correctness-initial"), ("correctness-initial", "security-initial"),
 ])
@@ -323,6 +543,35 @@ def test_arrival_orders_preserve_accepted_and_rejected_judgments_through_finaliz
     review_run.finalize(log, "closed", "complete")
     assert review_run.finalized_evidence(log)["complete"]
     assert dispatch.operate(review.path)["status"] == "closed"
+
+
+def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attempt(review):
+    review.finish_assessment(review.finish_review("security-initial"))
+    review.register("correctness-initial")
+    review.terminal("correctness-initial", status="failed", failure="startup", started=False)
+    assignment = "correctness-retry"
+    filename = str(review.private / "correctness-retry.json")
+    packet = review_assignments.derive_packet(review.plan, "correctness", assignment, filename)
+    packet_path = review.private / "correctness-retry-packet.json"
+    review_setup.retain(packet_path, packet)
+    review_run.record(review.manifest["run_log"], {"id": "reserve-retry", "type": "reserve", "data": {
+        "assignment": assignment, "category": "correctness", "role": "category-reviewer",
+        "result_file": filename, "retry_of": "correctness-initial", "required": True}})
+    review.jobs[assignment] = {"packet": str(packet_path), "result_file": filename}
+    result = review.finish_assessment(review.finish_review(assignment))
+    assert result["progress"]["coverage_complete"]
+    result = review.finish_merge(result)
+    final = next(row for row in result["actions"] if row["action"] == "finalize")
+    assert final["outcome"] == "complete", result
+    state = review_run.load(review.manifest["run_log"])
+    assert state["assignments"]["correctness-initial"]["status"] == "failed"
+    assert state["assignments"]["correctness-initial"]["result"]["outcome"] == "failed"
+    handback = review_setup.read(final["handback"])
+    assert len(handback["attempts"]) == 3
+    before = Path(review.manifest["run_log"]).read_bytes()
+    resumed = dispatch.operate(review.path)
+    assert next(row for row in resumed["actions"] if row["action"] == "finalize") == final
+    assert Path(review.manifest["run_log"]).read_bytes() == before
 
 
 def test_source_drift_prevents_complete_finalization_without_restarting_review(review):

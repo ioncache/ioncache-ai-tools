@@ -26,6 +26,7 @@ import development_models as models
 import development_handoff as handoffs
 import review_assignments as assignments
 import review_assembly
+import review_coverage
 import review_options
 import review_progress
 
@@ -3349,7 +3350,48 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.claim_handoff(owner)[0]["role"], "review-owner")
         return owner, retained
 
-    def generated_review_fixture(self, *, incremental=True, staged=False):
+    def recover_generated_gap(self, owner, phase, handoff, adjudication, scratch):
+        parent = handoff["attempts"][0]
+        assessed = next(row for row in adjudication["reports"] if row["attempt"] == parent["id"])
+        filename = str(scratch / "coverage-supplement.json")
+        packet = review_coverage.packet(phase, parent, assessed, "coverage-supplement", filename)
+        report = copy.deepcopy(parent["result"])
+        report.update(assignment=packet["assignment"], packet_identity=packet["identity"])
+        report["coverage"].update(files=[], resolved_gaps=["producer-trace"])
+        request = {"role": "reviewer", "prompt": "", "result_file": filename, "packet": packet}
+        state = development.load(self.store)
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        limited = copy.deepcopy(state)
+        limited["manifest"]["limits"]["review_dispatches"] = assignment["review_dispatch"]["calls"] + 5
+        assignment["limits"] = limited["manifest"]["limits"]
+        before = copy.deepcopy(limited)
+        with self.assertRaisesRegex(ValueError, "independent coverage assessment"):
+            handoffs.reserve_requests(limited, assignment, [request])
+        with self.assertRaisesRegex(ValueError, "independent coverage assessment"):
+            handoffs.jobs.validate(assignment, {"role": "review-owner"}, {
+                "outcome": "dispatch", "requests": [request], "result_file": ""})
+        self.assertEqual(limited, before)
+        owner, reports = self.collect_review_stage(owner, [request], {filename: report})
+        attempt = {"id": packet["assignment"], "round": parent["round"], "packet": packet,
+                   "worker": None, "result": reports[0],
+                   "observation": {"kind": "caller", "source": "Collected offline coverage supplement"}}
+        handoff["attempts"].append(attempt)
+        handoff["active"][packet["review_type"]].append(attempt["id"])
+        filename = str(scratch / "coverage-assessment.json")
+        assessment_packet = assignments.assessment_packet(
+            phase, "report-adjudicator", "coverage-assessment", filename,
+            [packet["result_file"]], attempt=attempt)
+        draft = {"outcome": "complete", "summary": "The missing producer trace is now complete.",
+                 "coverage": "complete", "evidence": ["Independent source trace"], "decisions": []}
+        owner, reports = self.collect_review_stage(owner, [{
+            "role": "adjudicator", "result_file": filename,
+            "prompt": "Assess only this coverage supplement: " + json.dumps(assessment_packet),
+        }], {filename: draft}, check_envelope=True)
+        adjudication["reports"].append(review_progress.bind_assessment(
+            assessment_packet, attempt, reports[0], None))
+        return owner
+
+    def generated_review_fixture(self, *, incremental=True, staged=False, coverage_gap=False):
         self.plan["limits"]["review_dispatches"] = 40
         root, owner, _ = self.review_handoff_fixture()
         assignment = self.state["assignment"]
@@ -3387,6 +3429,11 @@ class DevelopmentRunTests(unittest.TestCase):
                     "coverage": "complete",
                     "assessments": [], "evidence": [f"PRIVATE-ASSESSMENT-{index}: checked original whole-file reads"],
                 }
+                if coverage_gap and index == 0:
+                    self.assertTrue(attempt["packet"]["scope_files"])
+                    results[path].update(coverage="incomplete", coverage_gaps=[{
+                        "id": "producer-trace", "description": "Trace the missing producer contract.",
+                        "files": attempt["packet"]["scope_files"][:1]}])
                 packet = assignments.assessment_packet(
                     phase, "report-adjudicator", f"assessment-{index}", path,
                     [attempt["packet"]["result_file"]], attempt=attempt)
@@ -3403,6 +3450,9 @@ class DevelopmentRunTests(unittest.TestCase):
                     packet, attempt = bindings[request["result_file"]]
                     adjudication["reports"].append(
                         review_progress.bind_assessment(packet, attempt, report, None))
+            if coverage_gap:
+                owner = self.recover_generated_gap(owner, phase, handoff, adjudication, scratch)
+                Path(data["handoff"]).write_bytes(manifest.encode(handoff))
             inputs = review_assembly.prepare(phase, handoff, adjudication["reports"])
             judgment = {"schema": 1, "input_identity": inputs["identity"], "worker": None,
                         "outcome": "complete", "summary": "Every category is covered; no findings to reconcile.",
@@ -3459,6 +3509,30 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 5)
         self.assertEqual(saved["attempts"], before["attempts"])
         self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
+
+    @pytest.mark.stable_storage
+    def test_generated_coverage_recovery_is_counted_and_independently_checked_before_acceptance(self):
+        owner, data, phase, adjudication = self.generated_review_fixture(coverage_gap=True)
+        before = development.load(self.store)
+        self.assertEqual(before["active"]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 9)
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        original = adjudication["reports"][0]
+        self.assertEqual(original["coverage"], "incomplete")
+        self.assertEqual(original["coverage_gaps"][0]["id"], "producer-trace")
+        altered = copy.deepcopy(adjudication)
+        altered["reports"][0]["evidence"].append("Changed after supplement preparation")
+        rejected = assignments.check(phase, handoff, altered)
+        self.assertFalse(rejected["structurally_complete"])
+        self.assertTrue(any("original assessment" in error for error in rejected["errors"]))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+        saved = development.load(self.store)
+        coverage = saved["prs"]["first"]["review"]["coverage"]
+        self.assertTrue(coverage["structurally_complete"])
+        self.assertEqual(len(coverage["adjudication"]["coverage_resolutions"]), 1)
+        self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
+        self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], before["active"]["review_dispatch"]["calls"])
+        self.assertEqual(saved["attempts"], before["attempts"])
 
     @pytest.mark.stable_storage
     def test_downstream_jobs_project_review_references_without_raw_assessment_records(self):

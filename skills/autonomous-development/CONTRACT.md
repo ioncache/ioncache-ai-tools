@@ -165,6 +165,19 @@ The aggregate opt-out retains `C + 4`: `C` Category reviewers, one adjudicator
 and three owner calls. A separate Finding validator and its owner handback add
 two calls in either mode. Do not disable independent assessment to fit a budget.
 
+When coverage recovery is enabled, reserve additional capacity explicitly:
+`G` supplements need `2G` leaves plus their owner continuations. A single
+batched recovery stage adds `2G + 2` calls; separately arriving gaps can add
+`4G`. At most one supplement per original report is permitted. Choose and
+disclose the recovery allowance when proposing the dispatch envelope; do not
+present the clean-round formula as covering recovery. Existing approved limits
+never grow automatically. The request and reservation checks require capacity
+for each requested supplement's independent assessment, merge and owner handbacks
+before allocating it. Also account for other unfinished work in the phase.
+If capacity is insufficient, retain the original findings and explicit gap,
+consolidate within remaining capacity, and report incomplete rather than
+launching work whose assessment cannot fit.
+
 For an initial envelope, define `R(C) = 2C + 5` for incremental or `R(C) = C + 4`
 for aggregate. Use `L * ((R(C) + 2) + F * (R(C) + 4))` to budget full rounds,
 one fixer per cycle, focused category review, a separate validation and owner

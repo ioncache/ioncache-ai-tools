@@ -105,6 +105,16 @@ receipts and draft evidence, not messages or shared conclusions. It is never
 another worker's input and never establishes native completion. Keep the packet
 and progress path available through native compaction; the assignment continues
 without redispatch. Completed results remain immutable after collection.
+With source batches enabled, the helper may also write bounded source pages
+under that assignment's `<progress_file>.sources/` directory. They are read-only
+delivery artifacts for their owner, never shared drafts or automatic read credit.
+New `coverage_contract: 1` phases may add one coverage supplement per original
+otherwise-complete report. Its packet keeps the same category and frozen rules,
+and binds `coverage_recovery` to the original attempt, packet, result, assessment
+and named source gaps. It owns no replacement shard. Keep both attempts active
+and retain both independent assessments; unavailable supplements retain their
+history and leave the original gap open. A supplement cannot recursively request
+another. Its candidates retain the discovering category's public ID prefix.
 All new leaf packets freeze IO.md, including report adjudicators, finding
 validators and merge adjudicators. Another worker's packet grants no access to
 its progress, drafts or transcript.

@@ -231,9 +231,7 @@ def request_identity(request):
 def reserve_requests(state, assignment, requests):
     requests = jobs.review_requests(assignment, requests)
     saved = assignment["review_dispatch"]
-    fresh = [item for item in requests if item["result_file"] not in saved["reservations"]]
-    plan.require(saved["calls"] + len(fresh) < assignment["limits"]["review_dispatches"],
-                 "Review dispatch allowance cannot cover the requested leaves and owner handback")
+    jobs.check_dispatch_budget(assignment, requests, saved["calls"])
     checkpoint = copy.deepcopy(saved)
     for request in requests:
         path = request["result_file"]

@@ -14,6 +14,8 @@ import review_options
 import review_work as work
 from review_setup_self_check import source
 from review_dispatch_self_check import Fixture
+import review_coverage
+import review_setup
 
 
 @pytest.fixture
@@ -36,6 +38,84 @@ def draft(packet):
     }
 
 
+@pytest.mark.parametrize("prepared", [False, True])
+@pytest.mark.parametrize("layout", ["direct-root", "direct-nested", "dispatch"])
+def test_supplement_reads_only_frozen_private_source_inputs_and_requires_acknowledgment(
+        source, tmp_path, prepared, layout):
+    (source / "app.txt").unlink()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("Not reviewed target content\n")
+    (source / "pointer").symlink_to(outside)
+    review = Fixture(source)
+    parent = review.plan["packets"]["security"]
+    files = parent["scope_files"]
+    gaps = [{"id": "retained-source", "description": "Trace the retained deleted and symlink source.",
+             "files": files}]
+    result = review.finish_assessment(review.finish_review("security-initial"), coverage="incomplete", gaps=gaps)
+    job = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+    if layout == "dispatch":
+        packet = review_setup.read(job["packet"])
+    else:
+        attempt = next(row for row in review_setup.read(result["handoff"])["attempts"]
+                       if row["id"] == "security-initial")
+        assessment = review_setup.read(result["adjudication"])["reports"][0]
+        directory = review.private if layout == "direct-root" else review.private / "nested"
+        directory.mkdir(exist_ok=True)
+        packet = review_coverage.packet(
+            review.plan, attempt, assessment, "security-coverage", str(directory / "coverage.json"))
+    assert packet["scope_files"] == []
+    forbidden = review.private / "other-worker.json"
+    forbidden.write_text("Private report must not be delivered")
+    page = review.private / "other.progress.json.sources" / "page.json"
+    page.parent.mkdir()
+    page.write_text("Private prepared source page")
+    alias = tmp_path / "private-alias"
+    alias.symlink_to(forbidden)
+    excluded = [str(forbidden), str(page), str(alias), review.jobs["security-initial"]["result_file"]]
+    caller = tmp_path / "external-caller.py"
+    caller.write_text("External caller source\n")
+    request = {"files": [*files, str(caller), *excluded]}
+    if prepared:
+        result = work.prepare_reads(packet, request)
+        batches = [json.loads(Path(row["path"]).read_text()) for row in result["batches"]]
+    else:
+        batches = [work.read_batch(packet, request)]
+    rows = [row for batch in batches for row in batch["files"]]
+    assert {row["path"] for row in rows} == {*files, str(caller)}
+    assert {row.get("text", "".join(row.get("text_fragments", []))) for row in rows} == {
+        "before\n", str(outside), "External caller source\n"}
+    problems = [item for batch in batches for item in batch["unavailable"]]
+    assert len(problems) == len(excluded) and all("private reports" in item["error"] for item in problems)
+    report = draft(packet)
+    report["coverage"]["resolved_gaps"] = ["retained-source"]
+    with pytest.raises(ValueError, match="whole-file"):
+        work.write_report(packet, report)
+    complete = work.write_report(packet, {
+        **report, "source_acknowledgements": [row["receipt"] for row in rows]})
+    assert review_assignments.check_result(packet, complete)["structurally_complete"]
+    assert outside.read_text() == "Not reviewed target content\n"
+    changed = review_assignments.seal({key: value for key, value in packet.items() if key != "identity"} | {
+        "coverage_recovery": {**packet["coverage_recovery"], "gaps": [
+            {"id": "private", "description": "An assessor cannot authorize a private draft.",
+             "files": [str(forbidden)]}]}})
+    assert work.batch_entry(parent, files[0])[0] == files[0]
+    with pytest.raises(ValueError, match="private reports"):
+        work.batch_entry(changed, str(forbidden))
+
+
+def test_missing_frozen_private_boundary_preserves_native_source_read_recovery(packet):
+    legacy = {key: value for key, value in packet.items() if key not in ("identity", "research")}
+    legacy = review_assignments.seal(legacy)
+    batch = work.read_batch(legacy, {"files": ["app.txt"]})
+    assert not batch["files"] and not work.status(legacy).get("unacknowledged")
+    assert "native source reads and checkpoint" in batch["unavailable"][0]["error"]
+    content = (Path(legacy["root"]) / "app.txt").read_text()
+    work.checkpoint(legacy, {"reads": [{
+        "path": "app.txt", "start": 1, "end": len(content.splitlines()),
+        "evidence": "Read the entire current source directly after batch unavailability"}]})
+    assert work.write_report(legacy, draft(legacy))["outcome"] == "complete"
+
+
 def test_multiple_files_and_checkpoint_update_share_one_call_without_automatic_credit(packet):
     root = Path(packet["root"])
     (root / "caller.py").write_text("first caller line\nsecond caller line\n")
@@ -54,6 +134,84 @@ def test_multiple_files_and_checkpoint_update_share_one_call_without_automatic_c
     assert result["coverage"]["source_batch_metrics"]["receipts_acknowledged"] == 2
     assert result["coverage"]["source_batch_metrics"]["calls"] == 1
     assert "source_acknowledgements" not in result
+
+
+@pytest.mark.parametrize("budget,line_count", [(1500, 90), (12000, 900)])
+def test_prepared_pages_reduce_serial_handoffs_without_skipping_source_or_crediting_preparation(
+        packet, budget, line_count):
+    root = Path(packet["root"])
+    content = "".join(f"line {index}: " + "\u00e9" * 8 + "\n" for index in range(line_count))
+    (root / "large.py").write_text(content)
+    (root / "empty.py").write_text("")
+    files = ["app.txt", "large.py", "empty.py"]
+    returned, acknowledgements, calls, page_count = [], [], 0, 0
+    while files:
+        prepared = work.prepare_reads(packet, {"files": files, "acknowledgements": acknowledgements},
+                                      max_bytes=budget)
+        calls += 1
+        assert not prepared["coverage_credited"]
+        pages = [json.loads(Path(row["path"]).read_text()) for row in prepared["batches"]]
+        assert all(Path(row["path"]).stat().st_size == row["bytes"] <= budget for row in prepared["batches"])
+        assert all(len(line) <= 1800 for row in prepared["batches"]
+                   for line in Path(row["path"]).read_bytes().splitlines())
+        returned.extend(row for page in pages for row in page["files"])
+        page_count += len(pages)
+        acknowledgements = [key for page in pages for key in receipts(page)]
+        if calls == 1:
+            assert work.status(packet)["pending"]["app.txt"] == [[1, 1]]
+            with pytest.raises(ValueError, match="whole-file"):
+                work.write_report(packet, draft(packet))
+        if prepared["next"] is None:
+            break
+        cursor = prepared["next"]
+        files = files[cursor["index"]:]
+        if cursor["start"] is not None:
+            files[0] = ({"path": files[0]} if isinstance(files[0], str) else files[0]) | {
+                "start": cursor["start"]}
+        assert calls < 20
+    assert "".join("".join(row["text_fragments"]) for row in returned if row["path"] == "large.py") == content
+    assert any(row["path"] == "empty.py" and row["start"] == row["end"] == 0 for row in returned)
+    assert calls == (page_count + 3) // 4 and page_count > 4
+    result = work.write_report(packet, {**draft(packet), "source_acknowledgements": acknowledgements})
+    assert result["outcome"] == "complete"
+    assert len(result["coverage"]["read_log"]) == 3
+
+
+def test_prepared_pages_replay_without_automatic_credit_and_reject_corruption(packet, monkeypatch):
+    request = {"files": ["app.txt"]}
+    first = work.prepare_reads(packet, request)
+    assert work.prepare_reads(packet, request) == first
+    assert work.status(packet)["pending"]
+    page = Path(first["batches"][0]["path"])
+    original = page.read_bytes()
+    page.write_text("{}")
+    with pytest.raises(ValueError, match="page changed"):
+        work.prepare_reads(packet, request)
+    page.write_bytes(original)
+    changed = review_assignments.seal({key: value for key, value in packet.items()
+                                      if key != "identity"} | {"source_batches_enabled": False})
+    assert not work.prepare_reads(changed, request)["enabled"]
+    assert page.read_bytes() == original
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-source-batches": False})
+    assert not work.prepare_reads(packet, request)["enabled"]
+    work.acknowledge(packet, receipts(json.loads(original)))
+    assert work.write_report(packet, draft(packet))["outcome"] == "complete"
+
+
+def test_prepared_pages_cannot_escape_private_output_through_a_directory_link(packet, tmp_path):
+    destination = tmp_path / "elsewhere"
+    destination.mkdir()
+    directory = Path(packet["progress_file"] + ".sources")
+    directory.symlink_to(destination, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        work.prepare_reads(packet, {"files": ["app.txt"]})
+    assert not list(destination.iterdir())
+    assert work.status(packet)["pending"]
+    direct = work.read_batch(packet, {"files": ["app.txt"]})
+    work.acknowledge(packet, receipts(direct))
+    assert work.write_report(packet, draft(packet))["outcome"] == "complete"
 
 
 def test_bounded_ranges_cover_unicode_and_empty_files_without_truncating_lines(packet):

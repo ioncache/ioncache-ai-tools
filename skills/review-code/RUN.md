@@ -123,7 +123,7 @@ the reserved attempt; `source` describes the retained evidence or caller observa
 
 | Type | Data |
 | --- | --- |
-| `reserve` | `assignment`, `role`, `category`, `retry_of`, `result_file`, `required` |
+| `reserve` | `assignment`, `role`, `category`, `retry_of`, `result_file`, `required`; optional `coverage_recovery` for a bound same-category supplement |
 | `register` | `assignment`, `worker`, `source`; `worker` is an observed native ID, or null for failed allocation |
 | `work-started` | `assignment`, `source`, `native_at`, `evidence_file` |
 | `terminal` | `assignment`, `status`, `source`, `native_at`, `evidence_file`, `failure_kind`, `work_started`; optional `model: {name, source}` for an observed native model |
@@ -153,6 +153,14 @@ Existing finalized reports remain unchanged on resume.
 
 `result` records coordinator processing only after native terminal notification.
 Its outcome is `complete`, `incomplete`, `failed`, `cancelled`, or `unavailable`.
+For a Report adjudicator, a structurally valid completed judgment is a complete
+processing result even when its coverage verdict is incomplete. Final acceptance
+still checks the retained coverage, unresolved claims and independent supplements.
+A complete process or judgment must never substitute for those checks.
+Coverage supplements use `category-reviewer`, `retry_of: null` and the packet's
+exact `coverage_recovery` descriptor. They require a completed original report
+and are limited to one per original assignment. They neither replace the initial
+roster nor consume or reset its startup retry.
 Use `output_file: null, finalized: false` for a failure with no report. Retain a
 partial report's file with `finalized: false`. A complete result needs native
 completion and the coordinator's verified finalized output. File existence

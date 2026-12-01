@@ -11,6 +11,7 @@ import report_json
 import review_assembly
 import review_assessment
 import review_compare
+import review_coverage
 import review_assignments as assignments
 import review_ledger as storage
 import review_options
@@ -51,6 +52,7 @@ class Dispatch:
             require(self.state["plan"] == self.plan, "Lifecycle log belongs to another plan")
         self.actions = []
         self.warnings = []
+        self.pending_recoveries = set()
 
     def unavailable(self):
         frozen = self.plan["request"]["review_options"]["configuration"]
@@ -111,7 +113,8 @@ class Dispatch:
 
     def packet(self, row):
         packet = assignments.derive_packet(
-            self.plan, row["category"], row["assignment"], row["result_file"], row["scope_files"])
+            self.plan, row["category"], row["assignment"], row["result_file"], row["scope_files"],
+            recovery=row.get("coverage_recovery"))
         require(packet["identity"] == row["packet_identity"], "Reserved packet identity changed")
         return packet
 
@@ -132,7 +135,9 @@ class Dispatch:
                 observation.update(failure_stage="startup", review_started=False)
         if repairs:
             observation["json_repairs"] = repairs
-        return {"id": row["assignment"], "round": 1 if row["retry_of"] else 0,
+        original = self.state["assignments"][row["coverage_recovery"]["attempt"]] if row.get(
+            "coverage_recovery") else row
+        return {"id": row["assignment"], "round": 1 if original["retry_of"] else 0,
                 "packet": self.packet(row), "worker": row["worker"],
                 "observation": observation, "result": report}
 
@@ -185,7 +190,7 @@ class Dispatch:
         self.archive(row, result=True)
         if row["status"] != "completed":
             self.recover(row, "Native work did not complete; retained report needs explicit partial-evidence handling")
-        return receipt["attempt"], row["status"] == "completed"
+        return receipt["attempt"], row["status"] == "completed" or bool(row.get("coverage_recovery"))
 
     def verify_collection(self, row, receipt):
         content = report_json.read_bytes(review_run.private_path(row["result_file"], self.state["paths"]))
@@ -252,7 +257,7 @@ class Dispatch:
                 receipt = assignments.seal({"bound": bound, "json_repairs": repairs, "sha256": identity})
                 review_setup.retain(receipt_path, receipt)
             review_progress.checked_assessment(bound, attempt)
-            complete = bound["coverage"] == "complete" and row["status"] == "completed"
+            complete = row["status"] == "completed"
             outcome = ("complete" if complete else "incomplete") if row["status"] == "completed" else row["status"]
             self.process_result(row, outcome, complete, True)
             self.archive(row, result=True)
@@ -267,6 +272,33 @@ class Dispatch:
             self.archive(row, result=True)
             self.recover(row, error)
         return None
+
+    def prepare_recovery(self, attempt, report):
+        if not self.config.get("coverage_recovery_enabled", False) or any(
+                row["validation"] == "pending" for row in report["assessments"]):
+            return
+        descriptor = review_coverage.descriptor(self.plan, attempt, report)
+        if descriptor is None:
+            return
+        self.pending_recoveries.add(attempt["id"])
+        assignment = "coverage-" + assignments.digest(attempt["id"])
+        path = self.path("job", assignment)
+        created = not path.exists()
+        filename = str(self.path("output", assignment))
+        packet = review_coverage.packet(self.plan, attempt, report, assignment, filename)
+        packet_path = self.retain("packet", assignment, packet)
+        job = assignments.seal({
+            "assignment": assignment, "role": "category-reviewer", "category": packet["review_type"],
+            "packet": packet_path, "packet_identity": packet["identity"], "result_file": filename,
+            "prompt": assignments.launch_prompt(packet_path, "category-reviewer", compact=True)})
+        review_setup.retain(path, job)
+        self.record({
+            "id": "dispatch-reserve-" + assignment, "type": "reserve",
+            "data": {key: job[key] for key in ("assignment", "role", "category", "result_file")} |
+                    {"required": True, "retry_of": None, "coverage_recovery": descriptor},
+        })
+        self.pending_recoveries.discard(attempt["id"])
+        self.launch_action(job, created=created)
 
     def validate_claims(self, attempt, report):
         pending = [row["key"] for row in report["assessments"] if row["validation"] == "pending"]
@@ -326,7 +358,8 @@ class Dispatch:
             self.actions.append({
                 **{key: job[key] for key in ("assignment", "role", "category", "packet", "result_file", "prompt")},
                 "action": "launch-native" if created else "reconcile-native",
-                "selection_role": "validator" if job["role"] == "finding-validator" else "lead",
+                "selection_role": ("reviewer" if job["role"] == "category-reviewer" else
+                                   "validator" if job["role"] == "finding-validator" else "lead"),
                 "recovery": "Use native dispatch only. A retained reservation is not permission to relaunch.",
             })
 
@@ -334,6 +367,13 @@ class Dispatch:
         active = {}
         for attempt in attempts:
             row = self.state["assignments"][attempt["id"]]
+            if row.get("coverage_recovery") and row["status"] in ("failed", "cancelled") and (
+                    attempt["result"] is None):
+                continue
+            assessment = self.state["assignments"].get("report-adjudicator-" + assignments.digest(attempt["id"]))
+            if row.get("coverage_recovery") and assessment is not None and assessment["status"] in (
+                    "failed", "cancelled"):
+                continue
             keys = active.setdefault(row["category"], [])
             if row["retry_of"] in keys:
                 keys.remove(row["retry_of"])
@@ -434,7 +474,8 @@ class Dispatch:
             self.process_result(row, "complete" if complete else "incomplete", complete, True)
             complete = checks["structurally_complete"] and source_check["source_integrity"] == "unchanged" and all(
                 item["result"] is not None and item["result"]["outcome"] == "complete"
-                for item in self.state["assignments"].values() if item["required"])
+                for item in self.state["assignments"].values()
+                if item["required"] and item["role"] != "category-reviewer")
             checked = self.projection("checks", {
                 "structurally_complete": complete, "assignments": checks, "source": source_check})
             outcome = "complete" if complete else "incomplete"
@@ -484,11 +525,16 @@ class Dispatch:
                 assessment = self.collect_assessment(job, attempt)
                 if assessment is not None:
                     reports.append(assessment)
+                    self.prepare_recovery(attempt, assessment)
                 self.launch_action(job, created=created)
             except (OSError, ValueError, KeyError, TypeError, storage.LedgerError) as error:
                 self.recover(row, error)
         handoff, adjudication = self.project_handoff(attempts, reports)
         progress = review_progress.progress(self.plan, handoff, adjudication)
+        if self.pending_recoveries or any(row.get("coverage_recovery") and (
+                row["status"] in ("reserved", "registered") or row["result"] is None)
+               for row in self.state["assignments"].values()):
+            progress["merge_ready"] = False
         try:
             merge_input = self.prepare_merge(handoff, adjudication, progress, posting)
         except (OSError, ValueError, KeyError, TypeError, storage.LedgerError) as error:

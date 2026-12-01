@@ -258,6 +258,23 @@ def reviewer_reservation(state, data):
     category, original = data["category"], data["retry_of"]
     require(category in state["plan"]["packets"], "Category is not in the frozen initial roster")
     require(not state["systemic"], "All initial reviewers failed; retain evidence and finalize incomplete")
+    recovery = data.get("coverage_recovery")
+    if recovery is not None:
+        from review_coverage import validate
+
+        validate(recovery)
+        parent = state["assignments"].get(recovery["attempt"])
+        require(state["plan"].get("coverage_contract", 0) == 1 and original is None and
+                data["assignment"] not in state["initial"], "Recovery cannot replace an initial reviewer")
+        require(parent is not None and parent["role"] == "category-reviewer" and
+                parent["category"] == category and parent["packet_identity"] == recovery["packet_identity"] and
+                parent["status"] == "completed" and parent["result"] is not None and
+                parent["result"]["outcome"] == "complete" and not parent.get("coverage_recovery"),
+                "Recovery needs a completed original category report, not a discovery restart")
+        require(not any(row.get("coverage_recovery", {}).get("attempt") == recovery["attempt"]
+                        for row in state["assignments"].values()),
+                "Only one coverage supplement is allowed for each original assignment")
+        return
     if original is None:
         require(data["assignment"] in state["initial"] and
                 {key: state["initial"][data["assignment"]][key] for key in ("category", "result_file")} ==
@@ -282,7 +299,8 @@ def reviewer_reservation(state, data):
 
 def reserve(state, record):
     data = record["event"]["data"]
-    fields(data, ("assignment", "role", "category", "retry_of", "result_file", "required"))
+    fields(data, ("assignment", "role", "category", "retry_of", "result_file", "required"),
+           ("coverage_recovery",))
     key = text(data["assignment"], "Assignment")
     require(key not in state["assignments"], "Assignment already reserved; resume it without launching again")
     require(data["role"] in ROLES and type(data["required"]) is bool, "Invalid role or required flag")
@@ -292,7 +310,8 @@ def reserve(state, record):
         require(data["required"] is True, "Reviewer results must be processed")
         reviewer_reservation(state, data)
     else:
-        require(data["retry_of"] is None and key not in state["initial"],
+        require(data["retry_of"] is None and key not in state["initial"] and
+                "coverage_recovery" not in data,
                 "Non-review work cannot replace an initial reviewer")
     if data["result_file"] is not None:
         destination = private_path(data["result_file"], state["paths"]).resolve()
@@ -304,9 +323,10 @@ def reserve(state, record):
             "Required assignments need an output destination, even if the worker later fails")
     packet = None
     if data["role"] == "category-reviewer":
-        original = state["initial"][data["retry_of"] or key]
+        recovery = data.get("coverage_recovery")
+        original = None if recovery else state["initial"][data["retry_of"] or key]
         packet = derive_packet(state["plan"], data["category"], key, data["result_file"],
-                               original["scope_files"])
+                               [] if recovery else original["scope_files"], recovery=recovery)
     state["assignments"][key] = {
         **data, "status": "reserved", "worker": None, "registration": None,
         "scope_files": packet["scope_files"] if packet else None,

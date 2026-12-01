@@ -59,6 +59,10 @@ def checked_assessment(record, attempt, *, require_coverage=True):
                     record.get("result_identity") == records.digest(attempt["result"]),
                     "Stale report assessment; assess the changed report, not another discovery pass")
     records.require(record.get("coverage") in ("complete", "incomplete"), "Missing assessed coverage")
+    if attempt["packet"].get("coverage_recovery_enabled"):
+        from review_coverage import gaps
+
+        gaps(record)
     records.strings(record.get("evidence"), "Assessment evidence")
     records.require(bool(record["evidence"]), "Assessment requires evidence")
     assessments = record.get("assessments")
@@ -113,7 +117,7 @@ def progress(plan, handoff, state):
     partial = records.partial_consolidation_enabled(plan["request"])
     active = {key for keys in handoff["active"].values() for key in keys}
     selected = {key: attempt for key, attempt in indexed.items() if key in active}
-    complete = {}
+    complete, checked_reports = {}, []
     for record in state["reports"]:
         try:
             key = record["attempt"]
@@ -123,6 +127,7 @@ def progress(plan, handoff, state):
             ready = checked_assessment(record, attempt, require_coverage=not partial)
             records.require(key not in complete, "Duplicate active report assessment")
             complete[key] = (ready, records.digest(record))
+            checked_reports.append(record)
         except (KeyError, TypeError, ValueError) as error:
             errors.append(str(error))
     ready = [key for key, attempt in selected.items()
@@ -132,6 +137,16 @@ def progress(plan, handoff, state):
     incomplete = sorted(record["attempt"] for record in state["reports"]
                         if isinstance(record, dict) and record.get("attempt") in complete and
                         record.get("coverage") != "complete")
+    resolutions = []
+    if plan.get("coverage_contract", 0) == 1:
+        from review_coverage import resolved
+
+        resolutions = resolved(selected, checked_reports, errors)
+        recovered = {row["attempt"] for row in resolutions}
+        incomplete = [key for key in incomplete if key not in recovered]
+        incomplete = sorted(set(incomplete) | {
+            key for key, attempt in selected.items() if attempt["packet"].get("coverage_recovery") and
+            (attempt["normalized_result"] is None or attempt["normalized_result"]["outcome"] != "complete")})
     coverage_complete = not missing and not unresolved and not incomplete
     merge_ready = (not errors and not missing and not unresolved and handoff["history_complete"] is True and
                    set(complete) == active and all(item[0] for item in complete.values()))
@@ -160,6 +175,7 @@ def progress(plan, handoff, state):
     return {"ready": ready, "merge_ready": merge_ready,
             "coverage_complete": coverage_complete and set(complete) == active,
             "incomplete_attempts": incomplete, "consolidated": consolidated and not errors,
+            **({"coverage_resolutions": resolutions} if plan.get("coverage_contract", 0) == 1 else {}),
             "complete": merged and coverage_complete and not errors,
             "errors": errors, "limitations": diagnostics,
             "evidence_limit": "Record checks cannot prove semantic assessment or native overlap."}

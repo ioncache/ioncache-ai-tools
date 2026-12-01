@@ -44,7 +44,11 @@ original reports passed structural checks and every candidate has a settled
 independent assessment, not that all assessed category coverage is complete.
 The prepared `coverage` record retains incomplete attempts and their original
 coverage evidence. Consolidate these findings without rerunning reviewers or
-having validators fill missing discovery. Pending candidate validation, missing
+having validators fill missing discovery. Completed coverage supplements add
+their candidates and independent assessments without replacing originals.
+`coverage.resolutions` binds each resolved original attempt to its supplement
+and assessment; unresolved gaps still force an incomplete result.
+Pending candidate validation, missing
 reports, invalid bindings and incomplete attempt history still prevent merging.
 
 An incomplete coverage record forces the assembled review outcome to

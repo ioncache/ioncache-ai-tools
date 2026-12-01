@@ -3,7 +3,7 @@
 After SETUP.md, use `review_dispatch.py` for routine standalone collection.
 It composes the existing record checks, independent-assessment packets, identity
 binding and assembly. It never launches, messages or stops workers, chooses
-findings, posts comments or adds an agent stage. Native tools remain authoritative.
+findings or posts comments. Native tools remain authoritative.
 
 ## Deliver native events
 
@@ -67,6 +67,10 @@ report immediately, retains the original, and reserves its independent report
 adjudicator without waiting for other category workers.
 For decision-only packets, binding also expands explicit judgments from the
 original candidate data. The caller does not reconstruct full assessments.
+Named actionable coverage gaps prepare one bounded same-category supplement
+and then its independent report assessment under PACKETS.md. These use normal
+`launch-native` actions and preserved reservations, not replacement discovery.
+The helper does not merge while a reserved supplement is still pending.
 
 | Action | Caller responsibility |
 | --- | --- |
@@ -89,7 +93,10 @@ prepares one merge packet under ASSEMBLY.md. On its native completion it binds
 the observed merge identity, applies explicit decisions, checks final assignments
 and source identity, and records verification. Rejected candidates and unknown
 evidence fields remain retained. Coverage gaps and source drift cannot become
-complete outcomes. The caller still owns exceptional claim validation and
+complete outcomes. An eligible successful startup retry can satisfy its original
+assignment while the failed attempt remains in history; completion checks active
+category coverage, not success of every superseded discovery attempt.
+The caller still owns exceptional claim validation and
 supplemental findings; use the direct protocols for those paths.
 
 ## Resume and recovery

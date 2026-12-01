@@ -83,6 +83,24 @@ successful native terminal event and session identity are also required. Code th
 checks the assigned JSON report. A report file alone is never completion.
 Assessment starts when its report completes; only merge waits for the collection.
 Each pending claim receives at most one independent validation assignment.
+Named coverage gaps may receive one same-category supplement and a separate
+assessment before merge. Failed or unresolved recovery stays incomplete; it
+does not launch another roster or recursively add recovery workers.
+
+The runner emits native worker counts and active purposes to stderr when their
+state changes, with a heartbeat every 30 seconds. These are separate CLI
+processes, not agents in the caller's task-tool list. Terminal process counts do
+not establish complete review coverage; incomplete results and native failures
+remain visible. `inspect` returns observed worker identities, statuses, results
+and elapsed run time without launching or changing work.
+When the host buffers shell output, use `inspect` while the command remains
+active and report that evidence to the user. Do not infer inactivity from an
+empty task-tool list or start replacement workers.
+`review-live-progress` independently disables automatic progress messages, not
+inspection, execution or canonical reporting. Progress is never appended to the
+canonical report or its stdout. An absent, closed or broken stderr suppresses
+progress output without interrupting collection or redirecting it to stdout.
+Snapshot errors report unavailability only when that diagnostic can be written.
 
 ## Resume, cancellation and reporting
 

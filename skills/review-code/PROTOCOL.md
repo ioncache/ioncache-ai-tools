@@ -38,6 +38,12 @@ Honor the supplied target, base, snapshot, scope and tool limits. Every category
 receives the whole candidate-file inventory and checks its own file-level
 applicability. A language-specific packet's technical-applicability record
 establishes why it was dispatched, not that every candidate uses that language.
+For a `coverage_recovery` packet, that inventory is context, not a new discovery
+assignment. Complete only the named missing source investigations under your
+one category. Read every gap file and necessary caller in full; return any new
+candidates and the completed IDs in `coverage.resolved_gaps`. Do not repeat the
+original review or read another worker's drafts. Report partial when a named
+gap remains. Your result receives a separate independent assessment.
 Inspect actual source, including embedded code; apply language-specific
 instructions only to the matching portions.
 Before bulk reading or claim probes, use the diff and symbol/reference searches

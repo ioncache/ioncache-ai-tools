@@ -231,10 +231,12 @@ remain after synchronization finishes.
 | `review-input-reuse` | Reuse immutable inputs for matching ordinary review invocations when durable records are enabled; disabling prepares separate input definitions without changing review coverage or execution routing |
 | `review-dispatch` | Compose native-event collection, report checks, independent-assessment packets, binding and assembly in code; disabling it retains direct handoffs and never changes native dispatch authority |
 | `review-runner` | Execute a frozen standalone manifest through fresh native CLI sessions with code-owned scheduling, terminal collection and reporting; disabling retains direct native dispatch |
+| `review-live-progress` | Emit native worker state changes and 30-second heartbeats to stderr; disabling retains read-only inspection and canonical reporting |
+| `review-coverage-recovery` | In new incremental assembly phases, complete bounded named coverage gaps once with a same-category supplement and independent assessment; requires partial consolidation and preserves approved dispatch limits |
 | `review-comparison` | Retain private discovery and classification snapshots and compare explicitly matched issues without changing review decisions or launching models |
 | `review-assessment-decisions` | Let report adjudicators supply explicit judgments and corrections while code carries unchanged candidate data; disabling retains full assessment output, not weaker assessment |
 | `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
-| `review-source-batches` | Batch bounded source reads and checkpoint updates; requires work progress. Disabling retains native reads and the same coverage requirements, not automatic read credit |
+| `review-source-batches` | Batch bounded source reads and checkpoint updates, including private pages for separate parallel native reads; requires work progress. Disabling retains native reads and the same coverage requirements, not automatic read credit |
 | `review-claim-sources` | Require source accounting for candidates and rejected hypotheses before reviewer completion; disabling it removes the structured accounting requirement, not necessary supporting reads or independent assessment |
 | `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
 | `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |

@@ -250,6 +250,29 @@ by `review-source-batches` and requiring work progress. Saved packets without
 the field keep native reads. Do not change the frozen contract during a phase.
 The helper also honors a current opt-out without removing saved evidence.
 
+Prefer `prepare-reads` with the same input shown below for long reads. It writes
+four bounded source pages under this assignment's own
+`<progress_file>.sources/` directory and returns their absolute paths and byte
+sizes. Read those files with separate parallel native file-read calls. Never
+concatenate them into one tool response: each page keeps the same output bound
+as `read`, so parallelism does not require a larger host output limit.
+Each page file uses `text_fragments` in place of `text`: concatenate these
+ordered strings without separators to recover the exact source. Physical JSON
+lines stay at most 1800 bytes, avoiding a single long escaped source string.
+`--max-batches` accepts 1 through 8; reduce it for the host's available context.
+Only native reads run in parallel. Serialize calls that update this worker's
+checkpoint to avoid competing writes.
+
+Preparation grants no read credit. Acknowledge only receipt IDs inside pages
+actually received and inspected, not IDs recovered from checkpoint state.
+The preparation's `next` cursor indexes its original input `files` list.
+Ignore individual pages' cursors when continuing a prepared group.
+Pages are helper-generated source-delivery artifacts, not shared worker notes;
+never inspect another worker's pages. Private page writes are authorized only
+through this helper. Existing `read` and native reads remain available when a
+host cannot deliver separate file responses. This reduces serial source-delivery
+handoffs, not required source coverage; real latency still needs native measurement.
+
 ```sh
 python3 -B "/absolute/plugin/scripts/review_work.py" read "/private/packet.json" --input - <<'JSON'
 {
@@ -483,6 +506,9 @@ worker must use the generated read-only precheck before `finish` or `submit`.
 If missing reads are discovered after archival, retain the original report and
 receipt and record the exact coverage gap. Independently assess existing
 candidates where possible; do not launch another category reviewer.
+An otherwise structurally complete report with a newly identified source
+investigation can use the bounded coverage-completion contract below. That
+supplement is separate evidence, not a restart or revised original report.
 Do not rewrite an archive, mutate a collected result, treat new reads as a format
 repair, or promise an unsupported free continuation. Exhausted capacity remains
 incomplete while other authorized work continues.
@@ -564,13 +590,67 @@ them now, even if other categories are missing or running. Track in-flight
 assessment handles in the caller's existing assignment map so repeated
 readiness checks do not launch duplicate work. `merge_ready` requires all
 structurally usable original reports and settled independent candidate assessments.
-With partial consolidation enabled, assessed coverage gaps do not block merging;
+Before final merge, finish any reserved coverage supplements and their independent
+assessments. The dispatcher waits for those reservations even before native
+registration. Direct callers must retain that same pending-work distinction.
+With partial consolidation enabled, remaining assessed coverage gaps do not block merging;
 `coverage_complete` remains false. Otherwise coverage must also be complete.
 Only then launch final merge. `consolidated` records a checked assembly even when
 coverage gaps keep `complete` false. Deliver that incomplete report without
 rerunning discovery, posting it or treating it as development acceptance.
 The helper writes nothing and launches no agents. An unfinished result is
 progress, not a new permission fence or grounds to discard completed work.
+
+### Bounded coverage completion
+
+`review-coverage-recovery` enables `coverage_contract: 1` in new incremental
+assembly phases with partial consolidation. Older phases retain their contract.
+An independent assessor can identify `coverage_gaps`, each with `id`,
+`description` and nonempty `files`. This list must enumerate all remaining
+bounded source investigations. Missing reports, invalid original discovery,
+contamination and vague limitations are not replacement-review opportunities.
+
+The standalone dispatcher prepares at most one supplement per otherwise-complete
+original report. It uses the original category's frozen instructions, no original
+finding checklist, a fresh identity and distinct result/progress files. It binds
+the original attempt, packet, report and assessment identities. It completes only
+the named work and reads each gap file and necessary caller in full. Direct and
+autonomous-development callers use the same helper:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_assignments.py" coverage-packet \
+  "/private/plan.json" "/private/original-attempt.json" "/private/bound-assessment.json" \
+  --assignment "security-coverage" --result-file "/private/security-coverage.json"
+```
+
+Save this packet unchanged and dispatch one Category reviewer. Add its attempt
+with the parent's `round`, keep the original active, and append the supplement
+to that category's active list. Its parent-bound round neither advances nor
+resets category replacement accounting, even after a sibling's startup retry.
+Preserve failed attempts; a failed supplement
+without a report, or one whose independent assessor failed, is not active
+assessed evidence. Retain its raw candidates and explicit gap rather than
+discarding the original findings or claiming acceptance.
+The report's `coverage.resolved_gaps`
+names completed gap IDs; `complete` requires all of them and their full reads.
+Batched reads may deliver private baseline/link source inputs named by a gap
+only when they are also frozen candidate files. A gap does not authorize reading
+another worker's private report. The exclusion covers the complete frozen phase
+scratch directory, even when result files live in nested directories. Its boundary
+comes from the frozen research directory's parent, not the result file's parent.
+If that metadata is unavailable, use native source reads and checkpoint evidence.
+Delivery still requires receipt acknowledgment.
+Use the ordinary assessment-packet/bind-assessment path for a fresh Report
+adjudicator. Include that assessment alongside the original, not instead of it.
+All candidates enter final reconciliation with their discovering category.
+
+Progress reports `coverage_resolutions` only for matching original identities
+and complete independently assessed supplements. Originals remain unchanged.
+Do not recursively supplement a supplement, reopen completed discovery, refund
+replacement rounds or increase an approved dispatch allowance. Disabled recovery,
+insufficient capacity, failed or partial work, and unresolved assessment keep
+coverage incomplete. Settle available candidates and deliver the remaining gaps
+without posting or accepting development work.
 
 When the frozen `configuration.report_assembly_enabled` is true, use
 [ASSEMBLY.md](ASSEMBLY.md) after `merge_ready`. Code prepares the input identity.
@@ -724,6 +804,9 @@ dispatch. An existing category's corrected instruction content is not ordinary
 capacity sharding: known invalid isolation requires the loop's reconciliation
 path. A setting that disables a category removes only its outstanding obligation;
 retain its prior attempts as diagnostics outside active coverage.
+Archived coverage supplements retain their structural history but impose no
+active assessment obligation. Re-enabling the category restores its original
+assessment and supplement bindings; archived history does not waive them.
 Do not rebuild existing packets merely because installed source bytes changed.
 New language records may fill gaps in the same phase, preserving all existing
 records and packets. They may resolve an unknown language prerequisite and add

@@ -57,6 +57,10 @@ findings are never posted.
 An assembled report with incomplete category coverage is also not postable,
 even when every displayed finding is independently assessed. Deliver it locally
 with its gaps; do not erase them or rerun discovery to obtain publication.
+Bounded coverage completion must pass the shared final checker with the original
+identities and its independently assessed supplement. A supplemental worker's
+success alone never authorizes posting. Newly found issues keep their discovering
+category's prefix, not an adjudicator prefix.
 Read finalized assessments, never draft progress checkpoints. A compaction
 checkpoint is not a completed report or evidence that coverage passed.
 Record publication's terminal outcome in the private run log. Close that log
