@@ -118,15 +118,15 @@ Register dispatched child workers, including nested coordinators. The root
 caller owns the run interval; it does not await its own future terminal notice.
 
 The following table lists each event's exact `data` fields. Every listed field
-is required, including nullable ones. `assignment` names the reserved attempt;
-`source` describes the actual retained evidence or caller observation.
+is required unless marked optional, including nullable ones. `assignment` names
+the reserved attempt; `source` describes the retained evidence or caller observation.
 
 | Type | Data |
 | --- | --- |
 | `reserve` | `assignment`, `role`, `category`, `retry_of`, `result_file`, `required` |
 | `register` | `assignment`, `worker`, `source`; `worker` is an observed native ID, or null for failed allocation |
 | `work-started` | `assignment`, `source`, `native_at`, `evidence_file` |
-| `terminal` | `assignment`, `status`, `source`, `native_at`, `evidence_file`, `failure_kind`, `work_started` |
+| `terminal` | `assignment`, `status`, `source`, `native_at`, `evidence_file`, `failure_kind`, `work_started`; optional `model: {name, source}` for an observed native model |
 | `result` | `assignment`, `outcome`, `output_file`, `finalized`, `source` |
 | `usage` | `assignment`, `source`, `metrics`; metrics map native metric names to finite nonnegative numbers |
 | `native-lifecycle` | Helper-generated `assignments` and immutable `evidence_file`; enriches timestamps without changing outcomes or collection receipts |
@@ -144,6 +144,12 @@ or unknown (null). A startup failure means an immediate native initialization
 failure before any review work, not a missing, malformed or partial report.
 Retain the original native notification as `evidence_file`. These captures must
 be immutable files, not live transcripts that continue changing.
+
+The runner carries the receipt's observed model and its native transcript source
+into the terminal event. This supplies runtime model labels even when native
+timestamps are unavailable; caller-observation timing stays labelled as such.
+Omit model evidence when unavailable, never substitute a requested model.
+Existing finalized reports remain unchanged on resume.
 
 `result` records coordinator processing only after native terminal notification.
 Its outcome is `complete`, `incomplete`, `failed`, `cancelled`, or `unavailable`.

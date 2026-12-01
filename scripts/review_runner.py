@@ -88,10 +88,12 @@ class Runner:
         self.runtime.archive(review_run.load(self.runtime.log)["assignments"][job["assignment"]],
                              provenance=provenance)
         if row["terminal"] is None:
+            model = ({"model": {"name": receipt["model"], "source": str(files["stdout"])}}
+                     if receipt["model"] else {})
             return self.deliver(
                 "terminal", job["assignment"], status=receipt["status"], source=source, native_at=None,
                 evidence_file=str(files["receipt"]), failure_kind=receipt["failure_kind"],
-                work_started=receipt["work_started"])
+                work_started=receipt["work_started"], **model)
         return None
 
     def launch(self, action, configuration):

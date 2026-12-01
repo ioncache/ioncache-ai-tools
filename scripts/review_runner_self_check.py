@@ -8,6 +8,7 @@ import pytest
 import review_assignments
 import review_compare
 import review_dispatch
+import review_dispatch_self_check
 import review_options
 import review_process
 import review_publication
@@ -26,7 +27,7 @@ def native(monkeypatch):
     return profile
 
 
-def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False):
+def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False, model="fixture-model"):
     launches = []
 
     def launch(runner, action, configuration):
@@ -62,7 +63,7 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
                      "decisions": [{"record": row["ref"], "reason": "Judgment stands"} for row in merge["records"]]}
         review_setup.save(Path(action["result_file"]), value)
         review_setup.retain(directory / "receipt.json", {
-            "job": job["identity"], "worker": "observed-" + action["assignment"], "model": "fixture-model",
+            "job": job["identity"], "worker": "observed-" + action["assignment"], "model": model,
             "status": "failed" if failure else "completed", "failure_kind": "runtime" if failure else None,
             "work_started": None, "exit_code": 1 if failure else 0,
             "started": review_run.now(), "finished": review_run.now(), "error": failure})
@@ -78,6 +79,7 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     first = capsys.readouterr().out
     assert len(launches) == 5 and len(set(launches)) == 5
     assert "## Runtime" in first and "### Agents" in first and "handback:" in first
+    assert first.count("| fixture-model | completed |") == 5
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
     comparison_path = review.private / "runner/comparison.json"
     comparison = review_setup.read(comparison_path)
@@ -101,6 +103,35 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert review_runner.main(["run", review.path]) == 2
     assert "canonical report changed" in capsys.readouterr().err
     assert len(launches) == 5
+
+
+@pytest.mark.parametrize("model", ["native-observed-model", None])
+def test_runtime_models_use_observations_not_requested_choices(source, native, monkeypatch, capsys, model):
+    original = review_dispatch_self_check.decisions_for
+
+    def selected(result):
+        value = original(result)
+        value["selection"]["roles"] = {
+            role: {key: choice[key] for key in ("model", "effort")}
+            for role, choice in result["review_options"]["roles"].items()}
+        return value
+
+    monkeypatch.setattr(review_dispatch_self_check, "decisions_for", selected)
+    review = Fixture(source, ["--run-details", "--model-selection", "configured",
+                             "--reviewer-model", "requested-only", "--lead-model", "requested-only"])
+    install_launch(monkeypatch, review, model=model)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    output = capsys.readouterr().out
+    assert output.count(f"| {model or 'unknown'} | completed |") == 5
+    assert "| requested-only | completed |" not in output
+    timing = review_run.timing_document(review_run.load(review.manifest["run_log"]))
+    for row in timing["agents"]:
+        assert row["started"]["kind"] == row["finished"]["kind"] == "observation"
+        if model is None:
+            assert row["model"] is None
+        else:
+            assert row["model"]["name"] == model
+            assert row["model"]["source"].endswith("/stdout.jsonl")
 
 
 @pytest.mark.parametrize("disabled", [True, False])

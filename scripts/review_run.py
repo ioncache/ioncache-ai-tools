@@ -362,7 +362,7 @@ def work_started(state, record):
 def terminal(state, record):
     data = record["event"]["data"]
     fields(data, ("assignment", "status", "source", "native_at", "evidence_file",
-                  "failure_kind", "work_started"))
+                  "failure_kind", "work_started"), ("model",))
     row = assignment(state, data)
     require(row["registration"] is not None and row["status"] not in TERMINAL,
             "Native terminal outcome already recorded or assignment not registered")
@@ -370,6 +370,10 @@ def terminal(state, record):
     text(data["source"], "Native terminal source")
     text(data["evidence_file"], "Original native terminal evidence file")
     require(record["files"]["evidence_file"]["bytes"] > 0, "Native evidence file cannot be empty")
+    if "model" in data:
+        fields(data["model"], ("name", "source"))
+        text(data["model"]["name"], "Observed dispatched model")
+        text(data["model"]["source"], "Model evidence source")
     native_time(data)
     require(data["work_started"] is None or type(data["work_started"]) is bool,
             "work_started must be native true, false or unknown (null)")
@@ -703,7 +707,8 @@ def timing_document(state):
             "status": row["status"], "queued": row["queued"],
             "started": native.get("started") or row["work_started"] or row["registration"],
             "finished": native.get("finished") or finished,
-            "model": native.get("model"),
+            "model": native.get("model") or (
+                terminal_record["data"].get("model") if terminal_record is not None else None),
             "collected": row["result"]["collected"] if row["result"] else None, "usage": row["usage"],
         })
     return {"schema": 1, "review": state["run"], "started": state["started"],
