@@ -83,6 +83,31 @@ def test_reused_deletions_receive_new_private_material_paths(source, tmp_path):
     assert [Path(path).read_bytes() for path in old] == [Path(path).read_bytes() for path in new]
 
 
+def test_legacy_filter_spellings_reuse_without_rewriting_frozen_inputs(source, tmp_path):
+    (source / "extra.txt").write_text("extra\n")
+    _, first, bundle = frozen(source, tmp_path)
+    value = review_setup.read(bundle)
+    value["scope"]["path_filters"] = ["extra.txt", "./app.txt", "app.txt"]
+    value = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
+    review_setup.save(bundle, value)
+    before = bundle.read_bytes()
+    original_log = Path(first["run_log"]).read_bytes()
+    reused = review_inputs.reuse(bundle)
+    review_inputs.freeze(reused["setup_file"], bundle)
+    assert reused["input_bundle"] == value["identity"]
+    assert bundle.read_bytes() == before
+    assert Path(first["run_log"]).read_bytes() == original_log
+    assert review_setup.read(reused["plan"])["request"]["files"] == ["app.txt", "extra.txt"]
+    value["scope"]["path_filters"] = ["app.txt"]
+    changed = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
+    with pytest.raises(ValueError, match="Frozen source scope changed"):
+        review_inputs.verify(changed)
+    value["scope"]["path_filters"] = None
+    changed = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
+    with pytest.raises(ValueError, match="Frozen path filters need a list"):
+        review_inputs.verify(changed)
+
+
 def test_input_reference_cannot_claim_a_different_definition(source, tmp_path):
     _, first, bundle = frozen(source, tmp_path)
     second = review_inputs.reuse(bundle)

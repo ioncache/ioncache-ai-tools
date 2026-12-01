@@ -51,6 +51,8 @@ repository or file/directory review, with repeated `--file` filters relative to
 change set is retained as empty, not expanded to the whole repository.
 Equivalent path spellings, filter order and duplicate filters are normalized
 before input identity is computed.
+Older frozen bundles keep their original filter spelling and identity; reuse
+checks the resolved scope without rewriting the bundle.
 Ignored inputs, non-Git targets, submodules and special files need the existing
 explicit identity/coverage protocol in PACKETS.md; do not pretend this helper
 fingerprints them. Deleted source and symlink text become readable private

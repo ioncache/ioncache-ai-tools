@@ -28,9 +28,12 @@ def verify(value):
     assignments.require(current == value["review_options"]["configuration"],
                         "Frozen configuration changed; restore it or prepare a distinct comparison cohort")
     scope = value["scope"]
+    assignments.require(isinstance(scope["path_filters"], list), "Frozen path filters need a list")
     actual = setup.source_scope(Path(value["project"]), scope["base"], files=scope["path_filters"],
                                 all_files=scope["all_files"], head=scope["head"])
-    assignments.require(actual == scope, "Frozen source scope changed; restore it or prepare a distinct cohort")
+    normalized_scope = {**scope, "path_filters": actual["path_filters"]}
+    assignments.require(actual == normalized_scope,
+                        "Frozen source scope changed; restore it or prepare a distinct cohort")
     sources = {key: [setup.source_record(row) for row in value["decisions"][key]]
                for key in ("project_sources", "project_categories")}
     assignments.require(sources == value["governing_sources"],
