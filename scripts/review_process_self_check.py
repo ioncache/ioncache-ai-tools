@@ -129,3 +129,16 @@ def test_explicit_plugin_source_is_passed_to_native_cli_and_drift_prevents_new_l
         review_process.prepare(directory, action, runtime, profile)
     with pytest.raises(ValueError, match="only Copilot"):
         review_process.profile("claude", plugin_dir=root)
+
+
+def test_native_command_retains_scoped_permissions_for_quoted_helpers(process_job):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    command = review_process.command(job)
+    permissions = {command[index + 1] for index, value in enumerate(command) if value == "--allow-tool"}
+    helper = job["helpers"]["review_work"]
+    assert f"shell('{helper}':*)" in permissions
+    assert f'shell("{helper}":*)' in permissions
+    assert "shell" not in permissions and "write" not in permissions
+    assert f"write({job['plugin_root']}/**)" in command
+    assert "--allow-all-paths" not in command and "--allow-all-tools" not in command

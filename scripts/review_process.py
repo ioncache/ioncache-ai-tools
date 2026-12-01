@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import signal
@@ -22,6 +23,15 @@ import review_source
 
 
 HOSTS = ("claude", "copilot", "codex")
+
+
+def copilot_helper_rules(helpers):
+    rules = []
+    for path in helpers.values():
+        single = "'" + path.replace("'", "'\"'\"'") + "'"
+        double = '"' + re.sub(r'([\\$`"])', r'\\\1', path) + '"'
+        rules.extend(f"shell({spelling}:*)" for spelling in (path, single, double))
+    return rules
 
 
 def profile(host, allow=(), plugin_dir=None):
@@ -67,7 +77,7 @@ def command(job):
                 "--disable-builtin-mcps", "--available-tools", "view", "glob", "rg", "bash",
                 "apply_patch", "web_fetch", "--deny-tool", f"write({job['root']}/**)"]
         for rule in [f"write({job['private']}/**)",
-                     *(f"shell({path}:*)" for path in job.get("helpers", {}).values())]:
+                     *copilot_helper_rules(job.get("helpers", {}))]:
             args += ["--allow-tool", rule]
         for rule in job["profile"]["allow_tools"]:
             args += ["--allow-tool", rule]
@@ -87,6 +97,10 @@ def command(job):
         args += ["--model", choice["model"]]
     if job["profile"].get("plugin_source"):
         args += ["--plugin-dir", job["profile"]["plugin_source"]["root"]]
+    if job.get("plugin_root") and host in ("copilot", "claude"):
+        args += ["--add-dir", job["plugin_root"]]
+        args += (["--deny-tool", f"write({job['plugin_root']}/**)"] if host == "copilot" else
+                 ["--disallowedTools", f"Edit(/{job['plugin_root']}/**)"])
     return args
 
 
@@ -265,6 +279,7 @@ def prepare(directory, launch, runtime, native_profile):
         "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
         "session": str(uuid4()), "profile": native_profile, "root": runtime.plan["request"]["root"],
         "private": str(runtime.private), "selection": runtime.manifest["selection"]["roles"][role],
+        "plugin_root": str(Path(__file__).resolve().parents[1]),
     })
     review_setup.retain(target, job)
     return job

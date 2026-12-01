@@ -28,15 +28,17 @@ python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.js
 
 The runner hashes shipped scripts, hooks, skills, configuration and manifests,
 passes the explicit directory to Copilot, and retains a session/job-bound receipt
-from the plugin's actual `sessionStart` adapter. It compares loaded bytes to that
-pin and checks for drift before later launches. Restore the original checkout to
+from the plugin's actual `sessionStart` adapter when the host runs it. Otherwise
+native `session.skills_loaded` events bind the loaded skill path to source hashes
+checked before launch and after exit; that evidence does not attest hook execution.
+It compares observed source to the pin and checks for drift before later launches. Restore the original checkout to
 continue a drifted run; never silently substitute another source or restart workers.
-Missing or mismatched startup evidence is reported as unverified, not inferred from
+Missing or mismatched native source evidence is reported as unverified, not inferred from
 the flag, version string or model's assertion. It does not erase review results or
-grant permissions. The receipt proves that adapter executed, not that no other
+grant permissions. A startup receipt proves that adapter executed, not that no other
 extensions were loaded or that a model followed every instruction.
 
-Loaded-source receipts currently support Copilot only. Other hosts retain their
+Loaded-source evidence currently supports Copilot only. Other hosts retain their
 native execution evidence but loaded-plugin equivalence remains unverified.
 Source attestation is part of `review-runner` and follows its opt-out. Reuse
 SETUP.md's frozen input bundle for source/policy/options and use identical runner
@@ -51,7 +53,11 @@ review. Never use a runner to bypass a missing native capability or permission.
 
 Claude and Copilot expose a bounded file/read/shell/web tool set without worker
 launch tools. Source file edits are denied; private report writes and generated
-launchers for the existing record helpers are permitted. These launchers invoke
+launchers for the existing record helpers are permitted. Copilot rules include
+the exact unquoted, single-quoted and double-quoted launcher spellings because
+native shell permission matching distinguishes them. The plugin source is also
+readable for helper schemas, with native file-write denial retained.
+These launchers invoke
 the same shipped Python helpers without granting arbitrary Python execution.
 `--allow-tool RULE` retains a caller-authorized native permission rule for additional
 evidence access; never add blanket shell/write approvals to make a failure disappear.

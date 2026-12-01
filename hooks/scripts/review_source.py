@@ -65,7 +65,10 @@ def observation(job, directory):
     if expected is None:
         return {"status": "unverified", "reason": "No explicit native plugin source was pinned"}
     try:
-        value = read(Path(directory) / "source-receipt.json")
+        try:
+            value = read(Path(directory) / "source-receipt.json")
+        except FileNotFoundError:
+            return native_observation(job, directory)
         if value["job"] != job["identity"] or value["session"] != job["session"]:
             raise ValueError("Native startup receipt belongs to a different job/session")
         if value["source"] != expected or describe(expected["root"]) != expected:
@@ -74,3 +77,38 @@ def observation(job, directory):
                 "evidence": str(Path(directory) / "source-receipt.json")}
     except (OSError, ValueError, KeyError, TypeError) as error:
         return {"status": "unverified", "reason": str(error)}
+
+
+def native_observation(job, directory):
+    expected = job["profile"]["plugin_source"]
+    path = Path(directory) / "stdout.jsonl"
+    sessions, loaded = set(), set()
+    with path.open("rb") as stream:
+        while line := stream.readline(16 * 1024 * 1024 + 1):
+            if len(line) > 16 * 1024 * 1024:
+                raise ValueError("Native source event exceeds its size bound")
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            data = event.get("data") or {}
+            if not isinstance(data, dict):
+                raise ValueError("Malformed native source event data")
+            if event.get("type") == "session.start":
+                sessions.add(data["sessionId"])
+            if event.get("type") == "session.skills_loaded":
+                for skill in data.get("skills", []):
+                    if not isinstance(skill, dict):
+                        raise ValueError("Malformed native skill-load evidence")
+                    if skill.get("commandName") == "ioncache-ai-tools:review-code" and skill.get("source") == "plugin":
+                        loaded.add(skill["path"])
+    if sessions != {job["session"]} or not loaded:
+        raise ValueError("No matching native session skill-load evidence")
+    if loaded != {str(Path(expected["root"]) / "skills/review-code/SKILL.md")} or describe(expected["root"]) != expected:
+        return {"status": "mismatch", "reason": "Native loaded skill path or source bytes differ from the pin"}
+    return {"status": "verified", "root": expected["root"], "identity": expected["identity"],
+            "evidence": str(path),
+            "method": "Native session.skills_loaded path with matching pre-launch/post-exit source hashes; "
+                      "does not attest hook execution"}

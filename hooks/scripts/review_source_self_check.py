@@ -62,3 +62,19 @@ def test_source_receipt_cannot_be_adopted_by_another_job(source_job):
     job, private, adapter = source_job
     copilot_adapter.run_hook("sessionStart", {"sessionId": job["session"], "cwd": job["root"]})
     assert review_source.observation({**job, "identity": "other-job"}, private)["status"] == "unverified"
+
+
+@pytest.mark.parametrize("loaded", ["expected", "cached", "absent"])
+def test_native_skill_load_evidence_is_used_when_no_startup_hook_runs(source_job, loaded):
+    job, private, adapter = source_job
+    expected = job["profile"]["plugin_source"]["root"]
+    skills = ([] if loaded == "absent" else [{
+        "commandName": "ioncache-ai-tools:review-code", "source": "plugin",
+        "path": (expected if loaded == "expected" else "/other/cache") + "/skills/review-code/SKILL.md"}])
+    events = [{"type": "session.start", "data": {"sessionId": job["session"]}},
+              {"type": "session.skills_loaded", "data": {"skills": skills}}]
+    (private / "stdout.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    result = review_source.observation(job, private)
+    assert result["status"] == {"expected": "verified", "cached": "mismatch", "absent": "unverified"}[loaded]
+    if loaded == "expected":
+        assert "does not attest hook execution" in result["method"]
