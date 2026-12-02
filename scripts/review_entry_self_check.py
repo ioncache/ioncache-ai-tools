@@ -281,6 +281,35 @@ def test_invalid_first_proposal_does_not_freeze_the_shared_definition(source):
 
 
 @pytest.mark.process
+def test_native_option_parsing_rejects_repeated_malformed_aliases_without_stalling():
+    help_text = "Options:\n  " + "--,-" * 10000 + "!\n  -h, --help  Show help\n"
+    script = (
+        "import json, sys\n"
+        "sys.path.insert(0, sys.argv[1]); from review_entry import declared_flags\n"
+        "print(json.dumps(sorted(declared_flags(sys.stdin.read()))))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, str(Path(entry.__file__).parent)],
+        input=help_text, capture_output=True, text=True, timeout=5, check=True)
+    assert json.loads(result.stdout) == ["--help", "-h"]
+
+
+def test_native_option_parsing_preserves_aliases_and_excludes_description_flags():
+    help_text = (
+        "Usage: example --ignored\n"
+        "Options:\n"
+        "  -h, --help  Show help for --ignored\n"
+        "  --json,--output-format=json\n"
+        "      -c <key=value>  Configuration\n"
+        "  --no-cache\n"
+        "Examples:\n"
+        "  --ignored\n"
+    )
+    assert entry.declared_flags(help_text) == {
+        "-h", "--help", "--json", "--output-format", "-c", "--no-cache"}
+
+
+@pytest.mark.process
 @pytest.mark.parametrize("host", entry.review_process.HOSTS)
 @pytest.mark.parametrize("missing", [False, True])
 def test_native_readiness_uses_only_executable_version_and_help(source, tmp_path, monkeypatch, missing, host):

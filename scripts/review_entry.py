@@ -131,9 +131,9 @@ def declared_flags(help_text):
         elif line and not line[0].isspace():
             options = False
         elif options:
-            declaration = re.match(r"^ {2,6}(--?[\w-]+(?:,\s*--?[\w-]+)*)(?=\s|=|$)", line)
+            declaration = re.match(r"^ {2,6}(-[\w-]+(?:,\s*-[\w-]+)*)(?=\s|=|$)", line)
             if declaration:
-                flags.update(re.findall(r"--?[\w-]+", declaration[1]))
+                flags.update(re.findall(r"-[\w-]+", declaration[1]))
     return flags
 
 
