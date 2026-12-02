@@ -126,8 +126,8 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   final adjudicated assessment, with `priority` taken from its `priority_level`.
   In assembly mode this combines unchanged source fields with explicit judge
   changes, not a regenerated assessment.
-  Do not invent them yourself. If a field is missing, ask the same adjudicator
-  for it rather than writing it.
+  Do not invent missing fields. Use the bounded fresh correction-only procedure
+  below, or skip publication and retain the local review.
 - Comments are written for the person reading the PR. `fix_steps` and
   `done_when` go into a collapsed "Agent guidance" section on `Act` and
   `Decide` comments, with a fixed preamble telling agents to verify the

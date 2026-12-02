@@ -958,6 +958,22 @@ def read_json(path):
     return json.loads(Path(path).read_text())
 
 
+def assessment_report_input(inputs, attempt):
+    import report_json
+
+    identity = digest(attempt["result"])
+    for path in inputs:
+        try:
+            value = report_json.strict_loads(report_json.read_bytes(Path(path)).decode())
+        except (OSError, ValueError):
+            continue
+        kind = "attempt" if value == attempt else "report"
+        result = value["result"] if kind == "attempt" else value
+        if digest(result) == identity:
+            return {"path": path, "kind": kind, "result_identity": identity}
+    raise ValueError("Assessment inputs must deliver the original report or its exact retained attempt")
+
+
 def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None):
     verify_plan(plan)
     require(role in ("report-adjudicator", "finding-validator", "merge-adjudicator", "publication-inspector"),
@@ -969,6 +985,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
                     Path(path).resolve().name.endswith(".progress.json") for path in inputs),
             "Do not supply another worker's private progress; use its final report and source evidence")
     binding = None
+    report_input = None
     if role == "report-adjudicator" and plan.get("assessment_contract", 0) == 1:
         require(attempt is not None, "Supply --attempt with the original attempt for code-owned assessment binding")
         checked_attempt(plan, attempt)
@@ -978,6 +995,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         from review_progress import assessment_binding
 
         binding = assessment_binding(attempt)
+        report_input = assessment_report_input(inputs, attempt)
     names = ["PRINCIPLES.md", "ASSESSMENT.md", "assessment/COMMON.md",
              "assessment/DOCUMENTATION.md", "assessment/TESTS.md"]
     if "IO.md" in plan["policy_resources"]:
@@ -1000,7 +1018,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "Write one JSON object with attempt, worker, packet_identity, result_identity, coverage, "
             "evidence and assessments. Copy attempt, packet_identity and result_identity only. "
             "worker is your own observed identity or null, never the original reviewer's identity. "
-            "Assess every original candidate key, including rejected claims. An empty "
+            "Assess only result.candidates, including candidates you reject, not coverage.rejected_hypotheses. An empty "
             "assessments list still requires a coverage judgment and evidence. Coverage is complete "
             "or incomplete; candidate validation is valid, invalid, uncertain or pending."),
         "finding-validator": (
@@ -1018,7 +1036,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "Write one JSON object with coverage, evidence and assessments. The caller's bind-assessment "
             "helper supplies attempt, packet_identity, result_identity and the observed assessor worker. "
             "Do not copy those fields from inputs or identify yourself as the source reviewer. "
-            "Assess every original candidate key, including rejections. An empty assessments list "
+            "Assess only result.candidates, including candidates you reject, not coverage.rejected_hypotheses. An empty assessments list "
             "still requires coverage and evidence. Coverage is complete or incomplete; validation is "
             "valid, invalid, uncertain or pending. Preserve additional substantive fields. "
             "For a native development job also include outcome and a meaningful summary; those "
@@ -1030,7 +1048,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         contracts[role] = (
             "Write coverage (complete/incomplete), evidence (nonempty text list) and decisions, not "
             "copied assessments. Each decision has key (original candidate key), judgment and optional "
-            "changes. Include exactly one decision per candidate, including rejections; no candidates "
+            "changes. Include exactly one decision per result.candidates entry, not coverage.rejected_hypotheses; no candidates "
             "means decisions: []. Independently supply every judgment field: " +
             ", ".join(sorted(JUDGMENTS)) + ". evidence is a nonempty list; reason is a source-grounded "
             "explanation. reason_code is one of " + ", ".join(REASONS) + ". "
@@ -1056,6 +1074,8 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "omit coverage_gaps or return []; the limitation remains explicit. Complete coverage requires "
             "no open gaps. For a coverage supplement, judge only its named gaps and new candidates; "
             "do not re-assess the original findings or repeat completed discovery.")
+    if report_input is not None:
+        contracts[role] += " Assess the original report identified by report_input; other inputs are supporting evidence."
     request = plan["request"]
     return seal({
         **{key: request[key] for key in ("root", "base", "snapshot", "objective", "constraints")},
@@ -1063,6 +1083,7 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         "execution_instructions": execution_instructions(role),
         **({"decision_contract": 1} if decisions else {}),
         **({"assessment_binding": binding} if binding is not None else {}),
+        **({"report_input": report_input} if report_input is not None else {}),
         "result_file": private_result(request, filename), "inputs": inputs,
         "checks": check_policy(request),
         "research": {"directory": private_result(request, Path(request["scratch_directory"]) / "research"),

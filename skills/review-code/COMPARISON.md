@@ -17,15 +17,23 @@ and links it from the canonical report. It also retains the execution profile,
 native observed models, session-declared effort when attributable, and available
 native usage/turn measurements. Unknown observations remain unknown, not requested
 defaults. Missing model or effort observations leave execution comparability
-unverified. A capture failure is reported locally and never changes review
-acceptance, restarts workers or prevents delivery.
+unverified, not different. Compare only mutually observed facts. Workers are
+grouped by role and category, never paired by list position; missing observations
+cannot establish a conflict. Compatible occurrences must match one-to-one, preserving
+repeated observations; missing worker occurrences leave comparability unverified.
+Retain observed model, effort and execution-profile differences. A capture failure
+is reported locally and never changes review acceptance, restarts workers or
+prevents delivery. If saved comparison status is
+unreadable, preserve it and capture the original inputs at a writable private path.
 
 Direct callers execute DISPATCH.md's optional `comparison_command` after closure. This
 captures original handoff and assessment records, source-file hashes, the frozen
 scope/configuration, report-stage decisions, canonical merge decisions and the
 existing finalized timing/lifecycle measurements. The original duplicate records
 remain in the retained adjudication. Missing metrics stay unavailable; requested
-model choices are not observed identities.
+model choices are not observed identities. With `--run-log`, the run identity and
+discovery/adjudication inputs must match its retained finalized assembly or
+incomplete-run diagnostics.
 `source_batches` retains each attempt's reported batch counters when available.
 Prepared output bytes and issued receipts do not prove delivery or comprehension;
 acknowledged receipts remain reviewer claims. Missing historical counters stay
@@ -46,7 +54,8 @@ python3 -B "/absolute/plugin/scripts/review_compare.py" --project "/absolute/pro
 Omit `--run-log` for historical captures without valid finalized lifecycle
 evidence. The snapshot explicitly lacks those measurements; it does not claim
 completion. Output is immutable and repeatable. Use a new destination for changed
-evidence instead of overwriting history. The `review-comparison` opt-out disables
+evidence instead of overwriting history. Concurrent writers serialize retention;
+if a writer is active, retry after it finishes. The `review-comparison` opt-out disables
 capture and comparison without affecting review, posting or timing.
 
 Matching is a source-grounded annotation, not string similarity. A schema-1

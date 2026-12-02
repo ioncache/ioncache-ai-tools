@@ -1,6 +1,8 @@
 """Verify code-owned assessment expansion and frozen legacy compatibility."""
 
 import copy
+import json
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +46,38 @@ def test_decisions_preserve_candidate_payload_and_original_judgment(assessment):
     assert "summary" not in draft["decisions"][0]["changes"]
     assert bound["source_assessment"]["result_identity"] == records.digest(draft)
     assert (attempt, draft) == before
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_assessment_inputs_must_deliver_the_bound_report(assessment, empty):
+    review, packet, attempt, _ = assessment
+    attempt = copy.deepcopy(attempt)
+    if empty:
+        attempt["result"]["candidates"] = []
+        attempt["result"]["coverage"]["claim_sources"] = []
+    other = copy.deepcopy(attempt["result"])
+    other["limitations"].append("Evidence from a different report")
+    path = review.private / "different-report.json"
+    path.write_text(json.dumps(other))
+    with pytest.raises(ValueError, match="original report"):
+        records.assessment_packet(review.plan, "report-adjudicator", "direct-assessor",
+                                  str(review.private / "direct-result.json"), [str(path)], attempt=attempt)
+    path.write_text(json.dumps(attempt["result"]))
+    bound = records.assessment_packet(review.plan, "report-adjudicator", "direct-assessor",
+                                     str(review.private / "direct-result.json"), [str(path)], attempt=attempt)
+    assert bound["report_input"]["result_identity"] == records.digest(attempt["result"])
+
+
+def test_binding_rechecks_the_delivered_report_identity(assessment):
+    _, packet, attempt, draft = assessment
+    reference = packet["report_input"]
+    path = Path(reference["path"])
+    value = json.loads(path.read_text())
+    report = value["result"] if reference["kind"] == "attempt" else value
+    report["limitations"].append("Replaced after packet preparation")
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="original report"):
+        review_progress.bind_assessment(packet, attempt, draft, "independent-judge")
 
 
 @pytest.mark.parametrize("damage", ["missing-decision", "duplicate", "missing-judgment", "identity-change",

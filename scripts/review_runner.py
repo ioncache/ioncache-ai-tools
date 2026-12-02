@@ -181,7 +181,9 @@ class Runner:
         files = review_process.paths(directory)
         if files["receipt"].exists() or review_process.active(directory):
             return False
-        return not review_process.reconcile_unlaunched(directory)
+        if review_process.reconcile_unlaunched(directory):
+            return False
+        return not files["receipt"].exists() and not review_process.active(directory)
 
     def stop(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -189,6 +191,22 @@ class Runner:
         for directory in self.jobs():
             if not review_process.paths(directory)["receipt"].exists():
                 review_setup.retain(review_process.paths(directory)["cancel"], {"requested": True})
+
+    def retained_posting(self):
+        path = self.directory / "posting-outcome.json"
+        if not path.exists():
+            return None
+        receipt = review_setup.read(path)
+        records.require(isinstance(receipt, dict) and receipt.get("outcome") in (
+            "posted", "skipped", "failed", "mismatch"), "Invalid retained posting outcome")
+        published = self.directory / "publication-receipt.json"
+        if published.exists():
+            records.require(receipt == review_setup.read(published),
+                            "Retained posting outcome differs from the publication receipt")
+        else:
+            records.require(receipt["outcome"] == "skipped" and isinstance(receipt.get("reason"), str),
+                            "Retained publication outcome needs its original receipt")
+        return receipt
 
     def publication(self, result, configuration, facts):
         path = self.directory / "publication.json"
@@ -208,10 +226,11 @@ class Runner:
             review_setup.retain(path, {"final": final, **prepared})
         publication = review_setup.read(path)
         final = publication["final"]
-        receipt = {"outcome": "skipped", "reason": publication.get("skip")}
+        retained = self.retained_posting()
+        receipt = retained or {"outcome": "skipped", "reason": publication.get("skip")}
         job = publication.get("job")
         cancelled = (self.directory / "cancel.json").exists()
-        if job is not None:
+        if job is not None and retained is None:
             review_run.record(self.runtime.log, {
                 "id": "runner-reserve-publication", "type": "reserve", "data": {
                     **{key: job[key] for key in ("assignment", "role", "category", "result_file")},
@@ -393,6 +412,15 @@ class Runner:
             cancelled = (self.directory / "cancel.json").exists()
             if cancelled:
                 self.stop()
+            else:
+                for action in result.get("actions", []):
+                    if action["action"] != "reconcile-disabled-recovery":
+                        continue
+                    key = action["assignment"]
+                    if not review_process.paths(self.job_directory(key))["job"].exists():
+                        result = self.deliver("abandon", key, reason=(
+                            "Coverage recovery disabled before this runner created a native launch job"))
+                        state = review_run.load(self.runtime.log)
             running = [path for path in self.jobs() if
                        state["assignments"][review_setup.read(path / "job.json")["assignment"]]["terminal"] is None]
             if not cancelled:
@@ -414,6 +442,13 @@ class Runner:
                     running.append(self.job_directory(key))
             self.emit_progress(state)
             if not running:
+                repairable = [row for row in result.get("actions", []) if row["action"] == "recover-report" and
+                              state["assignments"][row["assignment"]].get("coverage_recovery") and
+                              state["assignments"][row["assignment"]]["result"] is None]
+                if repairable and not cancelled:
+                    return {"outcome": "unavailable", "actions": repairable,
+                            "reason": "Retained supplemental output needs evidence or representation repair. "
+                                      "Resume this manifest after repairing the same output; no discovery restart."}
                 if not cancelled and self.publication(result, configuration, facts):
                     continue
                 return self.finish(result, cancelled=cancelled)

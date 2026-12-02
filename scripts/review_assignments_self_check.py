@@ -262,11 +262,13 @@ class ReviewAssignmentTests(unittest.TestCase):
             self.assertEqual(packet["instruction_set"]["sources"][0], principles)
             self.assertIn(plan["policy_resources"]["IO.md"], packet["instruction_set"]["sources"])
         inputs = [str(self.scratch / "source-report.json")]
+        attempt = self.attempt(plan["packets"]["correctness"])
+        Path(inputs[0]).write_text(json.dumps(attempt["result"]))
         for role in ("report-adjudicator", "finding-validator", "merge-adjudicator"):
             with self.subTest(role=role):
                 packet = assignments.assessment_packet(
                     plan, role, role, str(self.scratch / f"{role}-result.json"), inputs,
-                    attempt=self.attempt(plan["packets"]["correctness"]) if role == "report-adjudicator" else None)
+                    attempt=attempt if role == "report-adjudicator" else None)
                 self.assertEqual(packet["instruction_set"]["sources"][0], principles)
                 self.assertIn(plan["policy_resources"]["IO.md"], packet["instruction_set"]["sources"])
                 self.assertFalse(any("/categories/" in item["source"]
@@ -1490,6 +1492,7 @@ class ReviewAssignmentTests(unittest.TestCase):
     def test_assessment_binding_uses_native_producer_without_rewriting_leaf_evidence(self):
         plan = assignments.prepare(self.request)
         attempt = self.attempt(plan["packets"]["correctness"])
+        Path(attempt["packet"]["result_file"]).write_text(json.dumps(attempt["result"]))
         packet = assignments.assessment_packet(
             plan, "report-adjudicator", "assess-correctness",
             str(self.scratch / "assessment.json"), [attempt["packet"]["result_file"]],
@@ -1516,6 +1519,7 @@ class ReviewAssignmentTests(unittest.TestCase):
     def test_assessment_binding_cli_preserves_originals_and_unknown_identity(self):
         plan = assignments.prepare(self.request)
         attempt = self.attempt(plan["packets"]["privacy"])
+        Path(attempt["packet"]["result_file"]).write_text(json.dumps(attempt["result"]))
         packet = assignments.assessment_packet(
             plan, "report-adjudicator", "assess-privacy", str(self.scratch / "assessment.json"),
             [attempt["packet"]["result_file"]], attempt=attempt)
@@ -2198,6 +2202,10 @@ class ReviewAssignmentTests(unittest.TestCase):
         for decision in judgment["decisions"]:
             decision["changes"] = {"anchor": None, "suggestion": None, "prior_thread": None,
                                    "effort": "quick", "fix_steps": "Return the required value."}
+        judgment["decisions"][0]["changes"]["title"] = "Handle EOF\nwithout losing data"
+        with self.assertRaisesRegex(ValueError, "title must be one line"):
+            review_assembly.assemble(posting, judgment)
+        judgment["decisions"][0]["changes"].pop("title")
         output = review_assembly.assemble(posting, judgment)
         output.update(attempts=handoff["attempts"], phase_id=plan["phase_id"], post_sensitive="private")
         post = review_assembly.post_input(output, context)
@@ -2256,18 +2264,38 @@ class ReviewAssignmentTests(unittest.TestCase):
         item.update(validation="invalid", disposition="ignored", severity="Low", reachability="Not reachable",
                     confidence="High", priority="None", report_action="None",
                     reason="Refuted by source", material=False)
+        assessments = {"id": "B2", "assignment": assignment["id"], "status": "collected", "submitted": {},
+                       "spec": {"store": assignment["store"], "jobs": []}}
+        for number, (attempt, draft) in enumerate(zip(handoff["attempts"], evidence["reports"]), 1):
+            path = Path(data["plan"]).with_name(f"assessment-{number}.json")
+            packet = assignments.assessment_packet(
+                plan, "report-adjudicator", f"assessment-{number}", str(path),
+                [attempt["packet"]["result_file"]], attempt=attempt)
+            draft = {**draft, "outcome": "complete", "summary": "Original candidate and coverage assessed"}
+            path.write_text(json.dumps(draft))
+            assessments["spec"]["jobs"].append({
+                "role": "adjudicator", "packet": packet, "result_file": str(path)})
+            assessments["submitted"][str(number)] = development_handoff.report_for(
+                assignment, assessments, number)["receipt"]
+            evidence["reports"][number - 1] = review_progress.bind_assessment(
+                packet, attempt, draft, draft["worker"])
+        state["handoffs"]["B2"] = assessments
         manifest = review_assembly.prepare(plan, handoff, evidence["reports"])
+        manifest_path = Path(data["plan"]).with_name("merge-input.json")
+        manifest_path.write_text(json.dumps(manifest))
         judgment = {"schema": 1, "input_identity": manifest["identity"], "worker": "merge-worker",
                     "outcome": "complete", "summary": "No material findings", "evidence": ["Fixture judgment"],
                     "decisions": [{"record": row["ref"], "reason": "Keep rejection"}
                                   for row in manifest["records"]]}
         judgment_path = Path(data["plan"]).with_name("judgment.json")
         judgment_path.write_text(json.dumps(judgment))
-        batch = {"id": "B2", "assignment": assignment["id"], "status": "collected", "submitted": {},
+        packet = assignments.assessment_packet(
+            plan, "merge-adjudicator", "merge", str(judgment_path), [str(manifest_path)])
+        batch = {"id": "B3", "assignment": assignment["id"], "status": "collected", "submitted": {},
                  "spec": {"store": assignment["store"], "jobs": [
-                     {"role": "adjudicator", "result_file": str(judgment_path)}]}}
+                     {"role": "adjudicator", "packet": packet, "result_file": str(judgment_path)}]}}
         batch["submitted"]["1"] = development_handoff.report_for(assignment, batch, 1)["receipt"]
-        state["handoffs"]["B2"] = batch
+        state["handoffs"]["B3"] = batch
         evidence["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
         Path(data["handoff"]).write_text(json.dumps(handoff))
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
@@ -2358,6 +2386,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         attempt = self.attempt(plan["packets"]["security"])
         attempt["result"]["coverage"]["read_log"].pop()
         original = copy.deepcopy(attempt)
+        (self.scratch / "attempt.json").write_text(json.dumps(attempt))
         packet = assignments.assessment_packet(
             plan, "report-adjudicator", "assess-gap", str(self.scratch / "assessment.json"),
             [str(self.scratch / "attempt.json")], attempt=attempt)

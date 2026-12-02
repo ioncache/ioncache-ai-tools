@@ -400,7 +400,7 @@ def prepare_reads(packet, request, *, max_bytes=DEFAULT_BATCH_BYTES, max_batches
                     "Retained source page changed; preserve evidence and use native reads")
         else:
             write_json(page, batch, encoder=page_encode)
-        pages.append({"path": str(page), "bytes": len(content)})
+        pages.append({"path": str(page), "bytes": len(content), "input_offset": offset})
         cursor = batch["next"]
         if cursor is None:
             break
@@ -422,8 +422,10 @@ def write_report(packet, draft):
     progress = status(packet)
     result = copy.deepcopy(draft)
     result["coverage"]["read_log"] = progress["read_log"]
+    excluded = {row["path"] for row in progress["caller_exclusions"]}
     result["coverage"]["caller_files"] = list(dict.fromkeys([
-        *strings(result["coverage"].get("caller_files", []), "Supporting caller files"),
+        *(path for path in strings(result["coverage"].get("caller_files", []), "Supporting caller files")
+          if path not in excluded),
         *progress["caller_files"]]))
     if progress["caller_exclusions"]:
         result["coverage"]["caller_exclusions"] = progress["caller_exclusions"]

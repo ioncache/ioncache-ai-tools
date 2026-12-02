@@ -134,6 +134,70 @@ class RunFixture(unittest.TestCase):
 
 
 class ReviewRunTests(RunFixture):
+    def test_torn_first_init_recovers_only_with_valid_frozen_inputs(self):
+        self.log.unlink()
+        tail = b'{"schema":1,"seq":0,"event":'
+        self.log.write_bytes(tail)
+        with self.assertRaises(ValueError):
+            run.recover(self.log)
+        invalid = copy.deepcopy(self.plan)
+        invalid["identity"] = "changed"
+        with self.assertRaises(ValueError):
+            run.init(self.log, invalid, "fixture")
+        self.assertEqual(self.log.read_bytes(), tail)
+        state = run.init(self.log, self.plan, "fixture", started=self.native_time(0))
+        self.assertEqual(state["event_count"], 1)
+        self.assertEqual(state["plan"], self.plan)
+        self.assertEqual(next(self.private.glob("run.jsonl.torn-*")).read_bytes(), tail)
+        self.reserve("correctness")
+        self.assertEqual(run.load(self.log)["event_count"], 2)
+        self.log.write_bytes(b'{"invalid":"complete record"}\n')
+        damaged = self.log.read_bytes()
+        with self.assertRaises(ValueError):
+            run.init(self.log, self.plan, "fixture")
+        self.assertEqual(self.log.read_bytes(), damaged)
+
+    def test_unreserved_initial_outputs_remain_owned_by_their_frozen_reviewer(self):
+        output = self.plan["packets"]["security"]["result_file"]
+        with self.assertRaisesRegex(ValueError, "initial"):
+            self.event("reserve", assignment="judge", role="report-adjudicator", category="security",
+                       retry_of=None, result_file=output, required=True)
+        self.assertEqual(run.load(self.log)["assignments"], {})
+        self.reserve("security")
+        self.complete("security-initial")
+        self.reserve("correctness")
+        self.complete("correctness-initial")
+        self.assertEqual(self.finish()["closed"]["outcome"], "complete")
+
+    def test_terminal_rejects_reversed_native_time_but_allows_unknown_finish_time(self):
+        self.reserve("security")
+        self.register("security-initial")
+        self.event("work-started", assignment="security-initial", source="Native start fixture",
+                   native_at=self.native_time(30), evidence_file=self.evidence("start"))
+        with self.assertRaisesRegex(ValueError, "ordered native timestamps"):
+            self.terminal("security-initial")
+        self.assertEqual(run.load(self.log)["assignments"]["security-initial"]["status"], "registered")
+        self.event("terminal", assignment="security-initial", status="completed", source="Observed finish",
+                   native_at=None, evidence_file=self.evidence("finish"), failure_kind=None, work_started=True)
+        self.result("security-initial")
+
+    def test_later_native_import_reconciles_only_generated_limitations(self):
+        self.log.unlink()
+        caller_note = "Native lifecycle unavailable for caller context; retain labelled observations."
+        run.init(self.log, self.plan, "fixture", started=self.native_time(0), limitations=[caller_note])
+        frozen = self.log.read_bytes()
+        self.initial_successes()
+        times = {"started": self.native_time(1), "finished": self.native_time(20)}
+        self.event("native-lifecycle", assignments={"security-initial": times},
+                   evidence_file=self.evidence("first-import"))
+        self.assertTrue(any("correctness-initial" in note for note in run.load(self.log)["limitations"]))
+        self.event("native-lifecycle", assignments={"correctness-initial": times},
+                   evidence_file=self.evidence("second-import"))
+        state = self.finish()
+        self.assertEqual(state["limitations"], [caller_note])
+        self.assertIn(caller_note, run.timing_document(state)["limitations"])
+        self.assertTrue(self.log.read_bytes().startswith(frozen))
+
     def test_native_final_record_without_newline_is_imported_but_truncated_tail_is_not(self):
         import review_native
 

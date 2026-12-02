@@ -87,6 +87,19 @@ class ReviewContextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity changed"):
             review_context.resolve(self.payload, "copilot")
 
+    def test_raw_and_shared_copilot_ids_reuse_the_same_binding_after_history_eviction(self):
+        for session in ("demo", "copilot-demo"):
+            with self.subTest(session=session):
+                self.write_history()
+                raw = {**self.payload, "sessionId": session}
+                shared = copilot_adapter.shared_input(raw)
+                self.assertEqual(review_context.native_identity(raw, "copilot"),
+                                 review_context.native_identity(shared, "copilot"))
+                expected = review_context.resolve(shared, "copilot")
+                self.assertIsNotNone(expected)
+                self.history.write_text("")
+                self.assertEqual(review_context.resolve(raw, "copilot"), expected)
+
     def test_explicit_native_root_assignment_is_isolated_without_restricting_unmarked_roots(self):
         events = {
             "copilot": {"type": "user.message", "data": {"content": self.prompt}},

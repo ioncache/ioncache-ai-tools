@@ -261,7 +261,9 @@ and existing controller evidence, not the workflow's reported outcome.
 Relative candidate paths resolve from the private store; paths outside it and
 symlinks are still refused. `check-report STORE --batch B --job N --candidate FILE`
 checks the same candidate shape and role contract read-only, without accepting
-work or spending corrections. Generated development prompts name exact outcomes
+work or spending corrections. Use `--report FILE` instead for the assigned full
+report before `finish`; owner completion also checks its referenced development
+report. Neither precheck writes report archives. Generated development prompts name exact outcomes
 and required role data from the validator's definitions. The independent
 `autonomous-development-report-contract` opt-out removes that added text only.
 Malformed candidates and controller-rejected report content share two corrections
@@ -275,7 +277,8 @@ Owner receipts bind both the envelope and its referenced development report,
 with matching outcomes. Older unbound owner receipts require explicit `finish`
 validation before collection, not an inferred historical binding.
 Final category acceptance for generated review batches compares active results
-with the archived reviewer bytes identified by the controller's validated receipts.
+and bound assessments with their archived worker outputs, and the final assembly
+with its input-bound collected merge judgment.
 Packet identities alone do not bind result contents. Restore altered handoff
 results from those archives without repeating completed review work.
 After shutdown reconciliation, `finish` can validate a started reviewer's original

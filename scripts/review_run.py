@@ -157,7 +157,7 @@ def locked(path, *, create=False, timeout=LOCK_SECONDS):
         os.close(fd)
 
 
-def read_records(fd, *, recovery_path=None):
+def read_records(fd, *, recovery_path=None, initialization=None):
     require(os.fstat(fd).st_size <= MAX_BYTES, "Run log exceeds the size limit")
     os.lseek(fd, 0, os.SEEK_SET)
     with os.fdopen(os.dup(fd), "rb") as stream:
@@ -168,7 +168,12 @@ def read_records(fd, *, recovery_path=None):
                 "Incomplete run-log append; run review_run.py recover LOG before resuming the same event")
         boundary = content.rfind(b"\n") + 1
         prefix, tail = content[:boundary], content[boundary:]
-        state = replay([decode(line) for line in prefix.splitlines()])
+        if prefix:
+            state = replay([decode(line) for line in prefix.splitlines()])
+        else:
+            require(initialization is not None,
+                    "Incomplete initialization; retry init with the original frozen plan and run inputs")
+            state = initialize_state({"event": {"data": initialization}, "recorded": now()})
         require(str(recovery_path) == state["paths"]["log"], "Run log moved; use its pinned location")
         import review_ledger
 
@@ -333,6 +338,9 @@ def reserve(state, record):
     if data["result_file"] is not None:
         destination = private_path(data["result_file"], state["paths"]).resolve()
         require(destination != Path(state["paths"]["log"]).resolve(), "Output must not overwrite the run log")
+        require(all(owner == key or Path(row["result_file"]).resolve() != destination
+                    for owner, row in state["initial"].items()),
+                "Output belongs to a frozen initial reviewer; use a distinct destination")
         require(all(row["result_file"] is None or Path(row["result_file"]).resolve() != destination
                     for row in state["assignments"].values()),
                 "Assignments must retain distinct output files")
@@ -412,7 +420,11 @@ def terminal(state, record):
         fields(data["model"], ("name", "source"))
         text(data["model"]["name"], "Observed dispatched model")
         text(data["model"]["source"], "Model evidence source")
-    native_time(data)
+    when = native_time(data)
+    started = row["work_started"]
+    if when is not None and started is not None and started["kind"] == "native":
+        require(instant(started["at"]) <= instant(when["at"]),
+                "Work start and terminal evidence need ordered native timestamps")
     require(data["work_started"] is None or type(data["work_started"]) is bool,
             "work_started must be native true, false or unknown (null)")
     require(data["failure_kind"] in (None, "startup", "runtime"), "Invalid failure kind")
@@ -576,12 +588,6 @@ def native_lifecycle(state, record):
                 instant(record["recorded"]), "Invalid native execution interval")
         require(row.get("native_lifecycle") in (None, times), "Conflicting native execution interval")
         row["native_lifecycle"] = times
-    missing = [key for key, row in state["assignments"].items()
-               if row["worker"] is not None and not row.get("native_lifecycle")]
-    if missing:
-        note = "Native lifecycle unavailable for " + ", ".join(missing) + "; retain labelled observations."
-        if note not in state["limitations"]:
-            state["limitations"].append(note)
 
 
 HANDLERS = {"reserve": reserve, "register": register, "work-started": work_started,
@@ -618,6 +624,13 @@ def replay(records, *, verify_files=True):
                 for row in initial)
         previous = record["identity"]
     require(state is not None, "Empty run log; initialize it from the original frozen plan")
+    if any(record["event"]["type"] == "native-lifecycle" for record in records):
+        missing = [key for key, row in state["assignments"].items()
+                   if row["worker"] is not None and not row.get("native_lifecycle")]
+        if missing:
+            note = "Native lifecycle unavailable for " + ", ".join(missing) + "; retain labelled observations."
+            if note not in state["limitations"]:
+                state["limitations"].append(note)
     state["head"] = previous
     state["event_count"] = len(records)
     return state
@@ -662,7 +675,7 @@ def init(log, plan, run, *, started=None, posting_requested=False, limitations=(
             "Partial window: measured time begins at run initialization and excludes earlier invocation/setup.")
     initialize_state({"event": {"data": data}, "recorded": now()})
     with locked(path, create=True) as fd:
-        records = read_records(fd, recovery_path=path)
+        records = read_records(fd, recovery_path=path, initialization=data)
         if records:
             state = replay(records)
             prior = records[0]["event"]["data"]

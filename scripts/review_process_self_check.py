@@ -28,6 +28,8 @@ def process_job(tmp_path, monkeypatch):
         "if '--version' in sys.argv:\n"
         "    print('fixture-cli'); sys.exit(0)\n"
         "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "if 'wrong-session' in ' '.join(sys.argv):\n"
+        "    session = 'wrong-session'\n"
         "print(json.dumps({'type':'session.start','data':{'sessionId':session}}), flush=True)\n"
         "if 'wait-for-cancel' in ' '.join(sys.argv):\n"
         "    time.sleep(30)\n"
@@ -206,15 +208,20 @@ def test_crash_reconciliation_only_recovers_proven_nonlaunch(process_job, monkey
 
 
 @pytest.mark.process
-def test_wrong_requested_identity_is_never_published_as_started(process_job, monkeypatch):
+def test_wrong_requested_identity_is_never_published_as_started(process_job):
     runtime, action, directory = process_job
-    action["prompt"] = "wait-for-cancel"
+    action["prompt"] = "wait-for-cancel wrong-session"
     review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
-    monkeypatch.setattr(review_process, "observations", lambda *args, **kw: {
-        "worker": "wrong-session", "model": None, "finished": False})
     review_process.supervise(directory)
     assert not (directory / "started.json").exists()
-    assert "different session" in review_setup.read(directory / "receipt.json")["error"]
+    receipt = review_setup.read(directory / "receipt.json")
+    assert "different session" in receipt["error"]
+    assert receipt["status"] == "failed" and receipt["shutdown_confirmed"]
+    assert not review_process.active(directory)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(receipt["pid"], 0)
+    events = [json.loads(line) for line in (directory / "stdout.jsonl").read_text().splitlines()]
+    assert any(event.get("data", {}).get("sessionId") == "wrong-session" for event in events)
 
 
 @pytest.mark.parametrize("group_stops", [False, True])
@@ -235,6 +242,42 @@ def test_cancellation_confirms_group_not_just_exited_leader(monkeypatch, group_s
     assert review_process.shutdown_group(process) is group_stops
     assert review_process.signal.SIGKILL in signals
     assert clock[0] < 15
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize("group_stops", [False, True])
+def test_ordinary_native_exit_confirms_entire_group_before_acceptance(
+        process_job, monkeypatch, exit_code, group_stops):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    clock, signals = [0], []
+    monkeypatch.setattr(review_process.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(review_process.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+
+    def launch(*args, **kwargs):
+        events = [{"type": "session.start", "data": {"sessionId": job["session"]}},
+                  {"type": "result", "sessionId": job["session"], "exitCode": exit_code}]
+        kwargs["stdout"].write("".join(json.dumps(event) + "\n" for event in events).encode())
+        kwargs["stdout"].flush()
+        return SimpleNamespace(pid=4321, poll=lambda: exit_code)
+
+    def signal_group(pid, sig):
+        assert pid == 4321
+        if sig == 0 and group_stops and signals:
+            raise ProcessLookupError
+        if sig:
+            signals.append(sig)
+
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(Popen=launch, DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process.os, "killpg", signal_group)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["shutdown_confirmed"] is group_stops
+    assert receipt["status"] == ("completed" if group_stops and exit_code == 0 else "failed")
+    assert signals and clock[0] < 15
+    if not group_stops:
+        with pytest.raises(ValueError, match="remains active"):
+            review_process.terminal_receipt(directory)
 
 
 def test_probe_returns_bounded_unconfirmed_shutdown_instead_of_waiting_forever(tmp_path, monkeypatch):

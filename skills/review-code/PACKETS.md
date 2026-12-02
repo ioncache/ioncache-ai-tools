@@ -309,6 +309,8 @@ Resubmit that entry with the returned start and its remaining successors,
 preserving any requested end. Each `unavailable` entry identifies its request
 index and error; `detail_truncated` applies only to the diagnostic. Errors do
 not discard earlier returned text or prevent later paths from progressing.
+For prepared pages, add the page descriptor's `input_offset` to an error's
+local index to locate it in the preparation's original input list.
 
 Only acknowledge complete, received and inspected receipts. Pass their IDs as
 `acknowledgements` on the next `read`, or `source_acknowledgements` in the
@@ -345,7 +347,9 @@ Use `assessment-packet` for report adjudicators, finding validators and merge
 adjudicators. It freezes only common principles, IO.md and assessment policies, never
 category discovery instructions. Supply only that role's required input paths.
 New plans also freeze `assessment_contract: 1`. For a report adjudicator,
-`--attempt` supplies the exact original attempt to check and bind. The helper
+`--attempt` supplies the exact original attempt to check and bind. Include its
+original report or exact attempt JSON among `--input` paths. `report_input`
+pins the matching source, which `bind-assessment` rechecks. The helper
 puts only its attempt ID and original packet/result identities in
 `assessment_binding`; do not hand-build another binding record carrying the
 reviewer's identity as the adjudicator's `worker`.
@@ -544,8 +548,8 @@ uses full assessments without copying identity bookkeeping:
 
 Candidate assessments include the full CONTRACTS.md assessment fields; the
 minimal shape above is not a replacement for them. Native development reports
-also need their required `outcome` and `summary`. Include every
-candidate, including rejections. Empty findings still require an independently
+also need their required `outcome` and `summary`. Assess every `result.candidates`
+entry, not `coverage.rejected_hypotheses`. Empty findings still require an independently
 assessed coverage record. Use `coverage: incomplete` for missing work and
 `validation: pending` for required unfinished validation.
 

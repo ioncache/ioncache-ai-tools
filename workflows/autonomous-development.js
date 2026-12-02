@@ -26,7 +26,7 @@ async function launch(job, index) {
   const finish = [...command, 'finish', ...boundary]
   const candidate = `${job.result_file}.candidate.json`
   const submit = [...command, 'submit', ...boundary, '--candidate', candidate]
-  const check = [...command, 'check-report', ...boundary, '--candidate', job.result_file]
+  const check = [...command, 'check-report', ...boundary, '--report', job.result_file]
   const checkCandidate = [...command, 'check-report', ...boundary, '--candidate', candidate]
   const model = ['python3', `${handoff.pluginRoot}/scripts/development_run.py`, 'model-report',
     handoff.store, '--invocation', handoff.batch, '--call', String(index + 1),

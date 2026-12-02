@@ -71,6 +71,10 @@ lock, archives the incomplete suffix beside the log, and restores the committed
 boundary. Retry the same event afterward. Writers also perform this recovery
 before appending. Invalid complete records or changed evidence remain errors;
 recovery never removes them. Read-only inspection does not repair files.
+If the first `init` append tore before any complete record, repeat `init` with
+the original frozen plan and inputs at the same path. It validates those inputs
+under the writer lock, archives the torn bytes and initializes the log.
+`recover` alone cannot reconstruct missing initialization inputs.
 Final coverage consumers call `finalized_evidence(log, *, plan_identity=None)`
 or the `finalized` command. It replays the log, verifies original file digests,
 requires closure and optionally binds the exact frozen plan. Its result includes
@@ -120,6 +124,8 @@ Canonical roles are `coordinator`, `category-reviewer`, `report-adjudicator`,
 `finding-validator`, `merge-adjudicator`, and `publication-inspector`. Assembly and timing are code,
 never agent roles. Non-review assignments may use a category or null, but must
 have `retry_of: null` and distinct assignment/output identities.
+Frozen initial output destinations remain reserved for their owning reviewers,
+even before those reviewers' `reserve` events arrive.
 Register dispatched child workers, including nested coordinators. The root
 caller owns the run interval; it does not await its own future terminal notice.
 
@@ -154,6 +160,8 @@ be immutable files, not live transcripts that continue changing.
 The runner carries the receipt's observed model and its native transcript source
 into the terminal event. This supplies runtime model labels even when native
 timestamps are unavailable; caller-observation timing stays labelled as such.
+When both native start and finish are known, finish cannot precede start,
+regardless of delivery order. A timestamp-free completion remains valid.
 Reconstructed registration does not establish execution start. Without separate
 start evidence its execution duration remains unavailable.
 Omit model evidence when unavailable, never substitute a requested model.
@@ -185,6 +193,8 @@ model; requested defaults are not a substitute. Conflicting prior native
 timestamps are reported, not overwritten. Missing matches retain explicitly
 labelled observations and a limitation. Claude/Codex history import is not
 implemented; use their exposed native timestamps or honest observations.
+If a later import supplies missing intervals, replay updates generated missing-
+lifecycle limitations without changing caller limitations or the frozen initialization.
 No import is attempted when the frozen timing option is disabled.
 
 ## Retry and finalization

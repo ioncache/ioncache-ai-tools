@@ -21,6 +21,11 @@ def bind_assessment(packet, attempt, draft, worker):
     binding = assessment_binding(attempt)
     records.require(packet.get("assessment_binding") == binding,
                     "Assessment binding changed; retain the original assigned report and packet")
+    if "report_input" in packet:
+        reference = packet["report_input"]
+        records.require(reference["path"] in packet["inputs"] and
+                        records.assessment_report_input([reference["path"]], attempt) == reference,
+                        "Assessment input no longer delivers the original report")
     records.require(isinstance(draft, dict), "Assessment result must be an object")
     for key, value in binding.items():
         records.require(key not in draft or draft[key] == value,

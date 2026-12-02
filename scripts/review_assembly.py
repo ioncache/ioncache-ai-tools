@@ -180,6 +180,7 @@ def checked_fields(item, *, complete, posting):
     if reportable:
         records.text(item["next_step"], "Next step")
     if posting is not None and reportable:
+        records.require("\n" not in item["title"], "Posting title must be one line; obtain the judge's correction")
         for field in ("anchor", "suggestion", "prior_thread", "effort"):
             records.require(field in item, f"Missing posting field {field}; obtain it from the final judge")
         records.require(item["effort"] in ("quick", "moderate", "heavy"), "Invalid posting effort")

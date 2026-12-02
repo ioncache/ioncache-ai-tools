@@ -305,10 +305,10 @@ def supervise(directory):
                         break
                     time.sleep(0.1)
                 cancelled = cancelled or files["cancel"].exists()
-                if cancelled:
-                    receipt["shutdown_confirmed"] = shutdown_group(process)
-                    records.require(receipt["shutdown_confirmed"],
-                                    "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
+                receipt["shutdown_confirmed"] = (
+                    not signal_group(process.pid, 0) or shutdown_group(process))
+                records.require(receipt["shutdown_confirmed"],
+                                "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
                 receipt["exit_code"] = process.poll()
             observed = observations(files["stdout"], job["profile"]["host"], details=True)
             verify_session(job, observed)

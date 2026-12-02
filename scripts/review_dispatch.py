@@ -159,15 +159,46 @@ class Dispatch:
                         "Missing evidence stays incomplete. Never rerun discovery or alter an archived result.",
         })
 
+    def incomplete_supplement(self, row, attempt):
+        if not row.get("coverage_recovery") or row["status"] != "completed" or not isinstance(
+                attempt["result"], dict) or attempt["result"].get("outcome") != "complete":
+            return False
+        progress = attempt["packet"].get("progress_file")
+        if progress and Path(progress).exists():
+            return False
+        partial = {**attempt, "result": {**attempt["result"], "outcome": "partial"}}
+        try:
+            assignments.check_report(self.plan, partial)
+        except (ValueError, KeyError, TypeError):
+            return False
+        return True
+
+    def collect_rejected_supplement(self, row, receipt):
+        assignments.verify_identity(receipt)
+        self.verify_collection(row, receipt)
+        self.process_result(row, "incomplete", False, True)
+        self.archive(row, result=True)
+        self.warnings.append({
+            "assignment": row["assignment"], "rejected_output": row["result_file"],
+            "error": receipt["error"],
+            "disposition": "Supplement ended without required completion evidence; retain the rejected "
+                           "output and original coverage gap, and merge the settled original findings.",
+        })
+        return receipt["attempt"], False
+
     def collect_reviewer(self, row):
         if row["terminal"] is None:
             return self.attempt(row, None, None), False
+        rejected = self.path("rejected-review", row["assignment"])
+        if rejected.exists():
+            return self.collect_rejected_supplement(row, review_setup.read(rejected))
         receipt_path = self.path("review", row["assignment"])
         if receipt_path.exists():
             receipt = review_setup.read(receipt_path)
             assignments.verify_identity(receipt)
             self.verify_collection(row, receipt)
         else:
+            attempt = None
             try:
                 report, repairs, identity = self.original(row)
                 attempt = self.attempt(row, report, repairs)
@@ -180,6 +211,10 @@ class Dispatch:
                 self.recover(row, error)
                 return self.attempt(row, None, None), False
             except (OSError, ValueError, KeyError, TypeError) as error:
+                if attempt is not None and self.incomplete_supplement(row, attempt):
+                    receipt = assignments.seal({"attempt": attempt, "sha256": identity, "error": str(error)})
+                    review_setup.retain(rejected, receipt)
+                    return self.collect_rejected_supplement(row, receipt)
                 self.archive(row, result=True)
                 self.recover(row, error)
                 return self.attempt(row, None, None), False
@@ -367,6 +402,8 @@ class Dispatch:
         active = {}
         for attempt in attempts:
             row = self.state["assignments"][attempt["id"]]
+            if row.get("coverage_recovery") and self.path("rejected-review", row["assignment"]).exists():
+                continue
             if row.get("coverage_recovery") and row["status"] in ("failed", "cancelled") and (
                     attempt["result"] is None):
                 continue
@@ -525,6 +562,14 @@ class Dispatch:
             return {"status": "closed", "run_log": self.log, "head": self.state["head"],
                     "outcome": self.state["closed"], "actions": [], "warnings": self.warnings}
         attempts, reports = [], []
+        if not self.config.get("coverage_recovery_enabled", False):
+            self.actions.extend({
+                "action": "reconcile-disabled-recovery", "assignment": row["assignment"],
+                "reason": "Coverage recovery was disabled after reservation.",
+                "recovery": "Abandon only with positive evidence that native launch never started. "
+                            "Otherwise collect the existing native job; never replace the reviewer.",
+            } for row in self.state["assignments"].values()
+                if row.get("coverage_recovery") and row["status"] == "reserved")
         reviewers = [row for row in self.state["assignments"].values()
                      if row["role"] == "category-reviewer" and row["registration"] is not None]
         reviewers.sort(key=lambda row: row["registration"]["at"])

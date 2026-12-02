@@ -101,6 +101,8 @@ def observation(job, directory):
 
 def native_observation(job, directory):
     expected = job["profile"]["plugin_source"]
+    if "skills/review-code/SKILL.md" not in expected["files"]:
+        raise ValueError("Pinned inventory does not contain the reported review-code skill")
     path = Path(directory) / "stdout.jsonl"
     sessions, loaded = set(), set()
     with path.open("rb") as stream:

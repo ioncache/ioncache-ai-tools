@@ -3,14 +3,19 @@
 import copy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import review_assignments as records
 import review_compare as compare
 import review_options
+import review_run
+import review_runner
+import review_setup
 from review_setup_self_check import source
 from review_dispatch_self_check import Fixture
+from review_runner_self_check import install_launch, native
 
 
 def captured(run, key, *, validation="valid", severity="Medium"):
@@ -218,3 +223,249 @@ def test_display_options_are_captured_outside_feature_configuration(source):
     value = compare.snapshot("run", review.plan, {"active": {}, "attempts": []}, {"reports": [], "merge": None})
     assert value["context"]["options"]["run_details"] is True
     assert "run_details" not in value["context"]["configuration"]
+
+
+def execution_snapshot(run, workers, *, version="fixture"):
+    value = captured(run, "one")
+    value["context"]["governing_sources"] = {}
+    value["context"]["observed_execution"] = {
+        "complete": bool(workers) and all(
+            all(row.get(field) is not None for field in ("model", "effort", "plugin_source"))
+            for row in workers),
+        "profile": {"host": "claude", "version": version}, "concurrency": 2, "workers": workers}
+    return records.seal({key: item for key, item in value.items() if key != "identity"})
+
+
+def observed_worker(**changes):
+    return {"role": "category-reviewer", "category": "correctness", "model": "model-a",
+            "effort": "high", "plugin_source": "same-source", "source_status": "verified", **changes}
+
+
+@pytest.mark.parametrize("changes", [
+    {"effort": None}, {"model": None, "effort": None, "plugin_source": None, "source_status": "unverified"},
+])
+def test_missing_execution_observations_are_unverified_not_drift(changes):
+    left = execution_snapshot("left", [observed_worker()])
+    right = execution_snapshot("right", [observed_worker(**changes)])
+    result = compare.compare([left, right], matches(left, right))
+    assert result["context_differences"] == {}
+    assert result["comparability"]["status"] == "unverified"
+    assert "observed_execution" in result["comparability"]["unavailable"]["right"]
+
+
+@pytest.mark.parametrize("field,value", [("model", "model-b"), ("effort", "low"),
+                                        ("plugin_source", "other-source")])
+def test_mutually_observed_worker_conflicts_survive_other_missing_facts(field, value):
+    left = execution_snapshot("left", [observed_worker()])
+    right = execution_snapshot("right", [observed_worker(**{field: value, "source_status": "unverified"})])
+    right["context"]["observed_execution"]["complete"] = False
+    right = records.seal({key: item for key, item in right.items() if key != "identity"})
+    result = compare.compare([left, right], matches(left, right))
+    assert "observed_execution" in result["context_differences"]
+    assert result["comparability"]["status"] == "different"
+
+
+def test_execution_profiles_conflict_even_when_receipts_are_missing():
+    left = execution_snapshot("left", [])
+    right = execution_snapshot("right", [], version="other-version")
+    assert "observed_execution" in compare.compare([left, right], matches(left, right))["context_differences"]
+
+
+def test_worker_observations_are_not_paired_by_list_order():
+    workers = [observed_worker(), observed_worker(model="model-b", effort="low")]
+    left = execution_snapshot("left", workers)
+    right = execution_snapshot("right", list(reversed(workers)))
+    assert compare.compare([left, right], matches(left, right))["context_differences"] == {}
+    right = execution_snapshot("right", [workers[1], observed_worker(model=None, effort=None)])
+    assert compare.compare([left, right], matches(left, right))["context_differences"] == {}
+
+
+def test_worker_comparison_preserves_joint_model_and_effort_observations():
+    left = execution_snapshot("left", [observed_worker(), observed_worker(model="model-b", effort="low")])
+    right = execution_snapshot("right", [observed_worker(effort="low"), observed_worker(model="model-b")])
+    assert "observed_execution" in compare.compare([left, right], matches(left, right))["context_differences"]
+
+
+@pytest.mark.parametrize("left_models,right_models,status", [
+    (["X", "X", "Y"], ["X", "Y", "Y"], "different"),
+    (["X", "X", "Y"], ["Y", "X", "X"], "recorded-inputs-match"),
+    (["X", "X", "Y"], ["X", "Y"], "unverified"),
+    (["X", "Y"], ["X", "X", "Y"], "unverified"),
+    (["X", "X", "Y"], ["X", None, None], "unverified"),
+    ([None, "X"], ["X", "Y"], "unverified"),
+    (["X", "X", "X"], ["X", "Y", None], "different"),
+    (["X", "X"], ["Y"], "different"),
+])
+def test_worker_comparison_preserves_occurrences_without_inventing_missing_facts(
+        left_models, right_models, status):
+    left = execution_snapshot("left", [observed_worker(model=value) for value in left_models])
+    right = execution_snapshot("right", [observed_worker(model=value) for value in right_models])
+    result = compare.compare([left, right], matches(left, right))
+    assert result["comparability"]["status"] == status
+    assert ("observed_execution" in result["context_differences"]) is (status == "different")
+    if len(left_models) != len(right_models):
+        fewer = "left" if len(left_models) < len(right_models) else "right"
+        assert "observed_execution" in result["comparability"]["unavailable"][fewer]
+
+
+def test_missing_worker_group_is_unavailable_not_an_ordinal_model_conflict():
+    left = execution_snapshot("left", [observed_worker(), observed_worker(category="security", model="model-b")])
+    right = execution_snapshot("right", [observed_worker(category="security", model="model-b")])
+    result = compare.compare([left, right], matches(left, right))
+    assert result["context_differences"] == {}
+    assert "observed_execution" in result["comparability"]["unavailable"]["right"]
+
+
+def test_runtime_error_from_optional_settings_preserves_finalization(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+
+    def unavailable(project):
+        raise RuntimeError("Symlink loop from Python 3.11 Path.resolve")
+
+    monkeypatch.setattr(compare, "enabled", unavailable)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    text = (review.private / "runner/report.md").read_text()
+    assert "Automatic comparison capture unavailable" in text
+    assert "Symlink loop" in text
+    assert len(launches) == 5
+
+
+@pytest.mark.parametrize("failure", ["invalid-json", "unreadable", "invalid-outcome"])
+def test_existing_comparison_status_failure_preserves_canonical_delivery(
+        source, native, monkeypatch, capsys, failure):
+    review = Fixture(source)
+    install_launch(monkeypatch, review)
+    directory = review.private / "runner"
+    directory.mkdir()
+    status_path = directory / "comparison-status.json"
+    original = b'null' if failure == "invalid-outcome" else b'{"unfinished":'
+    status_path.write_bytes(original)
+    read = review_setup.read
+
+    def unreadable(path):
+        if Path(path) == status_path:
+            raise OSError("Unreadable comparison status")
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        if failure == "unreadable":
+            patch.setattr(review_setup, "read", unreadable)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert status_path.read_bytes() == original
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    text = (directory / "report.md").read_text()
+    assert "Automatic comparison capture unavailable" in text
+    inputs = review_setup.read(directory / "comparison-inputs.json")
+    runtime = review_runner.Runner(review.path).runtime
+    assert "writable private path" in compare.automatic(runtime)["recovery"]
+    args = ["--project", str(source), "capture", "--output", str(directory / "recovered-comparison.json")]
+    for key in ("run", "plan", "handoff", "adjudication", "run_log"):
+        args.extend(["--" + key.replace("_", "-"), inputs[key]])
+    assert compare.main(args) == 0
+    assert (directory / "report.md").read_text() == text
+
+
+@pytest.fixture
+def finalized_capture(source, request):
+    review = Fixture(source)
+    for key in ("security-initial", "correctness-initial"):
+        result = review.finish_assessment(review.finish_review(key),
+                                          coverage="incomplete" if getattr(request, "param", False) else "complete")
+    result = review.finish_merge(result)
+    action = next(row for row in result["actions"] if row["action"] == "finalize")
+    review_run.record(review.manifest["run_log"], {"id": "skip", "type": "posting", "data": {
+        "outcome": "skipped", "receipt_file": None, "source": "Offline fixture"}})
+    review_run.finalize(review.manifest["run_log"], "close", action["outcome"])
+    return SimpleNamespace(**action["comparison_inputs"])
+
+
+def test_finalized_capture_rejects_another_run_identity(finalized_capture):
+    args = copy.copy(finalized_capture)
+    args.run = "unrelated-run"
+    with pytest.raises(ValueError, match="another run"):
+        compare.capture(args)
+    assert compare.capture(finalized_capture)["run"] == finalized_capture.run
+
+
+@pytest.mark.parametrize("finalized_capture", [True], indirect=True)
+def test_finalized_capture_accepts_matching_incomplete_assembly(finalized_capture):
+    value = compare.capture(finalized_capture)
+    assert value["measurements"]["lifecycle"]["outcome"] == "incomplete"
+    assert value["measurements"]["lifecycle"]["complete"] is False
+    assert value["originals"]["adjudication"] == review_setup.read(finalized_capture.adjudication)
+
+
+@pytest.mark.parametrize("field", ["handoff", "adjudication"])
+def test_finalized_capture_rejects_different_reports(finalized_capture, field):
+    args = copy.copy(finalized_capture)
+    original = Path(getattr(args, field))
+    value = review_setup.read(original)
+    if field == "handoff":
+        value["attempts"][0]["result"]["limitations"].append("Unrelated discovery result")
+    else:
+        value["reports"][0]["evidence"].append("Unrelated assessment result")
+    replacement = original.with_name("unrelated-" + field + ".json")
+    review_setup.save(replacement, value)
+    setattr(args, field, str(replacement))
+    with pytest.raises(ValueError, match="finalized"):
+        compare.capture(args)
+    assert compare.capture(finalized_capture)["measurements"]["lifecycle"]["complete"]
+
+
+def test_incomplete_automatic_capture_keeps_retained_diagnostics(source, native, monkeypatch):
+    review = Fixture(source)
+    install_launch(monkeypatch, review, failure="Offline runtime failure")
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    value = review_setup.read(review.private / "runner/comparison.json")
+    assert value["measurements"]["lifecycle"]["complete"] is False
+    inputs = review_setup.read(review.private / "runner/comparison-inputs.json")
+    assert value["originals"]["handoff"] == review_setup.read(inputs["handoff"])
+    changed = {**value["originals"]["handoff"], "history_complete": False}
+    path = review.private / "unrelated-handoff.json"
+    review_setup.save(path, changed)
+    args = SimpleNamespace(**{**inputs, "handoff": str(path)})
+    with pytest.raises(ValueError, match="finalized diagnostics"):
+        compare.capture(args)
+
+
+def test_capture_respects_an_existing_writer_lock_and_recovers(source, tmp_path, monkeypatch):
+    value = captured("run", "one")
+    output = tmp_path / "comparison.json"
+    monkeypatch.setattr(compare, "capture", lambda args: value)
+    args = ["--project", str(source), "capture", "--run", "run", "--plan", "unused",
+            "--handoff", "unused", "--adjudication", "unused", "--output", str(output)]
+    with compare.review_records.locked(tmp_path):
+        assert compare.main(args) == 2
+        assert not output.exists()
+    assert compare.main(args) == 0
+    original = output.read_bytes()
+    assert compare.main(args) == 0
+    assert output.read_bytes() == original
+    monkeypatch.setattr(compare, "capture", lambda args: captured("different", "two"))
+    assert compare.main(args) == 2
+    assert output.read_bytes() == original
+
+
+def test_capture_holds_writer_lock_through_publication(source, tmp_path, monkeypatch):
+    output = tmp_path / "racing-comparison.json"
+    first, second = captured("first", "one"), captured("second", "two")
+    args = ["--project", str(source), "capture", "--run", "first", "--plan", "unused",
+            "--handoff", "unused", "--adjudication", "unused", "--output", str(output)]
+    monkeypatch.setattr(compare, "capture", lambda args: first)
+    write = compare.storage.atomic_write
+    results = []
+
+    def competing_writer(path, content):
+        if path == output:
+            with monkeypatch.context() as patch:
+                patch.setattr(compare, "capture", lambda args: second)
+                patch.setattr(compare.storage, "atomic_write", write)
+                results.append(compare.main(args))
+        return write(path, content)
+
+    monkeypatch.setattr(compare.storage, "atomic_write", competing_writer)
+    assert compare.main(args) == 0
+    assert results == [2]
+    assert json.loads(output.read_bytes()) == first

@@ -303,7 +303,13 @@ def _post(operation, state):
     if (not receipt or not lease or lease['owner'] != owner
             or lease['token'] != receipt.get('token') or lease['expires_at'] <= time.time()):
         return None
-    source = _source(operation['data'], operation['request'])
+    try:
+        source = _source(operation['data'], operation['request'])
+    except (OSError, ValueError, TypeError, KeyError):
+        state.pop('lease')
+        state['failure'] = {'at': time.time(), 'reason': 'native source capture unavailable'}
+        _write(operation['state_path'], state)
+        raise
     state.pop('lease')
     if source is None:
         state['failure'] = {'at': time.time(), 'reason': 'native fetch failed or source was not identifiable'}

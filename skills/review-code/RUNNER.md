@@ -83,11 +83,17 @@ Each assignment retains its job, native stdout JSONL, stderr, process receipt an
 observed session ID. A successful process exit alone is insufficient: a recognized
 successful native terminal event and session identity are also required. Code then
 checks the assigned JSON report. A report file alone is never completion.
+Ordinary success and failure also require the entire owned process group to
+end. Surviving descendants receive the bounded cleanup described below;
+unconfirmed shutdown prevents terminal acceptance.
 Assessment starts when its report completes; only merge waits for the collection.
 Each pending claim receives at most one independent validation assignment.
 Named coverage gaps may receive one same-category supplement and a separate
 assessment before merge. Failed or unresolved recovery stays incomplete; it
 does not launch another roster or recursively add recovery workers.
+An unrecoverable completion-evidence gap retains the rejected supplement and
+merges the original findings as incomplete. Repairable supplemental output keeps
+the run open for correction of that same output, without launching discovery again.
 
 The runner emits native worker counts and active purposes to stderr when their
 state changes, with a heartbeat every 30 seconds. These are separate CLI
@@ -116,6 +122,9 @@ that same job again. Existing startup-retry limits still apply.
 A missing supervisor with a launch boundary or legacy claim remains uncertain.
 Use its native session/raw evidence with DISPATCH.md to reconcile it; do not restart
 discovery. Unrecoverable evidence yields an honest incomplete result.
+When coverage recovery is disabled after reservation, the owning runner abandons
+only reservations for which it has not created a native job. Retained jobs and
+uncertain launch boundaries still require collection or native reconciliation.
 
 `cancel` records a request, not proof of stopping. Active supervisors interrupt their
 owned native process groups and escalate after a ten-second shutdown grace period.
@@ -134,6 +143,10 @@ With `--post-comments`, code checks eligibility before dispatch, builds the exis
 POSTING.md payload, launches one fresh disclosure inspector, then publishes only
 approved unchanged bytes through `review_comments.py`. Refusal or unavailable
 publication leaves the local review intact and records the reason.
+After a crash, a retained posting outcome is checked against its publication
+receipt and reused for logging and closure. Later cancellation cannot turn an
+already posted review into a skipped one or cause another publication.
+Cancellation before publication still records a skip.
 
 Return the generated startup and final report text without rewriting its headings,
 findings or run-details sections. The exact final text is retained at the printed

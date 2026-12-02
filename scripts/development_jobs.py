@@ -9,6 +9,7 @@ import development_models as models
 import development_followups as followups
 import review_assignments as assignments
 import review_ledger as review
+import review_progress
 import report_json
 from report_json import MAX_JSON_BYTES, read_bytes
 import writing_guidance
@@ -146,7 +147,7 @@ def require_collected_review(state, assignment, handoff, adjudication=None):
             if job["role"] == "reviewer" and str(number) in batch["submitted"]:
                 collected[job["packet"]["identity"]] = (batch, number)
             elif job["role"] == "adjudicator" and str(number) in batch["submitted"]:
-                judgments.append((batch, number))
+                judgments.append((job, batch, number))
     active = {key for keys in handoff["active"].values() for key in keys}
     for attempt in handoff["attempts"]:
         if attempt["id"] not in active:
@@ -164,13 +165,70 @@ def require_collected_review(state, assignment, handoff, adjudication=None):
         for identity, repair in batch.get("report_json_repairs", {}).get(str(number), {}).items():
             archive = Path(batch["spec"]["store"]) / "handoffs" / batch["id"] / f"{number}-{identity}.json"
             repairs.append({"attempt": attempt["id"], "archive": str(archive), **repair})
-    if adjudication and adjudication.get("merge", {}).get("assembly"):
-        judgment = adjudication["merge"]["assembly"]["judgment"]
-        originals = [retained_report(*source) for source in judgments]
-        plan.require(any({**original, "worker": judgment["worker"]} == judgment for original in originals),
+    merge = (adjudication or {}).get("merge")
+    if isinstance(merge, dict) and merge.get("assembly"):
+        require_collected_assessments(handoff, adjudication["reports"], judgments)
+        judgment = merge["assembly"]["judgment"]
+        source = next(((batch, number) for job, batch, number in reversed(judgments)
+                       if collected_merge_input(job) == judgment["input_identity"]), None)
+        plan.require(source is not None, "Final assembly lacks its collected merge judgment. "
+                     "Restore the retained input binding; never repeat discovery.")
+        original = retained_report(*source)
+        plan.require({**original, "worker": judgment["worker"]} == judgment,
                      "Final assembly lacks its collected merge judgment. Restore the retained judgment "
                      "and rebuild the assembly; never invent owner decisions or repeat discovery.")
     return repairs
+
+
+def require_collected_assessments(handoff, reports, judgments):
+    attempts = {attempt["id"]: attempt for attempt in handoff["attempts"]}
+    active = {key for keys in handoff["active"].values() for key in keys}
+    for assessment in reports:
+        if assessment["attempt"] not in active:
+            continue
+        binding = assessment.get("source_assessment") or {}
+        sources = [(job, batch, number) for job, batch, number in judgments
+                   if (job.get("packet") or {}).get("role") == "report-adjudicator" and
+                   job["packet"]["identity"] == binding.get("packet_identity")]
+        plan.require(len(sources) == 1, "Final assessment lacks its collected report assessment. "
+                     "Restore its retained packet and original output; do not repeat discovery.")
+        job, batch, number = sources[0]
+        original = retained_report(batch, number)
+        rebound = review_progress.bind_assessment(
+            job["packet"], attempts[assessment["attempt"]], original, assessment["worker"])
+        plan.require(rebound == assessment, "Final assessment differs from the collected report assessment. "
+                     "Restore the original bound assessment and rebuild its assembly; do not amend evidence.")
+
+
+def merge_input_identity(packet):
+    if not isinstance(packet, dict) or packet.get("role") != "merge-adjudicator":
+        return None
+    assignments.verify_identity(packet)
+    identities = []
+    for filename in packet["inputs"]:
+        try:
+            value = decode_json(read_bytes(Path(filename)))
+        except ValueError:
+            continue
+        if not isinstance(value, dict) or not {"identity", "report_identities", "records"} <= value.keys():
+            continue
+        assignments.verify_identity(value)
+        plan.require(all(value.get(key) == packet.get(key) for key in ("root", "base", "snapshot")),
+                     "Merge input belongs to another frozen packet")
+        identities.append(value["identity"])
+    plan.require(len(identities) <= 1, "Merge packet has ambiguous assembly inputs")
+    return identities[0] if identities else None
+
+
+def collected_merge_input(job):
+    if (job.get("packet") or {}).get("role") != "merge-adjudicator":
+        return None
+    if "merge_input_identity" in job:
+        return job["merge_input_identity"]
+    try:
+        return merge_input_identity(job["packet"])
+    except (OSError, ValueError):
+        return None
 
 
 def report_path(assignment, value):
@@ -195,8 +253,9 @@ def review_requests(assignment, requests):
                      "Only fixer requests may carry a writing_plan; keep read-only roles isolated")
         path = str(report_path(assignment, request["result_file"]))
         destinations = request_paths(path, request)
-        plan.require(not seen.intersection(destinations) and all(
-            target not in occupied or occupied[target] == path for target in destinations),
+        plan.require(not any(paths_overlap(target, previous) for target in destinations for previous in seen) and
+            all(owner == path or not paths_overlap(target, previous)
+                for target in destinations for previous, owner in occupied.items()),
             "Review report and packet destinations must be distinct across all reservations")
         seen.update(destinations)
         if request["role"] != "reviewer":
@@ -228,6 +287,11 @@ def review_requests(assignment, requests):
 def request_paths(path, request):
     path = str(Path(path))
     return [path, path + ".packet.json"] if request["role"] == "reviewer" else [path]
+
+
+def paths_overlap(first, second):
+    first, second = Path(first), Path(second)
+    return first.is_relative_to(second) or second.is_relative_to(first)
 
 
 def recovery_capacity(assignment, fresh):
@@ -374,8 +438,10 @@ def authorization(assignment, role):
 
 
 def job(assignment, request, executor):
+    identity = merge_input_identity(request.get("packet"))
     return {**request, "options": selection(assignment, request["role"]),
-            "prompt": instructions(assignment, request, executor)}
+            "prompt": instructions(assignment, request, executor),
+            **({"merge_input_identity": identity} if identity is not None else {})}
 
 
 def preflight_capabilities(data, audit=False):
@@ -451,9 +517,14 @@ def validate(assignment, job, report):
             if role == "preflight":
                 preflight_capabilities(data, audit=bool(assignment.get("audit", {}).get("enabled")))
         return
-    merge = (role == "adjudicator" and isinstance(report, dict) and report.get("schema") == 1 and
+    packet = job.get("packet") or {}
+    merge = (role == "adjudicator" and packet.get("role") == "merge-adjudicator" and
+             isinstance(report, dict) and report.get("schema") == 1 and
              isinstance(report.get("input_identity"), str) and bool(report["input_identity"]) and
              isinstance(report.get("decisions"), list))
+    if merge:
+        assignments.verify_identity(packet)
+        assignments.verify_identity(packet["instruction_set"])
     plan.require(isinstance(report, dict) and report.get("outcome") in (
         "complete", "partial", "failed", "blocked", *(("incomplete",) if merge else ())),
                  "Leaf report requires a complete, partial, failed or blocked outcome")

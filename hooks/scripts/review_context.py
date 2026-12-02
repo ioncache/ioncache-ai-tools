@@ -33,7 +33,7 @@ def native_identity(data, harness=None):
     if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value)
                for value in (session, agent)):
         raise ValueError("invalid native review identity")
-    if harness == "copilot":
+    if harness == "copilot" and not data.get("sessionId"):
         session = session.removeprefix("copilot-")
     return harness, session, agent
 

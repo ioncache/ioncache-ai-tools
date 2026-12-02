@@ -3407,7 +3407,8 @@ class DevelopmentRunTests(unittest.TestCase):
             assessment_packet, attempt, reports[0], None))
         return owner
 
-    def generated_review_fixture(self, *, incremental=True, staged=False, coverage_gap=False):
+    def generated_review_fixture(self, *, incremental=True, staged=False, coverage_gap=False,
+                                 amend_assessment=False):
         self.plan["limits"]["review_dispatches"] = 40
         root, owner, _ = self.review_handoff_fixture()
         assignment = self.state["assignment"]
@@ -3470,6 +3471,8 @@ class DevelopmentRunTests(unittest.TestCase):
             if coverage_gap:
                 owner = self.recover_generated_gap(owner, phase, handoff, adjudication, scratch)
                 Path(data["handoff"]).write_bytes(manifest.encode(handoff))
+            if amend_assessment:
+                adjudication["reports"][0]["evidence"].append("Owner-amended clean assessment")
             inputs = review_assembly.prepare(phase, handoff, adjudication["reports"])
             judgment = {"schema": 1, "input_identity": inputs["identity"], "worker": None,
                         "outcome": "complete", "summary": "Every category is covered; no findings to reconcile.",
@@ -3518,7 +3521,15 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_only_merge_adjudicators_accept_incomplete_judgments(self):
         judgment = {"schema": 1, "input_identity": "fixture-input", "outcome": "incomplete",
                     "summary": "Retained claims need more evidence", "decisions": [], "evidence": ["Fixture"]}
-        handoffs.jobs.validate({}, {"role": "adjudicator"}, judgment)
+        packet = assignments.seal({
+            "role": "merge-adjudicator", "instruction_set": assignments.seal({"purpose": "merge-adjudicator"})})
+        handoffs.jobs.validate({}, {"role": "adjudicator", "packet": packet}, judgment)
+        for invalid in (None, assignments.seal({
+                "role": "report-adjudicator",
+                "instruction_set": assignments.seal({"purpose": "report-adjudicator"})}),
+                {**packet, "identity": "changed"}):
+            with self.subTest(packet=invalid), self.assertRaises(ValueError):
+                handoffs.jobs.validate({}, {"role": "adjudicator", "packet": invalid}, judgment)
         for role in ("validator", "fixer", "reviewer"):
             with self.subTest(role=role), self.assertRaisesRegex(ValueError, "Leaf report"):
                 handoffs.jobs.validate({}, {"role": role}, judgment)
@@ -3554,6 +3565,51 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 5)
         self.assertEqual(saved["attempts"], before["attempts"])
         self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
+
+    @pytest.mark.stable_storage
+    def test_final_acceptance_rejects_amended_clean_assessment_even_when_merge_is_collected(self):
+        owner, data, _, adjudication = self.generated_review_fixture(amend_assessment=True)
+        self.assertEqual(adjudication["reports"][0]["assessments"], [])
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        self.assertIn("collected report assessment", rejected["error"])
+        self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
+
+    @pytest.mark.stable_storage
+    def test_current_merge_ignores_unrelated_unreadable_historical_adjudicator_archives(self):
+        _, data, _, adjudication = self.generated_review_fixture()
+        state = development.load(self.store)
+        current = next(batch for batch in state["handoffs"].values()
+                       if any(job.get("packet", {}).get("role") == "merge-adjudicator"
+                              for job in batch["spec"]["jobs"]))
+        current_job = current["spec"]["jobs"][0]
+        supporting = self.store / "supporting-source.txt"
+        supporting.write_text("Non-JSON source evidence")
+        packet = copy.deepcopy(current_job["packet"])
+        packet["inputs"].append(str(supporting))
+        packet.pop("identity")
+        self.assertEqual(handoffs.jobs.merge_input_identity(assignments.seal(packet)),
+                         current_job["merge_input_identity"])
+        historical = copy.deepcopy(current)
+        historical["id"] = "unrelated-historical-merge"
+        packet = historical["spec"]["jobs"][0]["packet"]
+        packet["inputs"] = [str(self.store / "unavailable-old-input.json")]
+        packet.pop("identity")
+        historical["spec"]["jobs"][0]["packet"] = assignments.seal(packet)
+        historical["spec"]["jobs"][0]["merge_input_identity"] = "unrelated-old-input"
+        state["handoffs"][historical["id"]] = historical
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        self.assertEqual(handoffs.jobs.require_collected_review(
+            state, assignment, handoff, adjudication), [])
+        receipt = current["submitted"]["1"]
+        archive = self.store / "handoffs" / current["id"] / f"1-{receipt['sha256']}.json"
+        retained = archive.read_bytes()
+        archive.unlink()
+        with self.assertRaisesRegex(development.review.EvidenceUnavailable, "Restore the retained archive"):
+            handoffs.jobs.require_collected_review(state, assignment, handoff, adjudication)
+        archive.write_bytes(retained)
+        self.assertEqual(handoffs.jobs.require_collected_review(state, assignment, handoff, adjudication), [])
 
     @pytest.mark.stable_storage
     def test_generated_coverage_recovery_is_counted_and_independently_checked_before_acceptance(self):
@@ -3670,6 +3726,9 @@ class DevelopmentRunTests(unittest.TestCase):
         owner, data, phase, _ = self.generated_review_fixture(incremental=False)
         calls = development.load(self.store)["active"]["review_dispatch"]["calls"]
         self.assertEqual(calls, len(phase["required"]) + 4)
+        optional = Path(data["plan"]).with_name("optional-adjudication.json")
+        optional.write_bytes(manifest.encode({"reports": [], "merge": None}))
+        data["adjudication"] = str(optional)
         self.submit_fixture(owner, 1, self.owner_completion(data))
         self.handoff("collect", "--batch", owner["batch"])
 
@@ -4137,23 +4196,35 @@ class DevelopmentRunTests(unittest.TestCase):
         data = self.review(root, record=False)
         packet = json.loads(Path(data["handoff"]).read_bytes())["attempts"][0]["packet"]
         Path(packet["result_file"]).unlink()
+        original = Path(packet["result_file"])
+        packet["result_file"] = str(original.parent / "nested" / original.name)
+        packet.pop("identity")
+        packet = assignments.seal(packet)
         reviewer = {"role": "reviewer", "prompt": "", "result_file": packet["result_file"], "packet": packet}
-        conflicting = {"role": "validator", "prompt": "Bounded validation",
-                       "result_file": packet["result_file"] + ".packet.json"}
         state = development.load(self.store)
-        for requests in ([reviewer, conflicting], [conflicting, reviewer]):
-            with self.subTest(order=[item["role"] for item in requests]):
-                current = copy.deepcopy(state)
-                assignment = development.request(current, development.feature(root))
-                with self.assertRaisesRegex(ValueError, "packet|distinct"):
-                    handoffs.reserve_requests(current, assignment, requests)
-                self.assertEqual(current, state)
-                handoffs.reserve_requests(current, assignment, requests[:1])
-                reserved = copy.deepcopy(current)
-                assignment = development.request(current, development.feature(root))
-                with self.assertRaisesRegex(ValueError, "packet|distinct"):
-                    handoffs.reserve_requests(current, assignment, requests[1:])
-                self.assertEqual(current, reserved)
+        for destination in (packet["result_file"] + ".packet.json",
+                            packet["result_file"] + "/child.json",
+                            packet["result_file"] + ".packet.json/child.json",
+                            str(Path(packet["result_file"]).parent)):
+            conflicting = {"role": "validator", "prompt": "Bounded validation", "result_file": destination}
+            for requests in ([reviewer, conflicting], [conflicting, reviewer]):
+                with self.subTest(destination=destination, order=[item["role"] for item in requests]):
+                    current = copy.deepcopy(state)
+                    assignment = development.request(current, development.feature(root))
+                    with self.assertRaisesRegex(ValueError, "packet|distinct"):
+                        handoffs.reserve_requests(current, assignment, requests)
+                    self.assertEqual(current, state)
+                    handoffs.reserve_requests(current, assignment, requests[:1])
+                    reserved = copy.deepcopy(current)
+                    assignment = development.request(current, development.feature(root))
+                    with self.assertRaisesRegex(ValueError, "packet|distinct"):
+                        handoffs.reserve_requests(current, assignment, requests[1:])
+                    self.assertEqual(current, reserved)
+        adjacent = {"role": "validator", "prompt": "Bounded validation",
+                    "result_file": str(Path(packet["result_file"]).with_name("adjacent.json"))}
+        assignment = development.request(state, development.feature(root))
+        handoffs.reserve_requests(state, assignment, [reviewer, adjacent])
+        self.assertEqual(len(state["active"]["review_dispatch"]["reservations"]), 2)
 
     @pytest.mark.stable_storage
     def test_repair_script_restores_changed_packet_without_replacing_reservation(self):
@@ -4168,12 +4239,26 @@ class DevelopmentRunTests(unittest.TestCase):
         batch = self.handoff("prepare")
         path = Path(packet["result_file"] + ".packet.json")
         original = path.read_bytes()
-        path.write_text("changed packet")
+        damaged = b"x" * (handoffs.MAX_JSON_BYTES + 1)
+        path.write_bytes(damaged)
         before = development.load(self.store)
         self.assertIn("packet changed", self.handoff("claim", "--batch", batch["batch"], ok=False)["error"])
+        write = handoffs.review.atomic_write
+
+        def fail_packet_rewrite(target, content):
+            if target == path:
+                raise OSError("Fixture packet rewrite failed after archive")
+            return write(target, content)
+
+        with patch.object(handoffs.review, "atomic_write", side_effect=fail_packet_rewrite):
+            rejected = self.handoff("repair-script", "--batch", batch["batch"], ok=False)
+            self.assertIn("rewrite failed", rejected["error"])
+        archive = path.with_name(path.stem + "-changed-" + manifest.digest(damaged) + ".json")
+        self.assertEqual(archive.read_bytes(), damaged)
+        path.write_bytes(damaged)
         self.handoff("repair-script", "--batch", batch["batch"])
         self.assertEqual(path.read_bytes(), original)
-        self.assertIn(b"changed packet", [item.read_bytes() for item in path.parent.glob("*-changed-*.json")])
+        self.assertEqual(archive.read_bytes(), damaged)
         self.assertEqual(development.load(self.store)["active"]["review_dispatch"],
                          before["active"]["review_dispatch"])
         self.handoff("claim", "--batch", batch["batch"])
@@ -4687,6 +4772,63 @@ class DevelopmentRunTests(unittest.TestCase):
         self.handoff("submit", "--batch", batch["batch"], "--job", 1, "--candidate", "candidate.json")
         record = development.load(self.store)["handoffs"][batch["batch"]]
         self.assertEqual(record["failures"], {})
+
+    @pytest.mark.stable_storage
+    def test_full_report_precheck_matches_finish_without_archiving_or_spending_corrections(self):
+        self.init()
+        batch = self.handoff("prepare")
+        self.claim_handoff(batch)
+        path = self.report({key: True for key in handoffs.jobs.CAPABILITIES})
+        arguments = ("--batch", batch["batch"], "--job", 1)
+        before = {item: item.read_bytes() for item in self.store.rglob("*") if item.is_file()}
+        checked = self.handoff("check-report", *arguments, "--report", path)
+        self.assertTrue(checked["valid"])
+        self.assertFalse(checked["accepted"])
+        self.assertEqual({item: item.read_bytes() for item in self.store.rglob("*") if item.is_file()}, before)
+        self.handoff("check-report", *arguments, "--candidate", path, ok=False)
+        self.handoff("finish", *arguments)
+        self.handoff("collect", "--batch", batch["batch"])
+        self.assertTrue(development.load(self.store)["preflight"])
+
+    @pytest.mark.stable_storage
+    def test_full_owner_precheck_validates_referenced_report_without_mutation(self):
+        _, batch, path = self.review_handoff_fixture()
+        path.write_bytes(manifest.encode({
+            "outcome": "blocked", "requests": [], "result_file": self.state["assignment"]["result_file"]}))
+        reference = self.report(outcome="complete")
+        arguments = ("--batch", batch["batch"], "--job", 1, "--report", path)
+        before = (self.store / "RUN.json").read_bytes()
+        rejected = self.handoff("check-report", *arguments, ok=False)
+        self.assertIn("Owner report outcomes differ", rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        report = json.loads(reference.read_bytes())
+        report["outcome"] = "blocked"
+        reference.write_bytes(manifest.encode(report))
+        checked = self.handoff("check-report", *arguments)
+        self.assertTrue(checked["valid"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.handoff("finish", *arguments[:4])
+        self.handoff("collect", "--batch", batch["batch"])
+
+    def assert_persisted_workflow_report_route(self, scenario):
+        self.init()
+        self.preflight()
+        root = self.prepare()
+        roles = self.workflow(scenario)
+        self.assertEqual(roles, ["implement", "review-owner"])
+        self.assertEqual((root / "app.txt").read_text(), "after\n")
+        completed = development.load(self.store)["history"]
+        self.assertEqual([item["outcome"] for item in completed if item["role"] == "implement"], ["complete"])
+        self.assertEqual([item["report"]["summary"] for item in completed if item["role"] == "review"],
+                         ["Offline fixture result"])
+
+    @pytest.mark.stable_storage
+    def test_persisted_workflow_prechecks_full_development_and_owner_reports(self):
+        self.assert_persisted_workflow_report_route("full-reports")
+
+    @pytest.mark.stable_storage
+    def test_persisted_workflow_prechecks_development_and_owner_candidates(self):
+        self.assert_persisted_workflow_report_route("complete")
 
     @pytest.mark.stable_storage
     def test_report_precheck_and_recovery_keep_invalid_paths_and_reports_rejected(self):

@@ -187,6 +187,12 @@ def test_prepared_pages_replay_without_automatic_credit_and_reject_corruption(pa
     page.write_text("{}")
     with pytest.raises(ValueError, match="page changed"):
         work.prepare_reads(packet, request)
+    content = (Path(packet["root"]) / "app.txt").read_text()
+    work.checkpoint(packet, {"reads": [{
+        "path": "app.txt", "start": 1, "end": len(content.splitlines()),
+        "evidence": "Actual native read with batching enabled and the retained page corrupt"}]})
+    assert work.write_report(packet, draft(packet))["outcome"] == "complete"
+    assert page.read_text() == "{}"
     changed = review_assignments.seal({key: value for key, value in packet.items()
                                       if key != "identity"} | {"source_batches_enabled": False})
     assert not work.prepare_reads(changed, request)["enabled"]
@@ -195,16 +201,35 @@ def test_prepared_pages_replay_without_automatic_credit_and_reject_corruption(pa
     monkeypatch.setattr(review_options.plugin_config, "defaults",
                         lambda: {**defaults(), "review-source-batches": False})
     assert not work.prepare_reads(packet, request)["enabled"]
-    content = (Path(packet["root"]) / "app.txt").read_text()
-    work.checkpoint(packet, {"reads": [{
-        "path": "app.txt", "start": 1, "end": len(content.splitlines()),
-        "evidence": "Actual native read while the prepared page remains corrupt"}]})
-    assert work.write_report(packet, draft(packet))["outcome"] == "complete"
-    assert page.read_text() == "{}"
     with monkeypatch.context() as patch:
         patch.setattr(review_options.plugin_config, "defaults", defaults)
         with pytest.raises(ValueError, match="page changed"):
             work.prepare_reads(packet, request)
+
+
+def test_stale_draft_does_not_restore_excluded_callers(packet):
+    report = draft(packet)
+    report["coverage"]["caller_files"] = ["typo.py"]
+    work.checkpoint(packet, {"callers": ["typo.py"], "caller_exclusions": [
+        {"path": "typo.py", "reason": "Not a supporting caller; the import names app.txt"}]})
+    batch = work.read_batch(packet, {"files": ["app.txt"]})
+    report["source_acknowledgements"] = receipts(batch)
+    result = work.write_report(packet, report)
+    assert result["outcome"] == "complete"
+    assert result["coverage"]["caller_files"] == []
+    assert result["coverage"]["caller_exclusions"][0]["path"] == "typo.py"
+
+
+def test_prepared_page_errors_identify_their_original_request_offset(packet):
+    root = Path(packet["root"])
+    (root / "long.py").write_text("a moderately sized source line\n" * 150)
+    prepared = work.prepare_reads(packet, {"files": ["app.txt", "long.py", "missing.py"]},
+                                  max_bytes=1500, max_batches=8)
+    errors = []
+    for descriptor in prepared["batches"]:
+        page = json.loads(Path(descriptor["path"]).read_text())
+        errors.extend(descriptor["input_offset"] + row["index"] for row in page["unavailable"])
+    assert errors == [2]
 
 
 def test_checkpoint_publication_syncs_the_parent_directory(packet, monkeypatch):

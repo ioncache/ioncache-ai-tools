@@ -260,6 +260,26 @@ class ReviewResearchTests(unittest.TestCase):
             self.assertIsNone(self.complete('copilot', owner, '<html>Exact raw tool text</html>'))
         self.assertEqual(len(self.records()), 2)
         self.assertTrue(all(not record['source']['coverage']['full_page'] for record in self.records()))
+        for record in self.records():
+            self.assertEqual(record['source']['text'], '<html>Exact raw tool text</html>')
+            self.assertIsNone(record['source']['coverage']['requested_length'])
+
+    def test_terminal_parse_failure_releases_only_the_matching_owner_lease(self):
+        owner = native('claude')
+        self.assertIsNone(invoke('claude', 'PreToolUse', owner))
+        invalid = native_result('claude', url='https://[malformed')
+        with mock.patch('sys.stderr', new_callable=io.StringIO):
+            invoke('claude', 'PostToolUse', {
+                **native('claude', call='foreign'), 'tool_response': invalid})
+        self.assertIn('already in flight', reason(invoke(
+            'claude', 'PreToolUse', native('claude', call='waiting'))))
+        with mock.patch('sys.stderr', new_callable=io.StringIO) as errors:
+            invoke('claude', 'PostToolUse', {**owner, 'tool_response': invalid})
+        self.assertTrue(errors.getvalue())
+        recovery = native('claude', call='recovery')
+        self.assertIsNone(invoke('claude', 'PreToolUse', recovery))
+        self.assertIsNone(self.complete('claude', recovery))
+        self.assertEqual(len(self.records()), 1)
 
     def test_run_cache_does_not_promote_private_questions_or_launch_distillers(self):
         self.preferences['docs-cache'] = True

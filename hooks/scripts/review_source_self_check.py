@@ -1,6 +1,7 @@
 """Startup evidence is emitted by the selected adapter, not inferred from argv."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -81,7 +82,7 @@ def test_interrupted_receipt_publication_can_retry_without_partial_final_evidenc
     assert review_source.observation(job, private)["status"] == "verified"
 
 
-def test_concurrent_matching_source_receipt_is_not_replaced(source_job, monkeypatch):
+def test_concurrent_matching_source_receipt_is_not_replaced(source_job, monkeypatch, capsys):
     job, private, adapter = source_job
     data = {"sessionId": job["session"], "cwd": job["root"]}
     original = review_source.os.link
@@ -94,6 +95,7 @@ def test_concurrent_matching_source_receipt_is_not_replaced(source_job, monkeypa
 
     monkeypatch.setattr(review_source.os, "link", racing_publication)
     copilot_adapter.run_hook("sessionStart", data)
+    assert "review-source:" not in capsys.readouterr().err
     assert review_source.observation(job, private)["status"] == "verified"
     assert published == [private / "source-receipt.json"]
 
@@ -104,17 +106,22 @@ def test_source_receipt_cannot_be_adopted_by_another_job(source_job):
     assert review_source.observation({**job, "identity": "other-job"}, private)["status"] == "unverified"
 
 
-@pytest.mark.parametrize("loaded", ["expected", "cached", "absent"])
+@pytest.mark.parametrize("loaded", ["expected", "cached", "absent", "missing-source"])
 def test_native_skill_load_evidence_is_used_when_no_startup_hook_runs(source_job, loaded):
     job, private, adapter = source_job
     expected = job["profile"]["plugin_source"]["root"]
+    if loaded == "missing-source":
+        (Path(expected) / "skills/review-code/SKILL.md").unlink()
+        job["profile"]["plugin_source"] = review_source.describe(expected)
     skills = ([] if loaded == "absent" else [{
         "commandName": "ioncache-ai-tools:review-code", "source": "plugin",
-        "path": (expected if loaded == "expected" else "/other/cache") + "/skills/review-code/SKILL.md"}])
+        "path": (expected if loaded in ("expected", "missing-source") else "/other/cache") +
+                "/skills/review-code/SKILL.md"}])
     events = [{"type": "session.start", "data": {"sessionId": job["session"]}},
               {"type": "session.skills_loaded", "data": {"skills": skills}}]
     (private / "stdout.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
     result = review_source.observation(job, private)
-    assert result["status"] == {"expected": "verified", "cached": "mismatch", "absent": "unverified"}[loaded]
+    assert result["status"] == {"expected": "verified", "cached": "mismatch", "absent": "unverified",
+                               "missing-source": "unverified"}[loaded]
     if loaded == "expected":
         assert "does not attest hook execution" in result["method"]

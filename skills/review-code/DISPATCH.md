@@ -71,11 +71,14 @@ Named actionable coverage gaps prepare one bounded same-category supplement
 and then its independent report assessment under PACKETS.md. These use normal
 `launch-native` actions and preserved reservations, not replacement discovery.
 The helper does not merge while a reserved supplement is still pending.
+Disabling coverage recovery after reservation does not establish nonlaunch.
+Reconcile that reservation before abandoning it or collecting its existing worker.
 
 | Action | Caller responsibility |
 | --- | --- |
 | `launch-native` | Dispatch the exact generated `prompt` in a fresh native context when capacity is available. Use the returned `selection` and `selection_role`; disclose actual choices. Then deliver native registration and terminal events through this helper. |
 | `reconcile-native` | This reservation already existed. Resolve it against native history and your dispatch queue. Register an already-launched worker; dispatch only if positively established never launched. Never blindly replay a launch. |
+| `reconcile-disabled-recovery` | Coverage recovery was disabled after reservation. Record `abandon` only with positive nonlaunch evidence. Otherwise register and collect the existing native worker. Never replace it. |
 | `posting-context` | Apply POSTING.md's eligibility check. Supply `--posting FILE` with `base`, `reviewed_commit`, `merge_base`, and `prior_threads`, or `{"skip": "actual ineligibility or skip reason"}`. This does not publish. |
 | `claim-validation` | Use PACKETS.md's existing bounded validation and assembly path for the named pending claims. Retain the helper's projections as inputs; do not overwrite originals or rerun discovery. |
 | `recover-report` / `recover-merge-input` | Read the exact error. Use PACKETS.md's direct recovery path for representations and retained evidence. Missing evidence remains incomplete, not permission to invent it. |
@@ -119,6 +122,13 @@ completion. An archive warning does not prevent independent assessment; retain
 the original and retry archive import. On lock contention or interrupted writes,
 retry the same event after the writer finishes. No helper error grants permission
 or requires another discovery run.
+
+A completed supplement that fails only completion-evidence checks, with no
+retained assignment progress to recover, is retained as rejected/incomplete.
+Its unchanged report stays in attempt history but cannot satisfy active coverage.
+The helper merges settled original findings with the original gap still visible;
+it does not launch a replacement reviewer. Identity/format failures and outputs
+with retained progress remain on the existing report-repair path.
 
 `review-dispatch` independently disables this convenience path. Disabled
 lifecycle logging, aggregate adjudication, controller-pinned requests without a
