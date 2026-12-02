@@ -57,13 +57,15 @@ reviews or fall back merely because readiness is described as unverified.
 Never use a runner to bypass a native denial or missing permission.
 
 Claude and Copilot expose a bounded file/read/shell/web tool set without worker
-launch tools. Source file edits are denied; private report writes and generated
-launchers for the existing record helpers are permitted. Copilot rules include
-the exact unquoted, single-quoted and double-quoted launcher spellings because
+launch tools. Source file edits are denied; private report writes and execution
+of the shipped record helpers are permitted. The executables stay in the
+write-denied plugin tree, outside the private worker-write grant. Copilot rules include
+the exact unquoted, single-quoted and double-quoted helper spellings because
 native shell permission matching distinguishes them. The plugin source is also
 readable for helper schemas, with native file-write denial retained.
-These launchers invoke
-the same shipped Python helpers without granting arbitrary Python execution.
+Direct execution uses the helpers' `python3` shebang without granting arbitrary
+Python execution. Retained jobs with older private aliases also receive explicit
+native file-write denials for their helper directories.
 `--allow-tool RULE` retains a caller-authorized native permission rule for additional
 evidence access; never add blanket shell/write approvals to make a failure disappear.
 Native managed policy still applies. These tool profiles are not OS sandboxes and

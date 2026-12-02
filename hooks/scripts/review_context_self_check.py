@@ -8,8 +8,10 @@ from unittest.mock import patch
 
 import copilot_adapter
 import codex_adapter
+import docs_cache
 import review_context
 import rule_engine
+from review_research_self_check import native, native_result, reason
 from self_check_support import inprocess_hooks, run_main
 
 
@@ -141,6 +143,66 @@ class ReviewContextTests(unittest.TestCase):
         self.assertIsNone(self.tool("create", {"path": str(self.private / "second-result.json"),
                                               "file_text": "{}"}, agentId="second"))
 
+    def test_marked_root_fetches_stay_private_and_reuse_across_native_sessions(self):
+        events = {
+            "copilot": {"type": "user.message", "data": {"content": self.prompt}},
+            "claude": {"type": "user", "message": {"content": self.prompt}},
+            "codex": {"type": "response_item", "payload": {
+                "role": "user", "content": [{"type": "input_text", "text": self.prompt}]}},
+        }
+        with patch.object(docs_cache, "start_distiller") as distiller:
+            for harness, event in events.items():
+                with self.subTest(harness=harness):
+                    self.history.write_text(json.dumps(event) + "\n")
+                    data = {**native(harness, agent=None), "cwd": str(self.project),
+                            "transcript_path": str(self.history), "transcriptPath": str(self.history)}
+                    if harness == "claude":
+                        data["tool_input"]["prompt"] = "Private project question?"
+
+                    def invoke(event_name, payload):
+                        if harness == "copilot":
+                            with inprocess_hooks():
+                                return copilot_adapter.run_hook(event_name, payload)
+                        name = "PreToolUse" if event_name == "preToolUse" else "PostToolUse"
+                        return docs_cache.native_hook(harness, name, payload)
+
+                    self.assertIsNone(invoke("preToolUse", data))
+                    field = "toolResult" if harness == "copilot" else "tool_response"
+                    self.assertIsNone(invoke("postToolUse", {**data, field: native_result(harness)}))
+                    session = "sessionId" if harness == "copilot" else "session_id"
+                    call = "toolCallId" if harness == "copilot" else "tool_use_id"
+                    other = {**data, session: "another-root", call: "reuse"}
+                    self.assertIn("The default is false.", reason(invoke("preToolUse", other)))
+                    missing_call = {key: value for key, value in data.items() if key != call}
+                    self.assertIn("unavailable", str(docs_cache.review_cache_hook(
+                        harness, "PostToolUse", {**missing_call, field: native_result(harness)})))
+                    self.history.write_text("{}\n")
+                    self.assertEqual(docs_cache.review_cache_hook(
+                        harness, "PreToolUse", {**data, session: "unmarked"}), (False, None))
+            distiller.assert_not_called()
+        sources = list((self.private / "research").glob("*.source.json"))
+        self.assertEqual(len(sources), 3)
+        self.assertTrue(all(json.loads(path.read_text())["provenance"]["agent"] == "root" for path in sources))
+        self.assertEqual(list((self.home / "cache").glob("**/entries/*.json")), [])
+
+    def test_native_copilot_failure_releases_only_its_owner_and_allows_immediate_recovery(self):
+        args = {"url": "https://docs.example.invalid/reference", "max_length": 5000}
+        self.assertIsNone(self.tool("web_fetch", args, toolCallId="failed-fetch"))
+        self.assertIn("already in flight", reason(self.tool("web_fetch", args, toolCallId="waiting")))
+        failure = {**self.payload, "toolName": "web_fetch", "toolArgs": args,
+                   "toolCallId": "failed-fetch", "error": {"message": "offline failure"}}
+        with inprocess_hooks(), patch.object(docs_cache, "start_distiller") as distiller:
+            copilot_adapter.run_hook("postToolUseFailure", failure)
+            self.assertIsNone(self.tool("web_fetch", args, toolCallId="recovery"))
+            copilot_adapter.run_hook("postToolUseFailure", {
+                **failure, "toolResult": native_result("copilot", "must not be captured")})
+            self.assertIn("already in flight", reason(self.tool("web_fetch", args, toolCallId="still-waiting")))
+            self.assertEqual(list((self.private / "research").glob("*.source.json")), [])
+            copilot_adapter.run_hook("postToolUse", {
+                **failure, "toolCallId": "recovery", "toolResult": native_result("copilot")})
+            self.assertIn("The default is false.", reason(self.tool("web_fetch", args, toolCallId="reuse")))
+            distiller.assert_not_called()
+
     def test_opt_out_and_unavailable_context_leave_other_guards_intact(self):
         target = self.project / ".github" / "copilot" / "ioncache-ai-tools.local.json"
         target.parent.mkdir(parents=True)
@@ -157,22 +219,43 @@ class ReviewContextTests(unittest.TestCase):
         for harness in ("claude", "codex"):
             with self.subTest(harness=harness):
                 payload = {"session_id": "session", "agent_id": "reviewer", "cwd": str(self.project),
+                           "agent_transcript_path": str(self.history),
                            "_ioncache_harness": harness, "tool_name": "SendMessage" if harness == "claude"
                            else "send_input", "tool_input": {"message": "candidate"}}
-                binding = {"packet": str(self.packet), "role": "category-reviewer",
-                           "native": [harness, "session", "reviewer"],
-                           "identity": json.loads(self.packet.read_text())["identity"]}
-                review_context.retain(review_context.registry_path(tuple(binding["native"])), binding)
-                with inprocess_hooks():
-                    if harness == "codex":
-                        output = codex_adapter.run_hook("PreToolUse", payload)
-                    else:
-                        result = run_main(rule_engine, ["PreToolUse"], input=json.dumps(payload))
+                event = ({"type": "user", "agentId": "reviewer", "message": {"content": self.prompt}}
+                         if harness == "claude" else {"type": "response_item", "payload": {
+                             "role": "user", "content": [{"type": "input_text", "text": self.prompt}]}})
+                self.history.write_text(json.dumps(event) + "\n")
+                registry = review_context.registry_path((harness, "session", "reviewer"))
+                self.assertFalse(registry.exists())
+
+                def invoke(data):
+                    with inprocess_hooks():
+                        if harness == "codex":
+                            return codex_adapter.run_hook("PreToolUse", data) or {}
+                        result = run_main(rule_engine, ["PreToolUse"], input=json.dumps(data))
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        output = json.loads(result.stdout)
-                decision = output["hookSpecificOutput"]
-                self.assertEqual(decision["permissionDecision"], "deny")
+                        return json.loads(result.stdout) if result.stdout else {}
+
+                decision = invoke(payload).get("hookSpecificOutput", {})
+                self.assertEqual(decision.get("permissionDecision"), "deny")
                 self.assertIn("finish normally", decision["permissionDecisionReason"])
+                self.assertTrue(registry.exists())
+                result_file = Path(json.loads(self.packet.read_text())["result_file"])
+                source_file = self.project / "source.py"
+                source_file.write_text("enabled = True\n")
+                write = {"tool_name": "Write", "tool_input": {"file_path": str(result_file), "content": "{}"}}
+                read = {"tool_name": "Read", "tool_input": {"file_path": str(source_file)}}
+                if harness == "codex":
+                    write = {"tool_name": "apply_patch", "tool_input": {"command":
+                        f"*** Begin Patch\n*** Add File: {result_file}\n+{{}}\n*** End Patch"}}
+                    read = {"tool_name": "exec_command", "tool_input": {"cmd": f"cat {source_file}"}}
+                for operation in (write, read):
+                    output = invoke({**payload, **operation})
+                    self.assertNotIn("unavailable", str(output))
+                    self.assertNotEqual(output.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+                self.history.write_text("")
+                self.assertEqual(invoke(payload)["hookSpecificOutput"]["permissionDecision"], "deny")
                 self.assertIsNone(review_context.resolve({**payload, "agent_id": None}, harness))
 
 

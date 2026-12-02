@@ -5,7 +5,7 @@ Disable with `docs-cache` in [configuration.md](configuration.md).
 
 ## Review-scoped source evidence
 
-Authorized review children also use `review-research-cache`, independently of
+Marked root reviewers and authorized review children use `review-research-cache`, independently of
 `docs-cache`. It is enabled by default. The registered review context selects a
 private research directory, target root, phase and pinned snapshot. A working
 directory or root session alone never activates it. No agent messaging is used.
@@ -36,13 +36,14 @@ Identical concurrent misses have one fetch owner. Other callers receive a
 tool-specific cache denial naming the pending source file and a fixed 90-second
 lease deadline. They can continue independent work, read the completed source,
 or retry the same fetch once after expiry. They must not poll, message a worker
-or rerun a reviewer. A terminal failed result releases the claim; missing
+or rerun a reviewer. A terminal failed result, including Copilot's registered
+`postToolUseFailure` callback, releases only its matching owner's claim; missing
 callbacks recover through lease expiry. Expired or replaced owners cannot
 overwrite a replacement's evidence.
 
 The live markers below bypass completed run evidence, but cannot replace an
 unexpired identical fetch. Repeating a completed cache hit also permits a native
-refresh. This recovery state is separate for each host, child and review packet.
+refresh. This recovery state is separate for each host, native worker identity and review packet.
 Lock waits are bounded to 250 ms. Cache and context errors report unavailability
 without granting or denying native fetch permission.
 
@@ -52,13 +53,13 @@ but run evidence is never promoted to the global cache. Disabling
 `review-research-cache` restores the ordinary global behavior described below,
 including its question-storage and distillation costs.
 
-The hook contract requires a resolver-established child context and a native
+The hook contract requires a resolver-established marked root or child context and a native
 tool-call ID: `toolCallId` on Copilot, or `tool_use_id` on Claude and Codex.
 Absent call IDs leave permissions unchanged and skip capture; they cannot
 safely correlate late completions. Offline tests exercise native payload
 parsing and multi-process hook boundaries with fake sources and context
 resolution. They do not establish that every installed host supplies these
-fields for every child fetch, or verify live host delivery of cache denials.
+fields for every root or child fetch, or verify live host delivery of cache denials.
 
 ## Reuse and live fetches
 

@@ -142,3 +142,35 @@ def test_native_command_retains_scoped_permissions_for_quoted_helpers(process_jo
     assert "shell" not in permissions and "write" not in permissions
     assert f"write({job['plugin_root']}/**)" in command
     assert "--allow-all-paths" not in command and "--allow-all-tools" not in command
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("host", ["claude", "copilot"])
+def test_approved_helpers_are_not_worker_writable_and_remain_executable(process_job, host):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile(host))
+    command = review_process.command(job)
+    private = Path(job["private"])
+    for helper in job["helpers"].values():
+        path = Path(helper)
+        assert not path.is_relative_to(private), "An approved executable must not share the worker write grant"
+        assert path.is_relative_to(Path(job["plugin_root"]))
+        result = subprocess.run([helper, "--help"], capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0, result.stderr
+        assert "usage:" in result.stdout
+    write_rule = f"write({private}/**)" if host == "copilot" else f"Edit(/{private}/**)"
+    assert write_rule in command
+    result_path = Path(action["result_file"])
+    assert result_path.is_relative_to(private)
+
+
+@pytest.mark.parametrize("host", ["claude", "copilot"])
+def test_retained_private_aliases_have_explicit_write_denials(process_job, host):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile(host))
+    job["helpers"] = {name: str(directory / name) for name in job["helpers"]}
+    command = review_process.command(job)
+    flag = "--deny-tool" if host == "copilot" else "--disallowedTools"
+    denied = [command[index + 1] for index, value in enumerate(command) if value == flag]
+    rule = f"write({directory}/**)" if host == "copilot" else f"Edit(/{directory}/**)"
+    assert rule in denied

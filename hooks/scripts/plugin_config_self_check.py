@@ -1713,6 +1713,10 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_cache_opt_out_skips_hits_workers_and_notices_on_every_host(self):
         import docs_cache
+        history = self.root / 'unmarked.jsonl'
+        history.write_text(json.dumps({
+            'type': 'user.message', 'data': {'content': 'Read the API documentation'},
+        }) + '\n')
         url = 'https://example.com/api'
         docs_cache.store_fact(docs_cache.cache_key(url, None), url, 'fact', 'copilot', length=20000)
         docs_cache.set_status('worker unavailable')
@@ -1724,6 +1728,7 @@ class ConfigurationTests(unittest.TestCase):
                 for event in ('PreToolUse', 'PostToolUse', 'Stop'):
                     self.assertIsNone(docs_cache.native_hook(host, event, data))
             copilot = {**self.data, 'sessionId': self.data['session_id'], 'toolName': 'web_fetch',
+                       'transcriptPath': str(history),
                        'toolArgs': {'url': url, 'max_length': 20000},
                        'toolResult': {'resultType': 'success', 'textResultForLlm': 'source text'}}
             for handler in (docs_cache.copilot_pre, docs_cache.copilot_post, docs_cache.copilot_stop):

@@ -124,7 +124,11 @@ def script_text(folder, spec):
     template = (folder / "executor/workflows/autonomous-development.js").read_text()
     marker = "const handoff = null"
     plan.require(template.count(marker) == 1, "Pinned dispatch template is unavailable")
-    launch = {**spec, "jobs": [{key: item[key] for key in LAUNCH_FIELDS} for item in spec["jobs"]]}
+    launch = {**spec, "jobs": [{
+        **{key: item[key] for key in LAUNCH_FIELDS},
+        "review_descriptor": (jobs.assignments.launch_descriptor(
+            item["result_file"] + ".packet.json", "category-reviewer") if item["role"] == "reviewer" else ""),
+    } for item in spec["jobs"]]}
     return template.replace(marker, "const handoff = " + json.dumps(launch, ensure_ascii=True, sort_keys=True))
 
 
@@ -160,7 +164,7 @@ def require_launchable(folder, record, assignment, requests):
 
 def render(folder, record):
     for job in record["spec"]["jobs"]:
-        if job.get("packet", {}).get("progress_file"):
+        if job["role"] == "reviewer" or job.get("packet", {}).get("progress_file"):
             packet_path = review.safe_path(folder, str(
                 Path(job["result_file"] + ".packet.json").relative_to(folder)))
             content = plan.encode(job["packet"])

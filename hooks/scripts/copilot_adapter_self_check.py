@@ -1180,6 +1180,9 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertEqual(self.tool('create', {'path': 'x', 'file_text': 'y'}), {})
 
     def test_web_fetch_served_from_docs_cache_and_corruption_recovers(self):
+        self.payload['transcriptPath'] = str(self.write_events([
+            {'type': 'user.message', 'data': {'content': 'Read the Git documentation'}},
+        ]))
         url = 'https://git-scm.com/docs/git-commit'
         args = json.dumps({'url': url, 'max_length': 20000})
         self.assertEqual(self.tool('web_fetch', args), {})
@@ -1199,6 +1202,9 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertFalse((entries / f'{key}.json').exists())
 
     def test_docs_cache_io_errors_still_fail_open(self):
+        self.payload['transcriptPath'] = str(self.write_events([
+            {'type': 'user.message', 'data': {'content': 'Read the Git documentation'}},
+        ]))
         url = 'https://git-scm.com/docs/git-commit'
         entries = self.home / '.cache/ioncache-ai-tools/docs-cache/entries'
         (entries / f'{docs_cache.cache_key(url, None)}.json').mkdir(parents=True)

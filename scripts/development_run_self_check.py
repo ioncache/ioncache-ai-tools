@@ -3671,7 +3671,11 @@ class DevelopmentRunTests(unittest.TestCase):
             "outcome": "complete", "result_file": str(self.report(data)), "requests": []}))
         return owner, path
 
-    def dispatched_reviewers_fixture(self):
+    def dispatched_reviewers_fixture(self, *, progress=True):
+        if not progress:
+            config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(json.dumps({"features": {"review-work-progress": False}}))
         root, batch, owner_path = self.review_handoff_fixture()
         data = self.review(root, record=False)
         handoff = json.loads(Path(data["handoff"]).read_bytes())
@@ -3685,6 +3689,50 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertGreater(len(requests), 1)
         owner_path.write_bytes(manifest.encode({"outcome": "dispatch", "result_file": "", "requests": requests}))
         return batch, requests, results
+
+    def assert_generated_review_context(self, progress):
+        import review_context
+
+        batch, _, _ = self.dispatched_reviewers_fixture(progress=progress)
+
+        def prompts(batch):
+            result = subprocess.run(
+                ["node", str(SCRIPTS / "development_workflow_self_check.js"), "--capture-prompts"],
+                input=Path(batch["script"]).read_text(), capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        self.assertIsNone(review_context.descriptor(prompts(batch)[0]))
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        leaves = self.handoff("prepare")
+        jobs = development.load(self.store)["handoffs"][leaves["batch"]]["spec"]["jobs"]
+        captured = prompts(leaves)
+        self.assertEqual(len(captured), len(jobs))
+        with patch.dict(os.environ, self.env, clear=True):
+            for index, (job, prompt) in enumerate(zip(jobs, captured)):
+                binding = review_context.descriptor(prompt)
+                self.assertIsNotNone(binding, "The actual native agent prompt must begin with its descriptor")
+                packet_path = Path(job["result_file"] + ".packet.json")
+                self.assertEqual(binding, {"packet": str(packet_path), "role": "category-reviewer"})
+                packet = json.loads(packet_path.read_text())
+                self.assertEqual(packet, job["packet"])
+                self.assertEqual(bool(packet.get("progress_file")), progress)
+                history = self.store / f"native-reviewer-{index}.jsonl"
+                history.write_text(json.dumps({"type": "user", "agentId": f"reviewer-{index}",
+                                               "message": {"content": prompt}}) + "\n")
+                context = review_context.resolve({
+                    "session_id": "development", "agent_id": f"reviewer-{index}",
+                    "agent_transcript_path": str(history),
+                }, "claude")
+                self.assertEqual(context["packet_identity"], packet["identity"])
+                self.assertEqual(context["result_file"], job["result_file"])
+
+    def test_generated_workflow_reviewers_bind_from_the_actual_native_prompt(self):
+        self.assert_generated_review_context(True)
+
+    def test_generated_workflow_reviewers_bind_when_checkpoints_are_disabled(self):
+        self.assert_generated_review_context(False)
 
     def pending_reviewers_script(self):
         state = development.load(self.store)

@@ -138,13 +138,14 @@ def _request(data, harness):
 
 
 def _identity(data, harness, context):
-    fields = ('sessionId', 'agentId', 'toolCallId') if harness == 'copilot' else (
-        'session_id', 'agent_id', 'tool_use_id')
-    values = [data.get(field) for field in fields]
-    if any(not isinstance(value, str) or not value.strip() for value in values):
-        raise ValueError('native child and tool-call identity required')
-    return dict(zip(('session', 'agent', 'call'), values)) | {
-        'harness': harness, 'packet_identity': context['packet_identity'], 'role': context['role'],
+    from review_context import native_identity
+
+    native = native_identity(data, harness)
+    call = data.get('toolCallId' if harness == 'copilot' else 'tool_use_id')
+    if native is None or not isinstance(call, str) or not call.strip():
+        raise ValueError('native session and tool-call identity required')
+    return dict(zip(('harness', 'session', 'agent'), native)) | {
+        'call': call, 'packet_identity': context['packet_identity'], 'role': context['role'],
     }
 
 

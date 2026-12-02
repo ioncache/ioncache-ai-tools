@@ -186,7 +186,8 @@ def dispatch(event, data):
                 context = output.get('hookSpecificOutput', {}).get('additionalContext')
                 if context:
                     messages.append(context)
-        notice = docs_cache_hook(docs_cache.copilot_post, data) if event == 'postToolUse' else None
+        notice = docs_cache_hook(
+            docs_cache.copilot_post if event == 'postToolUse' else docs_cache.copilot_failure, data)
         user_warning(notice)
         return {'additionalContext': '\n\n'.join(messages)} if messages else None
     if event == 'agentStop':

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import shlex
 import signal
 import subprocess
 import sys
@@ -101,6 +100,11 @@ def command(job):
         args += ["--add-dir", job["plugin_root"]]
         args += (["--deny-tool", f"write({job['plugin_root']}/**)"] if host == "copilot" else
                  ["--disallowedTools", f"Edit(/{job['plugin_root']}/**)"])
+    for folder in dict.fromkeys(str(Path(path).parent) for path in job.get("helpers", {}).values()):
+        if host == "copilot":
+            args += ["--deny-tool", f"write({folder}/**)"]
+        elif host == "claude":
+            args += ["--disallowedTools", f"Edit(/{folder}/**)"]
     return args
 
 
@@ -262,17 +266,8 @@ def prepare(directory, launch, runtime, native_profile):
                         job["profile"] == native_profile, "Native assignment changed; retain the original job")
         return job
     role = launch.get("selection_role", "reviewer" if launch["role"] == "category-reviewer" else "lead")
-    helpers = {}
-    for name in ("review_work", "review_assignments"):
-        launcher = storage.safe_path(directory, name)
-        content = "#!/bin/sh\nexec " + shlex.join([
-            sys.executable, "-B", str(Path(__file__).with_name(name + ".py"))]) + ' "$@"\n'
-        if launcher.exists():
-            records.require(launcher.read_text() == content, "Native helper launcher changed")
-        else:
-            storage.atomic_write(launcher, content.encode())
-            launcher.chmod(0o700)
-        helpers[name] = str(launcher)
+    helpers = {name: str(Path(__file__).with_name(name + ".py").resolve())
+               for name in ("review_work", "review_assignments")}
     prompt = launch["prompt"] + "\nNative execution aliases (same helpers and arguments): " + json.dumps(helpers)
     job = records.seal({
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},

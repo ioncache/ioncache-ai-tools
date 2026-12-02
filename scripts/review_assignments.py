@@ -1116,20 +1116,25 @@ def execution_instructions(role="category-reviewer"):
     return value
 
 
-def launch_prompt(path, role, *, compact=False):
-    packet = read_json(path)
-    verify_identity(packet)
+def launch_descriptor(path, role):
     require(role in ("category-reviewer", "report-adjudicator", "finding-validator", "merge-adjudicator",
                      "publication-inspector"),
             "Unknown review role")
-    require(packet.get("role", "category-reviewer") == role,
-            "Launch role differs from its single-purpose packet")
     require(Path(path).is_absolute(), "Launch packet path must be absolute")
     binding = json.dumps({"packet": str(Path(path).resolve()), "role": role}, sort_keys=True)
+    return "IONCACHE_REVIEW_ASSIGNMENT=" + binding + "\n"
+
+
+def launch_prompt(path, role, *, compact=False):
+    packet = read_json(path)
+    verify_identity(packet)
+    prefix = launch_descriptor(path, role)
+    require(packet.get("role", "category-reviewer") == role,
+            "Launch role differs from its single-purpose packet")
     if compact:
         require(isinstance(packet.get("execution_instructions"), dict),
                 "Compact launch needs frozen execution instructions; use the original full launch")
-        return ("IONCACHE_REVIEW_ASSIGNMENT=" + binding + "\n"
+        return (prefix +
                 "Read this packet. Follow its execution_instructions and single-purpose instruction_set. "
                 "Return only its assigned result path and outcome.")
     progress = ""
@@ -1139,7 +1144,7 @@ def launch_prompt(path, role, *, compact=False):
             f"Record helper: python3 -B {helper} status {shlex.quote(str(path))}. "
             "Use its checkpoint or report command with the same packet and --input PRIVATE_JSON, "
             "or --input - for JSON on stdin, without creating another shared file. ")
-    return ("IONCACHE_REVIEW_ASSIGNMENT=" + binding + "\n"
+    return (prefix +
             f"Perform only the supplied {role} assignment. Read the frozen packet at {path}. "
             "Apply only its frozen instruction_set, scope and private result path. "
             "Its specific output_contract takes precedence over general human-report formatting. "

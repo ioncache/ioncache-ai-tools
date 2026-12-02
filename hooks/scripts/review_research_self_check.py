@@ -17,6 +17,7 @@ import uuid
 import pytest
 
 import docs_cache
+import review_context
 import review_research
 
 URL = 'https://docs.example.invalid/v3/guide?format=reference'
@@ -79,7 +80,8 @@ class ReviewResearchTests(unittest.TestCase):
                 'HOME': str(self.folder), 'XDG_CACHE_HOME': str(self.folder / 'cache'),
                 'COPILOT_HOME': str(self.folder / 'copilot'), 'CODEX_HOME': str(self.folder / 'codex'),
             }),
-            mock.patch.dict(sys.modules, {'review_context': types.SimpleNamespace(resolve=self.resolver)}),
+            mock.patch.dict(sys.modules, {'review_context': types.SimpleNamespace(
+                resolve=self.resolver, native_identity=review_context.native_identity)}),
             mock.patch.object(docs_cache, 'enabled', side_effect=lambda feature, data: self.preferences.get(feature, False)),
             mock.patch.object(docs_cache, 'start_distiller', side_effect=AssertionError('no models in source capture')),
         )
@@ -347,14 +349,17 @@ class ReviewResearchTests(unittest.TestCase):
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in directory.iterdir()))
         state = self.states()[0]
+        control = invoke('claude', 'PreToolUse', native('claude', agent='regular-reader', call='control'))
+        self.assertIn('The default is false.', reason(control))
+        original = state.read_bytes()
         state.unlink()
         target = self.folder / 'outside'
-        target.write_text('do not overwrite')
+        target.write_bytes(original)
         state.symlink_to(target)
         with mock.patch.object(sys, 'stderr', io.StringIO()):
             output = invoke('claude', 'PreToolUse', native('claude', call='symlink'))
         self.assertIn('unavailable', str(output))
-        self.assertEqual(target.read_text(), 'do not overwrite')
+        self.assertEqual(target.read_bytes(), original)
 
     def test_unmatched_sources_and_arbitrary_tools_do_not_publish(self):
         for harness in ('claude', 'codex'):
@@ -385,9 +390,10 @@ class ReviewResearchTests(unittest.TestCase):
     @pytest.mark.process
     def test_concurrent_native_hook_processes_reserve_only_one_fetch(self):
         code = (
-            'import json,sys,types; import docs_cache\n'
+            'import json,sys,types; import docs_cache,review_context\n'
             'packet=json.loads(sys.stdin.readline())\n'
-            'sys.modules["review_context"]=types.SimpleNamespace(resolve=lambda data,harness=None:packet["context"])\n'
+            'sys.modules["review_context"]=types.SimpleNamespace('
+            'resolve=lambda data,harness=None:packet["context"],native_identity=review_context.native_identity)\n'
             'docs_cache.enabled=lambda feature,data:feature=="review-research-cache"\n'
             'docs_cache.start_distiller=lambda job:(_ for _ in ()).throw(AssertionError("no model"))\n'
             'harness=packet["harness"]; event=packet["event"]; data=packet["data"]\n'

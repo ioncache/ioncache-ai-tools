@@ -247,6 +247,16 @@ async function persistedScenario(fixture) {
  * await main()
  */
 async function main() {
+  if (process.argv[2] === '--capture-prompts') {
+    const prompts = []
+    const result = await execute(fs.readFileSync(0, 'utf8'), async prompt => {
+      prompts.push(prompt)
+      return null
+    })
+    assert(result.observations.every(item => !item.error))
+    process.stdout.write(JSON.stringify(prompts))
+    return
+  }
   if (process.argv[2] === '--writer-prompts') {
     const jobs = JSON.parse(fs.readFileSync(0, 'utf8'))
     for (const job of jobs) {

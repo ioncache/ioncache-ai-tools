@@ -334,9 +334,6 @@ def review_cache_hook(harness, event, data):
     tool = data.get('toolName' if harness == 'copilot' else 'tool_name')
     if tool != {'claude': 'WebFetch', 'codex': 'webrun', 'copilot': 'web_fetch'}[harness]:
         return False, None
-    agent = data.get('agentId' if harness == 'copilot' else 'agent_id')
-    if not isinstance(agent, str) or not agent.strip():
-        return False, None
     try:
         if not enabled('review-research-cache', {**data, '_ioncache_harness': harness}):
             return False, None
@@ -622,6 +619,13 @@ def copilot_post(data):
     }
     queue_distillation(job)
     return copilot_notice(data)
+
+
+def copilot_failure(data):
+    _, output = review_cache_hook('copilot', 'PostToolUse', {
+        **data, 'toolResult': {'resultType': 'failure'},
+    })
+    return output
 
 
 def copilot_notice(data):

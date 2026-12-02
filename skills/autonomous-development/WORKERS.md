@@ -246,8 +246,10 @@ Category reviewers close the caller/read worklist and use the generated read-onl
 `check-report` command before `finish` or `submit`. New integration packets
 require declared boundary paths to have whole-file read records. This is the
 opportunity to finish missing reads within the original worker, before archival.
-When the packet has `progress_file`, the batch also provides an individual
-`<result_file>.packet.json`. Use `review_work.py` with that packet to retain
+The batch retains each reviewer's packet at `<result_file>.packet.json`, even
+when checkpoints are disabled. Its assignment descriptor leads the actual native
+prompt, before transport instructions, so review-context hooks can bind it.
+When the packet has `progress_file`, use `review_work.py` with it to retain
 actual read ranges, candidates and next steps. Compaction resumes this same
 work, not another dispatch. Never treat an estimated capacity ceiling as an
 instruction to end an otherwise continuing worker.
