@@ -202,7 +202,7 @@ def incompatible_workers(left, right):
 def execution_difference(left, right):
     if left is None or right is None:
         return False
-    if any(observed_difference(left.get(key), right.get(key)) for key in ("profile", "concurrency")):
+    if any(left.get(key) != right.get(key) for key in ("profile", "concurrency")):
         return True
     left_groups, right_groups = worker_groups(left), worker_groups(right)
     for key in left_groups.keys() & right_groups.keys():

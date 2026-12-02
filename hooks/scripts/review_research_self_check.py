@@ -241,7 +241,10 @@ class ReviewResearchTests(unittest.TestCase):
             owner = native(harness)
             invoke(harness, 'PreToolUse', owner)
             self.complete(harness, owner)
-        for record in self.records():
+        records = self.records()
+        self.assertEqual(len(records), 2)
+        self.assertEqual({record['provenance']['harness'] for record in records}, {'claude', 'codex'})
+        for record in records:
             coverage = record['source']['coverage']
             self.assertTrue(coverage['reference_only'])
             self.assertFalse(coverage['full_page'])

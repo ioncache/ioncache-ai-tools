@@ -17,6 +17,7 @@ import review_report
 import review_run
 import review_runner
 import review_setup
+import review_work
 from review_dispatch_self_check import Fixture, decision
 from review_setup_self_check import source
 
@@ -378,8 +379,9 @@ def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
     assert all(Path(path).read_bytes() == content for path, content in originals.items())
 
 
+@pytest.mark.parametrize("retained_progress", [False, True])
 def test_rejected_supplement_preserves_settled_findings_in_canonical_handback(
-        source, native, monkeypatch, capsys):
+        source, native, monkeypatch, capsys, retained_progress):
     review = Fixture(source)
     launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
     save = review_setup.save
@@ -390,6 +392,10 @@ def test_rejected_supplement_preserves_settled_findings_in_canonical_handback(
                 value.get("coverage"), dict):
             value["coverage"]["read_log"] = []
             rejected.append(value)
+            if retained_progress:
+                packet = review_setup.read(review.jobs[value["assignment"]]["packet"])
+                progress = review_work.checkpoint(packet, {"notes": ["Missing required source work"]})
+                assert progress["pending"] and Path(packet["progress_file"]).exists()
         return save(path, value)
 
     monkeypatch.setattr(review_setup, "save", missing_evidence)

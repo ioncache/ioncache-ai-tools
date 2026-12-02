@@ -103,6 +103,7 @@ def test_concurrent_matching_source_receipt_is_not_replaced(source_job, monkeypa
 def test_source_receipt_cannot_be_adopted_by_another_job(source_job):
     job, private, adapter = source_job
     copilot_adapter.run_hook("sessionStart", {"sessionId": job["session"], "cwd": job["root"]})
+    assert review_source.observation(job, private)["status"] == "verified"
     assert review_source.observation({**job, "identity": "other-job"}, private)["status"] == "unverified"
 
 

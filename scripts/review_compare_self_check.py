@@ -271,6 +271,22 @@ def test_execution_profiles_conflict_even_when_receipts_are_missing():
     assert "observed_execution" in compare.compare([left, right], matches(left, right))["context_differences"]
 
 
+@pytest.mark.parametrize("setting", ["concurrency", "plugin_source"])
+def test_explicit_null_execution_settings_differ_from_configured_values(setting):
+    left = execution_snapshot("left", [observed_worker()])
+    right = execution_snapshot("right", [observed_worker()])
+    if setting == "concurrency":
+        left["context"]["observed_execution"]["concurrency"] = None
+    else:
+        left["context"]["observed_execution"]["profile"]["plugin_source"] = None
+        right["context"]["observed_execution"]["profile"]["plugin_source"] = {"identity": "pinned-source"}
+    left, right = [records.seal({key: value for key, value in row.items() if key != "identity"})
+                   for row in (left, right)]
+    result = compare.compare([left, right], matches(left, right))
+    assert "observed_execution" in result["context_differences"]
+    assert result["comparability"]["status"] == "different"
+
+
 def test_worker_observations_are_not_paired_by_list_order():
     workers = [observed_worker(), observed_worker(model="model-b", effort="low")]
     left = execution_snapshot("left", workers)

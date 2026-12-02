@@ -1516,6 +1516,22 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "binding"):
             review_progress.bind_assessment(packet, changed, draft, "native-adjudicator")
 
+    def test_assessment_inputs_preserve_supported_json_encodings(self):
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["correctness"])
+        for encoding in ("utf-16", "utf-32"):
+            for kind, value in (("report", attempt["result"]), ("attempt", attempt)):
+                with self.subTest(encoding=encoding, kind=kind):
+                    path = self.scratch / f"{kind}-{encoding}.json"
+                    original = json.dumps(value).encode(encoding)
+                    path.write_bytes(original)
+                    packet = assignments.assessment_packet(
+                        plan, "report-adjudicator", "assess-correctness",
+                        str(self.scratch / "assessment.json"), [str(path)], attempt=attempt)
+                    self.assertEqual(packet["report_input"]["kind"], kind)
+                    self.assertEqual(packet["report_input"]["result_identity"], assignments.digest(attempt["result"]))
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_assessment_binding_cli_preserves_originals_and_unknown_identity(self):
         plan = assignments.prepare(self.request)
         attempt = self.attempt(plan["packets"]["privacy"])

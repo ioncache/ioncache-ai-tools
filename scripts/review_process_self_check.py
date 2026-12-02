@@ -154,10 +154,14 @@ def test_approved_helpers_are_not_worker_writable_and_remain_executable(process_
     job = review_process.prepare(directory, action, runtime, review_process.profile(host))
     command = review_process.command(job)
     private = Path(job["private"])
+    flag = "--deny-tool" if host == "copilot" else "--disallowedTools"
+    denied = [command[index + 1] for index, value in enumerate(command) if value == flag]
     for helper in job["helpers"].values():
         path = Path(helper)
         assert not path.is_relative_to(private), "An approved executable must not share the worker write grant"
         assert path.is_relative_to(Path(job["plugin_root"]))
+        rule = f"write({path.parent}/**)" if host == "copilot" else f"Edit(/{path.parent}/**)"
+        assert rule in denied
         result = subprocess.run([helper, "--help"], capture_output=True, text=True, timeout=15)
         assert result.returncode == 0, result.stderr
         assert "usage:" in result.stdout
@@ -255,8 +259,12 @@ def test_ordinary_native_exit_confirms_entire_group_before_acceptance(
     monkeypatch.setattr(review_process.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
 
     def launch(*args, **kwargs):
-        events = [{"type": "session.start", "data": {"sessionId": job["session"]}},
-                  {"type": "result", "sessionId": job["session"], "exitCode": exit_code}]
+        events = [{"type": "session.start", "data": {"sessionId": job["session"],
+                                                   "selectedModel": "observed", "reasoningEffort": "high"}},
+                  {"type": "assistant.message", "data": {"model": "observed"}},
+                  {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+                  {"type": "result", "sessionId": job["session"], "exitCode": exit_code,
+                   "usage": {"premiumRequests": 1}}]
         kwargs["stdout"].write("".join(json.dumps(event) + "\n" for event in events).encode())
         kwargs["stdout"].flush()
         return SimpleNamespace(pid=4321, poll=lambda: exit_code)
@@ -274,10 +282,41 @@ def test_ordinary_native_exit_confirms_entire_group_before_acceptance(
     receipt = review_setup.read(directory / "receipt.json")
     assert receipt["shutdown_confirmed"] is group_stops
     assert receipt["status"] == ("completed" if group_stops and exit_code == 0 else "failed")
+    assert receipt["exit_code"] == exit_code and receipt["worker"] == job["session"]
+    assert receipt["model"] == "observed" and receipt["effort"] == "high"
+    assert receipt["usage"] == {"premiumRequests": 1} and receipt["turns"] == 1
+    assert receipt["plugin_source"]["status"] == "unverified"
     assert signals and clock[0] < 15
     if not group_stops:
         with pytest.raises(ValueError, match="remains active"):
             review_process.terminal_receipt(directory)
+
+
+@pytest.mark.parametrize("evidence", ["malformed", "wrong-session"])
+def test_unconfirmed_shutdown_keeps_its_error_when_native_observations_are_invalid(
+        process_job, monkeypatch, evidence):
+    runtime, action, directory = process_job
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+
+    def launch(*args, **kwargs):
+        kwargs["stdout"].write(b"retained native evidence\n")
+        return SimpleNamespace(pid=4321, poll=lambda: 0)
+
+    def observed(*args, **kwargs):
+        if evidence == "malformed":
+            raise ValueError("Malformed native event")
+        return {"worker": "foreign-session"}
+
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(Popen=launch, DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process, "signal_group", lambda *args: True)
+    monkeypatch.setattr(review_process, "shutdown_group", lambda *args: False)
+    monkeypatch.setattr(review_process, "observations", observed)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["error"] == "Owned process-group shutdown is unconfirmed; retain this job for reconciliation"
+    assert receipt["status"] == "failed" and receipt["shutdown_confirmed"] is False
+    assert receipt["exit_code"] == 0 and receipt["worker"] is None
+    assert (directory / "stdout.jsonl").read_bytes() == b"retained native evidence\n"
 
 
 def test_probe_returns_bounded_unconfirmed_shutdown_instead_of_waiting_forever(tmp_path, monkeypatch):

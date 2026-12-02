@@ -5,6 +5,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -177,8 +178,12 @@ def project(document, *, finalization_verified=False):
 def load_report(path):
     import review_run
 
+    with os.fdopen(review_run.regular_fd(path, os.O_RDONLY), "rb") as stream:
+        require(os.fstat(stream.fileno()).st_size <= review_run.MAX_BYTES, "Timing input exceeds the size limit")
+        content = stream.read(review_run.MAX_BYTES + 1)
+    require(len(content) <= review_run.MAX_BYTES, "Timing input exceeds the size limit")
     try:
-        document = review_run.decode(path.read_bytes())
+        document = review_run.decode(content)
     except ValueError:
         document = None
     if isinstance(document, dict) and "review" in document:

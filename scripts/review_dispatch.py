@@ -163,14 +163,31 @@ class Dispatch:
         if not row.get("coverage_recovery") or row["status"] != "completed" or not isinstance(
                 attempt["result"], dict) or attempt["result"].get("outcome") != "complete":
             return False
-        progress = attempt["packet"].get("progress_file")
-        if progress and Path(progress).exists():
-            return False
         partial = {**attempt, "result": {**attempt["result"], "outcome": "partial"}}
         try:
             assignments.check_report(self.plan, partial)
         except (ValueError, KeyError, TypeError):
             return False
+        progress = attempt["packet"].get("progress_file")
+        if progress and Path(progress).exists():
+            from review_work import status
+
+            try:
+                retained = status(attempt["packet"])
+            except (OSError, ValueError, KeyError, TypeError):
+                return False
+            if retained["unavailable"]:
+                return False
+            repaired = copy.deepcopy(attempt)
+            reads = {row["path"]: row for row in repaired["result"]["coverage"].get("read_log", [])}
+            reads.update({row["path"]: row for row in retained["read_log"]})
+            repaired["result"]["coverage"]["read_log"] = list(reads.values())
+            try:
+                assignments.check_report(self.plan, repaired)
+            except (ValueError, KeyError, TypeError):
+                pass
+            else:
+                return False
         return True
 
     def collect_rejected_supplement(self, row, receipt):

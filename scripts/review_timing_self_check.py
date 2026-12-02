@@ -1,7 +1,14 @@
 """Focused timing provenance and compact-display regressions."""
 
+import json
+import os
+from pathlib import Path
+import signal
+import tempfile
 import unittest
+from unittest.mock import patch
 
+import review_run
 import review_timing as timing
 
 
@@ -35,6 +42,35 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIsNone(report["run_outcome"])
         self.assertIn("Legacy/unverified timing", timing.render(report))
         self.assertEqual(report["seconds"], 60)
+
+    def test_legacy_timing_input_is_bounded_and_stays_unverified(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timing.json"
+            content = json.dumps(self.document()).encode()
+            path.write_bytes(content)
+            with patch.object(review_run, "MAX_BYTES", len(content)):
+                report = timing.load_report(path)
+                self.assertEqual(report["seconds"], 60)
+                self.assertFalse(report["finalization_verified"])
+            with patch.object(review_run, "MAX_BYTES", len(content) - 1):
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    timing.load_report(path)
+
+    def test_timing_fifo_is_rejected_without_waiting_for_a_writer(self):
+        def timeout(signum, frame):
+            raise AssertionError("Timing input blocked before its regular-file check")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "timing.json"
+            os.mkfifo(path)
+            previous = signal.signal(signal.SIGALRM, timeout)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 1)
+                with self.assertRaisesRegex(ValueError, "regular"):
+                    timing.load_report(path)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
 
     def test_outside_queue_and_collection_keep_the_valid_execution_interval(self):
         document = self.document()

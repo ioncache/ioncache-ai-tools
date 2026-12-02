@@ -259,6 +259,14 @@ def terminal_receipt(directory):
     return {**receipt, "shutdown_confirmed": True, "finished": confirmation["confirmed"]}, path
 
 
+def capture_observations(job, directory, receipt):
+    observed = observations(paths(directory)["stdout"], job["profile"]["host"], details=True)
+    verify_session(job, observed)
+    receipt.update({key: observed[key] for key in ("worker", "model", "effort", "version", "usage", "turns")})
+    receipt["plugin_source"] = review_source.observation(job, directory)
+    return observed
+
+
 def supervise(directory):
     files = paths(directory)
     job = review_setup.read(files["job"])
@@ -307,14 +315,15 @@ def supervise(directory):
                 cancelled = cancelled or files["cancel"].exists()
                 receipt["shutdown_confirmed"] = (
                     not signal_group(process.pid, 0) or shutdown_group(process))
+                receipt["exit_code"] = process.poll()
+                if not receipt["shutdown_confirmed"]:
+                    try:
+                        capture_observations(job, directory, receipt)
+                    except (OSError, ValueError, TypeError):
+                        pass
                 records.require(receipt["shutdown_confirmed"],
                                 "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
-                receipt["exit_code"] = process.poll()
-            observed = observations(files["stdout"], job["profile"]["host"], details=True)
-            verify_session(job, observed)
-            receipt.update(worker=observed["worker"], model=observed["model"])
-            receipt.update({key: observed[key] for key in ("effort", "version", "usage", "turns")})
-            receipt["plugin_source"] = review_source.observation(job, directory)
+            observed = capture_observations(job, directory, receipt)
             if cancelled:
                 receipt.update(status="cancelled", failure_kind=None)
             elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:

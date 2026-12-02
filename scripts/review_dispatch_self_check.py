@@ -486,7 +486,7 @@ def test_supplement_cannot_claim_completion_without_its_required_evidence(review
     assert len(review_run.load(review.manifest["run_log"])["assignments"]) == 6
 
 
-@pytest.mark.parametrize("repair", ["identity", "retained-reads", "malformed-json"])
+@pytest.mark.parametrize("repair", ["identity", "retained-reads", "retained-malformed-coverage", "malformed-json"])
 def test_supplement_representation_can_be_repaired_before_disposition(review, repair):
     _, recovery = begin_recovery(review)
     review.finish_assessment(review.finish_review("correctness-initial"))
@@ -495,13 +495,16 @@ def test_supplement_representation_can_be_repaired_before_disposition(review, re
     broken = copy.deepcopy(report)
     if repair == "identity":
         broken["packet_identity"] = "incorrect copied identity"
-    elif repair == "retained-reads":
+    elif repair.startswith("retained-"):
         packet = review_setup.read(recovery["packet"])
         progress = review_work.checkpoint(packet, {
             "reads": [{"path": "app.txt", "start": 1, "end": 1, "evidence": "Offline full read fixture"}]})
         assert not progress["pending"]
         report["coverage"]["read_log"] = progress["read_log"]
-        broken["coverage"]["read_log"] = []
+        if repair == "retained-reads":
+            broken["coverage"]["read_log"] = []
+        else:
+            broken["coverage"] = None
     review.write(recovery["assignment"], broken)
     if repair == "malformed-json":
         Path(recovery["result_file"]).write_text('{"assignment":')

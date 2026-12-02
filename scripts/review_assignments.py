@@ -964,7 +964,8 @@ def assessment_report_input(inputs, attempt):
     identity = digest(attempt["result"])
     for path in inputs:
         try:
-            value = report_json.strict_loads(report_json.read_bytes(Path(path)).decode())
+            content = report_json.read_bytes(Path(path))
+            value = report_json.strict_loads(content.decode(json.detect_encoding(content)))
         except (OSError, ValueError):
             continue
         kind = "attempt" if value == attempt else "report"
