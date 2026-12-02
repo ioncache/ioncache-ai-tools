@@ -170,7 +170,7 @@ def paths(directory):
     return {key: storage.safe_path(directory, name) for key, name in {
         "job": "job.json", "claim": "claim.json", "receipt": "receipt.json", "stdout": "stdout.jsonl",
         "stderr": "stderr.txt", "cancel": "cancel.json", "lock": "worker.lock",
-        "started": "started.json",
+        "started": "started.json", "launch": "launch.json",
     }.items()}
 
 
@@ -186,6 +186,79 @@ def active(directory):
     return False
 
 
+def reconcile_unlaunched(directory):
+    files = paths(directory)
+    with os.fdopen(review_run.regular_fd(files["lock"], os.O_CREAT | os.O_RDWR), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if files["receipt"].exists() or files["launch"].exists():
+            return False
+        job = review_setup.read(files["job"])
+        records.verify_identity(job)
+        if files["claim"].exists():
+            claim = review_setup.read(files["claim"])
+            if claim.get("launch_protocol") != 1 or claim.get("job") != job["identity"]:
+                return False
+        review_setup.retain(files["receipt"], {
+            "job": job["identity"], "worker": None, "model": None, "status": "failed",
+            "failure_kind": "startup", "work_started": False, "exit_code": None,
+            "started": None, "finished": review_run.now(), "shutdown_confirmed": True,
+            "error": "Supervisor stopped before the durable launch boundary; native work never started."})
+        return True
+
+
+def signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def shutdown_group(process):
+    deadline = time.monotonic() + 10
+    signal_group(process.pid, signal.SIGINT)
+    killed = False
+    while True:
+        process.poll()
+        if not signal_group(process.pid, 0):
+            return True
+        if time.monotonic() >= deadline:
+            if killed:
+                return False
+            signal_group(process.pid, signal.SIGKILL)
+            deadline, killed = time.monotonic() + 2, True
+        time.sleep(0.1)
+
+
+def verify_session(job, observed):
+    records.require(job["profile"]["host"] == "codex" or observed["worker"] in (None, job["session"]),
+                    "Native CLI returned a different session identity")
+
+
+def terminal_receipt(directory):
+    files = paths(directory)
+    receipt = review_setup.read(files["receipt"])
+    if receipt.get("shutdown_confirmed") is not False:
+        return receipt, files["receipt"]
+    pid = receipt.get("pid")
+    records.require(type(pid) is int and pid > 0 and not active(directory),
+                    "Supervisor shutdown is unconfirmed; retry collection after native shutdown")
+    records.require(not signal_group(pid, 0),
+                    "Owned process group remains active; reconcile native shutdown before retrying collection")
+    path = storage.safe_path(directory, "shutdown-confirmation.json")
+    if path.exists():
+        confirmation = review_setup.read(path)
+        records.require(confirmation["original"] == receipt, "Shutdown confirmation belongs to another receipt")
+    else:
+        confirmation = {"original": receipt, "confirmed": review_run.now(),
+                        "source": "Owned process group no longer exists; no process was signalled"}
+        review_setup.retain(path, confirmation)
+    return {**receipt, "shutdown_confirmed": True, "finished": confirmation["confirmed"]}, path
+
+
 def supervise(directory):
     files = paths(directory)
     job = review_setup.read(files["job"])
@@ -195,7 +268,8 @@ def supervise(directory):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if files["receipt"].exists() or files["claim"].exists():
             return
-        review_setup.retain(files["claim"], {"job": job["identity"], "supervisor": os.getpid()})
+        review_setup.retain(files["claim"], {
+            "job": job["identity"], "supervisor": os.getpid(), "launch_protocol": 1})
         receipt = {"job": job["identity"], "worker": None, "model": None, "status": "failed",
                    "failure_kind": "startup", "work_started": False, "exit_code": None,
                    "started": review_run.now(), "finished": None, "error": None}
@@ -212,29 +286,32 @@ def supervise(directory):
                 environment.pop(review_source.JOB_ENV, None)
                 if job["profile"].get("plugin_source"):
                     environment[review_source.JOB_ENV] = str(files["job"])
-                process = subprocess.Popen(command(job), cwd=job["root"], stdin=subprocess.DEVNULL, env=environment,
+                arguments = command(job)
+                review_setup.retain(files["launch"], {"job": job["identity"], "supervisor": os.getpid()})
+                process = subprocess.Popen(arguments, cwd=job["root"], stdin=subprocess.DEVNULL, env=environment,
                                            stdout=out, stderr=err, start_new_session=True)
                 receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
                 cancelled = False
-                interrupted = None
                 while process.poll() is None:
                     if not files["started"].exists():
                         observed = observations(files["stdout"], job["profile"]["host"])
+                        verify_session(job, observed)
                         if observed["worker"]:
                             review_setup.retain(files["started"], {
                                 "worker": observed["worker"], "job": job["identity"],
                                 "source": "Native session identity in " + str(files["stdout"])})
                     if files["cancel"].exists() and not cancelled:
-                        os.killpg(process.pid, signal.SIGINT)
                         cancelled = True
-                        interrupted = time.monotonic()
-                    if interrupted is not None and time.monotonic() - interrupted >= 10:
-                        os.killpg(process.pid, signal.SIGKILL)
+                        break
                     time.sleep(0.1)
-                receipt["exit_code"] = process.wait()
+                cancelled = cancelled or files["cancel"].exists()
+                if cancelled:
+                    receipt["shutdown_confirmed"] = shutdown_group(process)
+                    records.require(receipt["shutdown_confirmed"],
+                                    "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
+                receipt["exit_code"] = process.poll()
             observed = observations(files["stdout"], job["profile"]["host"], details=True)
-            records.require(job["profile"]["host"] == "codex" or observed["worker"] in (None, job["session"]),
-                            "Native CLI returned a different session identity")
+            verify_session(job, observed)
             receipt.update(worker=observed["worker"], model=observed["model"])
             receipt.update({key: observed[key] for key in ("effort", "version", "usage", "turns")})
             receipt["plugin_source"] = review_source.observation(job, directory)
@@ -246,14 +323,14 @@ def supervise(directory):
                 receipt["error"] = "Native process failed or lacks a recognized successful terminal event"
         except (OSError, ValueError, TypeError) as error:
             receipt["error"] = str(error)
-            if process is not None and process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                receipt["exit_code"] = process.wait()
+            if process is not None and "shutdown_confirmed" not in receipt:
+                receipt["shutdown_confirmed"] = shutdown_group(process)
+                receipt["exit_code"] = process.poll()
         receipt["finished"] = review_run.now()
         review_setup.retain(files["receipt"], receipt)
 
 
-def prepare(directory, launch, runtime, native_profile):
+def prepare(directory, launch, runtime, native_profile, *, helpers=None):
     if native_profile.get("plugin_source"):
         records.require(review_source.describe(native_profile["plugin_source"]["root"]) == native_profile["plugin_source"],
                         "Pinned plugin source changed; restore it before remaining native launches")
@@ -266,8 +343,8 @@ def prepare(directory, launch, runtime, native_profile):
                         job["profile"] == native_profile, "Native assignment changed; retain the original job")
         return job
     role = launch.get("selection_role", "reviewer" if launch["role"] == "category-reviewer" else "lead")
-    helpers = {name: str(Path(__file__).with_name(name + ".py").resolve())
-               for name in ("review_work", "review_assignments")}
+    helpers = helpers or {name: str(Path(__file__).with_name(name + ".py").resolve())
+                          for name in ("review_work", "review_assignments")}
     prompt = launch["prompt"] + "\nNative execution aliases (same helpers and arguments): " + json.dumps(helpers)
     job = records.seal({
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},

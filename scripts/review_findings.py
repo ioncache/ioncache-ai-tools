@@ -68,9 +68,10 @@ def discovery_index(attempts, references):
 
 def assign(attempts, assessments):
     records.require(isinstance(assessments, list), "Canonical assessments must be a list")
-    items, prefixes, references = {}, {}, set()
+    items, prefixes, references, known = {}, {}, set(), set()
     for assessment in assessments:
         records.require(isinstance(assessment, dict), "Canonical assessment must be an object")
+        known.add(records.text(assessment.get("key"), "Issue key"))
         if assessment.get("duplicate_of") or assessment.get("validation") == "invalid":
             continue
         if assessment.get("material") is False:
@@ -107,9 +108,10 @@ def assign(attempts, assessments):
         item["id"] = mapping[key]
     for item in items.values():
         related = records.strings(item.get("related_keys", []), "Related issue keys")
-        records.require(set(related) <= items.keys() and item["key"] not in related,
+        records.require(set(related) <= known and item["key"] not in related,
                         "Relationships must name other canonical issues")
-        item["related"] = [mapping[key] for key in related]
+        item["related_keys"] = [key for key in related if key in items]
+        item["related"] = [mapping[key] for key in item["related_keys"]]
     order = {"P1": 0, "P2": 1, "P3": 2, "High": 0, "Medium": 1, "Low": 2}
     findings = sorted(items.values(), key=lambda item: (
         order.get(item.get("priority_level"), 3), order.get(item.get("severity"), 3), item["id"]))

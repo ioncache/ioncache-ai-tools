@@ -151,17 +151,22 @@ pre-existing ones, because their weakness is live in merged code; findings the
 change introduces are posted.
 
 Exit 1 lists rejected findings whose text contains a local path or names a
-finding that will not be posted. Obtain one correction to those fields from
-the judge and rebuild; in assembly mode, apply it through the retained decisions
-and regenerate the post input. If a finding is still rejected, build again with
+finding that will not be posted. Use one fresh, correction-only assignment for
+those fields, or explicitly skip publication. Do not message or resume a
+previously dispatched adjudicator. Supply the rejected fields, exact diagnostics
+and original assessed evidence, not another discovery task. Preserve the original
+decisions and retain the correction separately. In assembly mode, apply the
+bounded correction to a derived decision artifact and regenerate the post input.
+If a finding is still rejected, build again with
 `--exclude <ID>` for it. It stays in the local report and is counted as not
 posted. Do not loop further.
 
 Read `payload.json` and `fallback.json` in full before posting. Check for
 secrets, credentials, personal data, private file paths and claims the evidence
 does not support. The helper's checks are mechanical; this inspection is
-required. Obtain the judge's affected-field correction and rebuild if anything should
-not be public. Preserve the original decisions and evidence.
+required. If anything should not be public, use the same bounded fresh
+correction-only procedure or skip publication. Never alter original decisions
+or evidence.
 
 ## 5. Post
 

@@ -68,8 +68,8 @@ def agent_record(record, limitations, bounds):
     key = text(record.get("id"), "Agent attempt id")
     role = text(record.get("role"), "Agent role")
     span = interval(record, key, limitations, bounds)
-    queued = timestamp(record.get("queued"), key + " queue", limitations)
-    collected = timestamp(record.get("collected"), key + " collection", limitations)
+    queued = interval({"started": record.get("queued")}, key + " queue", limitations, bounds)["start"]
+    collected = interval({"finished": record.get("collected")}, key + " collection", limitations, bounds)["end"]
     reported = reported_duration(record.get("duration"), key, limitations)
     return {
         "id": key, "role": role, "category": record.get("category"), "worker": record.get("worker"),

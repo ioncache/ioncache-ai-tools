@@ -195,6 +195,12 @@ python3 -B "/absolute/plugin/scripts/review_work.py" report "/private/packet.jso
 Use actual one-based inclusive returned ranges, not requested ranges; `0..0`
 represents a verified empty file. Overlaps are unioned. Additional necessary
 callers can use absolute paths when already allowed by the assignment.
+Native read ranges without a read-time fingerprint remain self-reported: the
+helper labels its hash as checkpoint-time, not proof of the bytes read earlier.
+If the native read itself captured the whole-file hash and line count, include
+`source: {"sha256": "<read-time hash>", "lines": 80}` in that receipt. The helper
+rejects changed source before crediting those ranges. Do not supply a later hash
+as read-time evidence. Batched receipts already bind their delivered source.
 Register known caller paths before reading them. The durable worklist remains
 pending through compaction until actual full-file receipts cover it.
 To correct a typo or a caller proven irrelevant, supply

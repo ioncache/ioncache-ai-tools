@@ -459,7 +459,8 @@ def review_coverage(state, assignment, report, data):
     plan.require(not omitted, "Category review omits changed files: " + json.dumps(sorted(omitted)))
     plan.require(checked["structurally_complete"],
                  "Category review is incomplete: " + json.dumps(checked))
-    checked["report_json_repairs"] = jobs.require_collected_review(state, assignment, records["handoff"])
+    checked["report_json_repairs"] = jobs.require_collected_review(
+        state, assignment, records["handoff"], records.get("adjudication"))
     if "adjudication" in records:
         checked["adjudication_evidence"] = {
             "path": str(Path(data["adjudication"]).resolve()),

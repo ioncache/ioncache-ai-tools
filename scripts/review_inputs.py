@@ -104,6 +104,7 @@ def reference(private, plan):
                         value["review_options"] == request["review_options"] and
                         value["governing_sources"] == {
                             key: request[key] for key in ("project_sources", "project_categories")} and
+                        value["decisions"] == setup.read(Path(private) / "decisions.json") and
                         value["policy"] == policy(plan),
                         "Input definition does not match the frozen review; recover its original reference")
     return pointer

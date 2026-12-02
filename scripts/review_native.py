@@ -26,10 +26,14 @@ def lifecycle(path, workers):
             remaining -= len(line)
             if not line.endswith(b"\n"):
                 run.require(remaining == 0, "Native history line exceeds the import size limit")
-                break
             if b"subagent." not in line:
                 continue
-            event = run.decode(line)
+            try:
+                event = run.decode(line)
+            except (ValueError, UnicodeError):
+                if not line.endswith(b"\n"):
+                    break
+                raise
             kind = event.get("type")
             worker = event.get("agentId")
             if kind not in ("subagent.started", "subagent.completed") or worker not in workers:

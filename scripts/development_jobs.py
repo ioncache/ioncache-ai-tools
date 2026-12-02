@@ -132,11 +132,12 @@ def retained_report(record, number):
             "without repeating completed workers.") from error
 
 
-def require_collected_review(state, assignment, handoff):
+def require_collected_review(state, assignment, handoff, adjudication=None):
     batches = [item for item in state.get("handoffs", {}).values() if item["assignment"] == assignment["id"]]
     if not batches:
         return []
     collected = {}
+    judgments = []
     repairs = []
     for batch in batches:
         if batch["status"] not in ("collected", "reconciled"):
@@ -144,6 +145,8 @@ def require_collected_review(state, assignment, handoff):
         for number, job in enumerate(batch["spec"]["jobs"], 1):
             if job["role"] == "reviewer" and str(number) in batch["submitted"]:
                 collected[job["packet"]["identity"]] = (batch, number)
+            elif job["role"] == "adjudicator" and str(number) in batch["submitted"]:
+                judgments.append((batch, number))
     active = {key for keys in handoff["active"].values() for key in keys}
     for attempt in handoff["attempts"]:
         if attempt["id"] not in active:
@@ -161,6 +164,12 @@ def require_collected_review(state, assignment, handoff):
         for identity, repair in batch.get("report_json_repairs", {}).get(str(number), {}).items():
             archive = Path(batch["spec"]["store"]) / "handoffs" / batch["id"] / f"{number}-{identity}.json"
             repairs.append({"attempt": attempt["id"], "archive": str(archive), **repair})
+    if adjudication and adjudication.get("merge", {}).get("assembly"):
+        judgment = adjudication["merge"]["assembly"]["judgment"]
+        originals = [retained_report(*source) for source in judgments]
+        plan.require(any({**original, "worker": judgment["worker"]} == judgment for original in originals),
+                     "Final assembly lacks its collected merge judgment. Restore the retained judgment "
+                     "and rebuild the assembly; never invent owner decisions or repeat discovery.")
     return repairs
 
 
@@ -176,6 +185,8 @@ def report_path(assignment, value):
 def review_requests(assignment, requests):
     plan.require(isinstance(requests, list) and bool(requests), "requests must be a nonempty list")
     seen = set()
+    reserved = assignment["review_dispatch"]["reservations"]
+    occupied = {path: key for key, value in reserved.items() for path in request_paths(key, value)}
     for request in requests:
         plan.require(isinstance(request, dict) and {"role", "prompt", "result_file"} <= request.keys() <=
                      {"role", "prompt", "result_file", "packet", "writing_plan"}, "Invalid review request fields")
@@ -183,10 +194,22 @@ def review_requests(assignment, requests):
         plan.require("writing_plan" not in request or request["role"] == "fixer",
                      "Only fixer requests may carry a writing_plan; keep read-only roles isolated")
         path = str(report_path(assignment, request["result_file"]))
-        plan.require(path not in seen, "Review reports must have distinct paths")
-        seen.add(path)
+        destinations = request_paths(path, request)
+        plan.require(not seen.intersection(destinations) and all(
+            target not in occupied or occupied[target] == path for target in destinations),
+            "Review report and packet destinations must be distinct across all reservations")
+        seen.update(destinations)
         if request["role"] != "reviewer":
             plan.text(request["prompt"])
+            if request.get("packet") is not None:
+                packet = request["packet"]
+                plan.require(request["role"] == "adjudicator" and isinstance(packet, dict) and
+                             packet.get("role") in ("report-adjudicator", "merge-adjudicator") and
+                             packet.get("result_file") == path and packet.get("root") == assignment["root"] and
+                             packet.get("base") == assignment["comparison_base"],
+                             "Adjudicator capacity requires its matching frozen assessment packet")
+                assignments.verify_identity(packet)
+                assignments.verify_identity(packet["instruction_set"])
             continue
         packet = request.get("packet")
         plan.require(isinstance(packet, dict) and packet.get("identity") and
@@ -202,16 +225,46 @@ def review_requests(assignment, requests):
     return copy.deepcopy(requests)
 
 
+def request_paths(path, request):
+    path = str(Path(path))
+    return [path, path + ".packet.json"] if request["role"] == "reviewer" else [path]
+
+
+def recovery_capacity(assignment, fresh):
+    capacity = copy.deepcopy(assignment["review_dispatch"].get(
+        "recovery_capacity", {"assessments": {}, "merge": False, "owners": 0}))
+    for item in fresh:
+        packet = item.get("packet") or {}
+        if item["role"] == "reviewer" and packet.get("coverage_recovery"):
+            capacity["assessments"][packet["assignment"]] = packet["identity"]
+            capacity.update(merge=True, owners=max(3, capacity["owners"]))
+        elif item["role"] == "adjudicator":
+            binding = packet.get("assessment_binding", {})
+            key = binding.get("attempt")
+            if key in capacity["assessments"]:
+                plan.require(binding.get("packet_identity") == capacity["assessments"][key],
+                             "Coverage assessment capacity belongs to its frozen supplement")
+                del capacity["assessments"][key]
+            elif packet.get("role") == "merge-adjudicator":
+                plan.require(not capacity["assessments"], "Assess pending coverage supplements before merge")
+                capacity["merge"] = False
+    return capacity
+
+
+def capacity_slots(capacity):
+    return len(capacity["assessments"]) + int(capacity["merge"]) + capacity["owners"]
+
+
 def check_dispatch_budget(assignment, requests, calls):
     fresh = [item for item in requests if item["result_file"] not in assignment["review_dispatch"]["reservations"]]
-    recovery_count = sum(item["role"] == "reviewer" and bool(item.get("packet", {}).get("coverage_recovery"))
-                         for item in requests)
-    remaining = recovery_count + 4 if recovery_count else 1
+    capacity = recovery_capacity(assignment, fresh)
+    remaining = max(1, capacity_slots(capacity))
     plan.require(calls + len(fresh) + remaining <= assignment["limits"]["review_dispatches"],
                  "Review dispatch allowance cannot cover the requested leaves and " +
                  ("independent coverage assessment, merge and owner handbacks; retain originals, "
-                  "consolidate within remaining capacity and report incomplete" if recovery_count else
+                  "consolidate within remaining capacity and report incomplete" if capacity_slots(capacity) else
                   "owner handback"))
+    return capacity
 
 
 def selection(assignment, role):
@@ -260,7 +313,8 @@ def instructions(assignment, request, executor):
                 "Only fixer may edit approved project files; never commit or publish.\n" +
                 ("Do not message or inspect other agents. Write your exact assigned result file and finish; "
                  "native completion is the handoff notification.\n" if role != "fixer" else "") +
-                ("Native adjudicator report: include outcome (complete, partial, failed or blocked) and "
+                ("Native adjudicator report: include outcome (complete, partial, failed or blocked; "
+                 "input_identity-bound merge judgments also allow incomplete) and "
                  "summary (meaningful nonempty text explaining the coverage judgment and limitations). "
                  "A Report adjudicator follows its frozen output_contract: decision_contract packets "
                  "return coverage, evidence and decisions for code expansion, not copied assessments. "
@@ -397,7 +451,11 @@ def validate(assignment, job, report):
             if role == "preflight":
                 preflight_capabilities(data, audit=bool(assignment.get("audit", {}).get("enabled")))
         return
-    plan.require(isinstance(report, dict) and report.get("outcome") in ("complete", "partial", "failed", "blocked"),
+    merge = (role == "adjudicator" and isinstance(report, dict) and report.get("schema") == 1 and
+             isinstance(report.get("input_identity"), str) and bool(report["input_identity"]) and
+             isinstance(report.get("decisions"), list))
+    plan.require(isinstance(report, dict) and report.get("outcome") in (
+        "complete", "partial", "failed", "blocked", *(("incomplete",) if merge else ())),
                  "Leaf report requires a complete, partial, failed or blocked outcome")
     if role == "reviewer":
         attempt = {"packet": job["packet"], "worker": report.get("worker"), "result": report}

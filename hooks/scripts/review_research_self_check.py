@@ -169,6 +169,34 @@ class ReviewResearchTests(unittest.TestCase):
             hit = invoke('copilot', 'PreToolUse', native('copilot', call='read', agent='adjudicator'))
             self.assertIn('current source', reason(hit))
 
+    def test_replacement_lease_does_not_restart_the_suggested_retry_budget(self):
+        owner = native('copilot')
+        with mock.patch.object(review_research.time, 'time', return_value=1000):
+            invoke('copilot', 'PreToolUse', owner)
+            waiting = invoke('copilot', 'PreToolUse', native('copilot', call='waiting'))
+        with mock.patch.object(review_research.time, 'time', return_value=1091):
+            invoke('copilot', 'PreToolUse', native('copilot', call='replacement'))
+            retry = invoke('copilot', 'PreToolUse', native('copilot', call='retry'))
+        for output in (waiting, retry):
+            self.assertIn('across replacement leases', reason(output))
+            self.assertIn('missing evidence', reason(output))
+
+    def test_refresh_requires_explicit_live_bypass_after_another_cache_delivery(self):
+        owner = native('copilot')
+        invoke('copilot', 'PreToolUse', owner)
+        self.complete('copilot', owner)
+        reader = native('copilot', agent='reader', call='cached')
+        first = invoke('copilot', 'PreToolUse', reader)
+        self.assertIn('if the source has not changed', reason(first))
+        refreshed = native('copilot', call='refresh', args={'url': URL + '#live', 'max_length': 5000})
+        invoke('copilot', 'PreToolUse', refreshed)
+        self.complete('copilot', refreshed, 'New source')
+        hit = invoke('copilot', 'PreToolUse', {**reader, 'toolCallId': 'repeat'})
+        self.assertIn('New source', reason(hit))
+        marked = native('copilot', agent='reader', call='live',
+                        args={'url': URL + '#live', 'max_length': 5000})
+        self.assertIsNone(invoke('copilot', 'PreToolUse', marked))
+
     def test_terminal_failure_releases_lease_without_reviewer_restart(self):
         for harness in ('claude', 'codex', 'copilot'):
             with self.subTest(harness=harness):
@@ -390,7 +418,8 @@ class ReviewResearchTests(unittest.TestCase):
     @pytest.mark.process
     def test_concurrent_native_hook_processes_reserve_only_one_fetch(self):
         code = (
-            'import json,sys,types; import docs_cache,review_context\n'
+            'import json,sys,types; import docs_cache,review_context,review_research\n'
+            'review_research.LOCK_SECONDS=5\n'
             'packet=json.loads(sys.stdin.readline())\n'
             'sys.modules["review_context"]=types.SimpleNamespace('
             'resolve=lambda data,harness=None:packet["context"],native_identity=review_context.native_identity)\n'

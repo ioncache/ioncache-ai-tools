@@ -157,13 +157,29 @@ def locked(path, *, create=False, timeout=LOCK_SECONDS):
         os.close(fd)
 
 
-def read_records(fd):
+def read_records(fd, *, recovery_path=None):
     require(os.fstat(fd).st_size <= MAX_BYTES, "Run log exceeds the size limit")
     os.lseek(fd, 0, os.SEEK_SET)
     with os.fdopen(os.dup(fd), "rb") as stream:
         content = stream.read(MAX_BYTES + 1)
-    require(len(content) <= MAX_BYTES and (not content or content.endswith(b"\n")),
-            "Incomplete run-log append; preserve the original log and recover its missing bytes")
+    require(len(content) <= MAX_BYTES, "Run log exceeds the size limit")
+    if content and not content.endswith(b"\n"):
+        require(recovery_path is not None,
+                "Incomplete run-log append; run review_run.py recover LOG before resuming the same event")
+        boundary = content.rfind(b"\n") + 1
+        prefix, tail = content[:boundary], content[boundary:]
+        state = replay([decode(line) for line in prefix.splitlines()])
+        require(str(recovery_path) == state["paths"]["log"], "Run log moved; use its pinned location")
+        import review_ledger
+
+        archive = recovery_path.with_name(recovery_path.name + ".torn-" + hashlib.sha256(tail).hexdigest())
+        if archive.exists():
+            require(archive.read_bytes() == tail, "Torn-append archive changed")
+        else:
+            review_ledger.atomic_write(archive, tail)
+        os.ftruncate(fd, boundary)
+        os.fsync(fd)
+        content = prefix
     return [decode(line) for line in content.splitlines()]
 
 
@@ -238,7 +254,8 @@ def initialize_state(record):
     strings(data["limitations"], "Timing limitations")
     require(instant(data["started"]["at"]) <= instant(record["recorded"]),
             "Review start cannot follow initialization")
-    return {**data, "initial": initial_roster(data), "assignments": {}, "stages": {}, "waits": {},
+    return {**data, "limitations": list(data["limitations"]),
+            "initial": initial_roster(data), "assignments": {}, "stages": {}, "waits": {},
             "verification": None, "posting": None, "closed": None, "systemic": False}
 
 
@@ -339,7 +356,8 @@ def reserve(state, record):
 
 def register(state, record):
     data = record["event"]["data"]
-    fields(data, ("assignment", "worker", "source"))
+    fields(data, ("assignment", "worker", "source"), ("reconstructed",))
+    require(type(data.get("reconstructed", False)) is bool, "reconstructed must be boolean")
     row = assignment(state, data)
     require(row["status"] == "reserved", "Assignment already registered; use the existing native identity")
     text(data["source"], "Native registration source")
@@ -347,7 +365,7 @@ def register(state, record):
             "Native worker must be an observed identity or null for failed allocation")
     require(data["worker"] is None or all(other["worker"] != data["worker"]
             for other in state["assignments"].values()), "Native worker identity reused")
-    row.update(worker=data["worker"], status="registered",
+    row.update(worker=data["worker"], status="registered", reconstructed=data.get("reconstructed", False),
                registration=observation(record, "caller registration observation: " + data["source"]))
 
 
@@ -644,7 +662,7 @@ def init(log, plan, run, *, started=None, posting_requested=False, limitations=(
             "Partial window: measured time begins at run initialization and excludes earlier invocation/setup.")
     initialize_state({"event": {"data": data}, "recorded": now()})
     with locked(path, create=True) as fd:
-        records = read_records(fd)
+        records = read_records(fd, recovery_path=path)
         if records:
             state = replay(records)
             prior = records[0]["event"]["data"]
@@ -671,11 +689,17 @@ def load(log):
         os.close(fd)
 
 
+def recover(log):
+    path = absolute(str(log))
+    with locked(path) as fd:
+        return replay(read_records(fd, recovery_path=path))
+
+
 def record(log, event, *, timeout=LOCK_SECONDS):
     validate_event(event)
     path = absolute(str(log))
     with locked(path, timeout=timeout) as fd:
-        records = read_records(fd)
+        records = read_records(fd, recovery_path=path)
         state = replay(records)
         require(logging_enabled(state["plan"]), "Run logging disabled; retain existing evidence without new writes")
         require(str(path) == state["paths"]["log"], "Run log moved; use its original pinned location")
@@ -725,7 +749,8 @@ def timing_document(state):
         agents.append({
             "id": key, "role": row["role"], "category": row["category"], "worker": row["worker"],
             "status": row["status"], "queued": row["queued"],
-            "started": native.get("started") or row["work_started"] or row["registration"],
+            "started": native.get("started") or row["work_started"] or (
+                None if row.get("reconstructed") else row["registration"]),
             "finished": native.get("finished") or finished,
             "model": native.get("model") or (
                 terminal_record["data"].get("model") if terminal_record is not None else None),
@@ -780,6 +805,8 @@ def main(argv=None):
     append.add_argument("event", type=Path)
     inspect = commands.add_parser("inspect")
     inspect.add_argument("log", type=Path)
+    recovery = commands.add_parser("recover")
+    recovery.add_argument("log", type=Path)
     finalized = commands.add_parser("finalized")
     finalized.add_argument("log", type=Path)
     finalized.add_argument("--plan-identity")
@@ -798,6 +825,8 @@ def main(argv=None):
             state = record(args.log, decode(args.event.read_bytes()))
         elif args.command == "close":
             state = finalize(args.log, args.event_id, args.outcome)
+        elif args.command == "recover":
+            state = recover(args.log)
         elif args.command == "finalized":
             print(json.dumps(finalized_evidence(args.log, plan_identity=args.plan_identity), indent=2))
             return 0

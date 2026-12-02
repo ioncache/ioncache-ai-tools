@@ -187,17 +187,65 @@ def test_prepared_pages_replay_without_automatic_credit_and_reject_corruption(pa
     page.write_text("{}")
     with pytest.raises(ValueError, match="page changed"):
         work.prepare_reads(packet, request)
-    page.write_bytes(original)
     changed = review_assignments.seal({key: value for key, value in packet.items()
                                       if key != "identity"} | {"source_batches_enabled": False})
     assert not work.prepare_reads(changed, request)["enabled"]
-    assert page.read_bytes() == original
+    assert page.read_text() == "{}"
     defaults = review_options.plugin_config.defaults
     monkeypatch.setattr(review_options.plugin_config, "defaults",
                         lambda: {**defaults(), "review-source-batches": False})
     assert not work.prepare_reads(packet, request)["enabled"]
-    work.acknowledge(packet, receipts(json.loads(original)))
+    content = (Path(packet["root"]) / "app.txt").read_text()
+    work.checkpoint(packet, {"reads": [{
+        "path": "app.txt", "start": 1, "end": len(content.splitlines()),
+        "evidence": "Actual native read while the prepared page remains corrupt"}]})
     assert work.write_report(packet, draft(packet))["outcome"] == "complete"
+    assert page.read_text() == "{}"
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults", defaults)
+        with pytest.raises(ValueError, match="page changed"):
+            work.prepare_reads(packet, request)
+
+
+def test_checkpoint_publication_syncs_the_parent_directory(packet, monkeypatch):
+    import stat
+    synced = []
+    original = work.os.fsync
+
+    def observed(fd):
+        synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+        original(fd)
+
+    monkeypatch.setattr(work.os, "fsync", observed)
+    work.checkpoint(packet, {"notes": ["Durable continuation"]})
+    assert synced == [False, True]
+    assert work.status(packet)["notes"] == ["Durable continuation"]
+
+
+def test_native_read_hash_is_not_inferred_from_later_checkpoint(packet):
+    old = work.source(packet, "app.txt")
+    (Path(packet["root"]) / "app.txt").write_text("different bytes\n")
+    receipt = {"path": "app.txt", "start": 1, "end": 1, "evidence": "Earlier native read"}
+    with pytest.raises(ValueError, match="changed since"):
+        work.checkpoint(packet, {"reads": [{**receipt, "source": old}]})
+    assert not Path(packet["progress_file"]).exists()
+    work.checkpoint(packet, {"reads": [receipt]})
+    evidence = work.status(packet)["read_log"][0]["evidence"]
+    assert "checkpoint-time" in evidence and "read-time source unverified" in evidence
+
+
+def test_acknowledgment_rejects_mixed_versions_before_committing_any_reads(packet, monkeypatch):
+    first = work.read_batch(packet, {"files": ["app.txt"]})
+    old = work.source(packet, "app.txt")
+    (Path(packet["root"]) / "app.txt").write_text("new bytes\n")
+    second = work.read_batch(packet, {"files": ["app.txt"]})
+    current = work.source(packet, "app.txt")
+    before = Path(packet["progress_file"]).read_bytes()
+    versions = iter([old, current, current, current, current])
+    monkeypatch.setattr(work, "source", lambda *args: next(versions))
+    with pytest.raises(ValueError, match="conflicting source versions"):
+        work.acknowledge(packet, receipts(first) + receipts(second))
+    assert Path(packet["progress_file"]).read_bytes() == before
 
 
 def test_prepared_pages_cannot_escape_private_output_through_a_directory_link(packet, tmp_path):

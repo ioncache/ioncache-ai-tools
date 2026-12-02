@@ -73,9 +73,10 @@ def execution_decisions(decisions, entry):
     value = copy.deepcopy(decisions)
     value["readiness"].update(
         mode="flat",
-        delegation=f"Code-owned fresh {entry['host']} CLI sessions; actual native failures remain evidence.",
-        collection="Owned native process receipts and original JSONL; no file-existence completion inference.",
-        cancellation="review_runner.py cancel requests termination of owned jobs; terminal receipts confirm it.",
+        delegation=f"Fresh independent {entry['host']} contexts; execution-route.json identifies the launch owner.",
+        collection="Collect native completion from the selected route's owner; never infer it from file existence.",
+        cancellation="Use the selected route's owner: review_runner.py cancel for native-cli, "
+                     "the host's native stop controls for direct dispatch. Confirm owned worker termination.",
         worker_storage="Assigned private report paths outside the source tree; native permissions remain enforced.")
     intent = "User request and explicit constraints: " + entry["intent"]
     if intent not in value["constraints"]:
@@ -122,15 +123,29 @@ def prepare(setup_file, decisions):
             time.sleep(0.05)
 
 
+def declared_flags(help_text):
+    flags, options = set(), False
+    for line in help_text.splitlines():
+        if line.strip() == "Options:":
+            options = True
+        elif line and not line[0].isspace():
+            options = False
+        elif options:
+            declaration = re.match(r"^ {2,6}(--?[\w-]+(?:,\s*--?[\w-]+)*)(?=\s|=|$)", line)
+            if declaration:
+                flags.update(re.findall(r"--?[\w-]+", declaration[1]))
+    return flags
+
+
 def native_profile(host, roles=None):
     profile = (review_process.profile(host, plugin_dir=PLUGIN) if host == "copilot" else
                review_process.profile(host))
-    available = set()
+    available = {}
     for subcommand in ([], ["exec"]) if host == "codex" else ([],):
         result = subprocess.run([profile["executable"], *subcommand, "--help"],
                                 capture_output=True, text=True, timeout=15, check=True)
-        available.update(re.findall(r"(?<![\w-])--?[A-Za-z][\w-]*", result.stdout + result.stderr))
-    required = set()
+        available["exec" if subcommand else "root"] = declared_flags(result.stdout + result.stderr)
+    required = {key: set() for key in available}
     choices = roles or {"default": {"model": None, "effort": None}}
     for choice in choices.values():
         args = review_process.command({
@@ -138,8 +153,13 @@ def native_profile(host, roles=None):
             "root": "/source", "private": "/private", "plugin_root": str(PLUGIN),
             "prompt": "preflight",
         })
-        required.update(arg for arg in args[1:] if arg.startswith("-"))
-    missing = sorted(required - available)
+        scope = "root"
+        for arg in args[1:]:
+            if host == "codex" and arg == "exec":
+                scope = "exec"
+            elif arg.startswith("-"):
+                required[scope].add(arg)
+    missing = sorted(f"{flag} ({scope})" for scope in required for flag in required[scope] - available[scope])
     records.require(not missing, "Native CLI lacks required flags: " + ", ".join(missing))
     return profile
 

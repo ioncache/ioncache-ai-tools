@@ -36,6 +36,20 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIn("Legacy/unverified timing", timing.render(report))
         self.assertEqual(report["seconds"], 60)
 
+    def test_outside_queue_and_collection_keep_the_valid_execution_interval(self):
+        document = self.document()
+        document["agents"] = [{
+            "id": "worker", "role": "reviewer", "started": document["started"],
+            "finished": document["finished"],
+            "queued": {"at": "2026-11-28T11:59:00Z", "source": "Fixture"},
+            "collected": {"at": "2026-11-28T12:02:00Z", "source": "Fixture"}}]
+        result = timing.project(document)
+        self.assertEqual(result["agents"][0]["elapsed_seconds"], 60)
+        self.assertIsNone(result["agents"][0]["queue_seconds"])
+        self.assertIsNone(result["agents"][0]["collection_seconds"])
+        self.assertTrue(any("queue" in item and "outside" in item for item in result["limitations"]))
+        self.assertTrue(any("collection" in item and "outside" in item for item in result["limitations"]))
+
     def test_canonical_reviewers_keep_native_and_observed_time_basis_separate(self):
         document = self.document()
         document["agents"] = [

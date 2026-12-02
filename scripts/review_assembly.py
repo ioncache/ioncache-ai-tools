@@ -235,7 +235,8 @@ def assemble(manifest, judgment):
                         "Relationships must name retained material findings")
         item["related_keys"] = [result[value]["key"] for value in targets]
         checked_fields(item, complete=judgment["outcome"] == "complete",
-                       posting=None if incomplete_coverage else manifest["posting"])
+                       posting=None if incomplete_coverage or judgment["outcome"] != "complete"
+                       else manifest["posting"])
     assessments = [result[key] for key in sorted(result)]
     outcome = "incomplete" if incomplete_coverage else judgment["outcome"]
     return {"outcome": outcome, "assessments": assessments,

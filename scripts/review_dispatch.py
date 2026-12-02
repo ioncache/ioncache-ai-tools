@@ -436,23 +436,33 @@ class Dispatch:
             self.collect_merge(job, handoff, adjudication, merge_input)
         return str(input_path)
 
-    def merge_judgment(self, row):
+    def merge_judgment(self, row, merge_input):
         path = self.path("judgment", row["assignment"])
+        receipt, replace_invalid = None, False
         if path.exists():
             receipt = review_setup.read(path)
             assignments.verify_identity(receipt)
+            try:
+                review_assembly.assemble(merge_input, receipt["judgment"])
+            except (ValueError, KeyError, TypeError):
+                self.projection("rejected-judgment", receipt)
+                receipt, replace_invalid = None, True
+        if receipt is not None:
             content = report_json.read_bytes(row["result_file"])
             require(storage.digest(content) == receipt["original_sha256"], "Original merge judgment changed")
             judgment = receipt["judgment"]
             require(judgment["worker"] == row["worker"], "Retained merge has a different native worker")
         else:
-            draft, repairs, identity = self.original(row)
+            content = report_json.read_bytes(row["result_file"])
+            identity = storage.digest(content)
+            self.retain("merge-submission", [row["assignment"], identity],
+                        {"original_sha256": identity, "content": content.decode("utf-8")})
+            draft, repairs = report_json.decode(content, recover=self.config["report_json_recovery_enabled"])
             require(draft.get("worker") in (None, row["worker"]), "Merge reports a different worker identity")
             judgment = {**draft, "worker": row["worker"]}
             receipt = assignments.seal({"original_sha256": identity, "json_repairs": repairs,
                                        "reported_worker": draft.get("worker"), "judgment": judgment})
-            review_setup.retain(path, receipt)
-        return judgment
+        return judgment, receipt, replace_invalid
 
     def collect_merge(self, job, handoff, adjudication, merge_input):
         row = self.state["assignments"][job["assignment"]]
@@ -461,9 +471,11 @@ class Dispatch:
                 self.process_result(row, row["status"], False, Path(row["result_file"]).exists())
                 self.recover(row, "Native merge did not complete; retain evidence and deliver incomplete")
                 return
-            judgment = self.merge_judgment(row)
+            judgment, receipt, replace_invalid = self.merge_judgment(row, merge_input)
             assembled = review_assembly.consolidate(
                 self.plan, handoff, adjudication, judgment, posting=merge_input["posting"])
+            save = review_setup.save if replace_invalid else review_setup.retain
+            save(self.path("judgment", row["assignment"]), receipt)
             handback = self.projection("handback", assembled)
             checks = assignments.check(self.plan, handoff, assembled["adjudication"])
             try:
@@ -490,7 +502,10 @@ class Dispatch:
                 "reason": "Complete permitted posting, terminal cleanup, optional native lifecycle import "
                           "and log closure before rendering timing. No extra review pass.",
             })
-            if review_compare.enabled(self.setup["project"]):
+            comparison = review_compare.availability(self.setup["project"])
+            if comparison["status"] == "unavailable":
+                self.warnings.append({"comparison": comparison})
+            if comparison["status"] == "enabled":
                 self.actions[-1]["comparison_inputs"] = {
                     "run": self.state["run"], "plan": self.manifest["plan"],
                     "handoff": self.projection("handoff", handoff),

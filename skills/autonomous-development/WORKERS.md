@@ -274,12 +274,21 @@ assessment and final merge first; a rejected request leaves the original
 reports available for incomplete consolidation. Keep the original and supplement
 active, with both assessments. Never rewrite a collected report, treat recovery
 as a free retry, or recursively supplement the supplement.
+The helper persists that reserved capacity across batches. Supply the frozen
+`packet` on the supplement's adjudicator request and the final merge request,
+alongside their bounded prompts. Its assessment binding identifies the supplement;
+the merge packet identifies the final purpose. These requests consume the held
+slots. Ordinary dispatches cannot spend them, and owner continuations consume
+their reserved handback slots. Ending the assignment releases unused capacity;
+it never refunds consumed calls.
 Unknown/non-actionable gaps and exhausted recovery remain incomplete and cannot
 establish development acceptance. The shared final checker verifies resolutions
 against the original report and assessment identities.
 
 Every native adjudicator file needs `outcome` (`complete`, `partial`, `failed`
-or `blocked`) and a meaningful nonempty `summary`. A Report adjudicator also
+or `blocked`) and a meaningful nonempty `summary`. An input-identity-bound merge
+judgment also accepts `incomplete`, matching the assembly contract. Other leaves
+do not inherit that outcome. A Report adjudicator also
 returns `coverage`, `evidence` and the frozen packet's `decisions` or full
 `assessments`, with every original candidate key. `decision_contract: 1` uses
 review-code/ASSESSMENT.md's explicit judgments and necessary corrections; code

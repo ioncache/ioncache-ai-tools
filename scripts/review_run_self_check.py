@@ -134,6 +134,54 @@ class RunFixture(unittest.TestCase):
 
 
 class ReviewRunTests(RunFixture):
+    def test_native_final_record_without_newline_is_imported_but_truncated_tail_is_not(self):
+        import review_native
+
+        path = self.private / "events.jsonl"
+        event = {"id": "done", "type": "subagent.completed", "agentId": "worker",
+                 "timestamp": self.native_time(20)["at"], "data": {"toolCallId": "call"}}
+        content = json.dumps(event).encode()
+        path.write_bytes(content)
+        self.assertEqual(review_native.lifecycle(path, {"worker"})[0]["id"], "done")
+        path.write_bytes(content[:-2])
+        self.assertEqual(review_native.lifecycle(path, {"worker"}), [])
+
+    def test_partial_native_import_does_not_mutate_hashed_initial_event(self):
+        import review_native
+
+        self.initial_successes()
+        path = self.private / "events.jsonl"
+        path.write_text("")
+        original = self.log.read_bytes()
+        review_native.ingest(self.log, path)
+        state = self.finish()
+        self.assertEqual(state["closed"]["outcome"], "complete")
+        self.assertTrue(self.log.read_bytes().startswith(original))
+        self.assertTrue(any("unavailable" in item for item in state["limitations"]))
+
+    def test_torn_append_is_archived_before_writer_recovers_without_replaying_work(self):
+        before = self.log.read_bytes()
+        tail = b'{"schema":1,"seq":1,"event":'
+        with self.log.open("ab") as stream:
+            stream.write(tail)
+        with self.assertRaisesRegex(ValueError, "review_run.py recover"):
+            run.load(self.log)
+        with patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(run.main(["recover", str(self.log)]), 0)
+        self.assertEqual(self.log.read_bytes(), before)
+        with self.log.open("ab") as stream:
+            stream.write(tail)
+        self.reserve("correctness")
+        self.assertTrue(self.log.read_bytes().startswith(before))
+        self.assertEqual(len(run.load(self.log)["assignments"]), 1)
+        self.assertIn(tail, [path.read_bytes() for path in self.private.glob("run.jsonl.torn-*")])
+        with self.log.open("ab") as stream:
+            stream.write(b'{"invalid":"complete record"}\n')
+        damaged = self.log.read_bytes()
+        with self.assertRaises(ValueError):
+            self.reserve("security")
+        self.assertEqual(self.log.read_bytes(), damaged)
+
     def test_native_lifecycle_import_separates_execution_from_collection(self):
         import review_native
 

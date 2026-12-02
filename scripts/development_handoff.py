@@ -171,7 +171,7 @@ def render(folder, record):
             if packet_path.exists():
                 plan.require(packet_path.is_file() and not packet_path.is_symlink() and
                              packet_path.read_bytes() == content,
-                             "Private packet changed; restore this packet from the pinned batch")
+                             "Private packet changed; use repair-script for this unclaimed batch")
             else:
                 review.atomic_write(packet_path, content)
     script = script_text(folder, record["spec"])
@@ -235,8 +235,11 @@ def request_identity(request):
 def reserve_requests(state, assignment, requests):
     requests = jobs.review_requests(assignment, requests)
     saved = assignment["review_dispatch"]
-    jobs.check_dispatch_budget(assignment, requests, saved["calls"])
+    capacity = jobs.check_dispatch_budget(assignment, requests, saved["calls"])
+    if not jobs.capacity_slots(capacity) and "recovery_capacity" not in saved:
+        capacity = None
     checkpoint = copy.deepcopy(saved)
+    checkpoint.pop("recovery_capacity", None)
     for request in requests:
         path = request["result_file"]
         identity = request_identity(request)
@@ -248,7 +251,7 @@ def reserve_requests(state, assignment, requests):
         checkpoint["calls"] += 1
         checkpoint["reservations"][path] = {
             "identity": identity, "dispatch": checkpoint["calls"], "started": False, "role": request["role"]}
-    dispatches.checkpoint(state, {"assignment": assignment["id"], **checkpoint})
+    dispatches.checkpoint(state, {"assignment": assignment["id"], **checkpoint}, capacity=capacity)
     state["active"]["pending_requests"] = requests
 
 
@@ -262,8 +265,14 @@ def review_jobs(state, assignment):
         return [{**item, "dispatch": assignment["review_dispatch"]["reservations"][item["result_file"]]["dispatch"]}
                 for item in pending[:count]]
     saved = state["active"]["review_dispatch"]
-    plan.require(saved["calls"] < assignment["limits"]["review_dispatches"],
+    capacity = copy.deepcopy(saved.get("recovery_capacity"))
+    if capacity is not None:
+        capacity["owners"] = max(0, capacity["owners"] - 1)
+    plan.require(saved["calls"] + 1 + (jobs.capacity_slots(capacity) if capacity else 0) <=
+                 assignment["limits"]["review_dispatches"],
                  "Review dispatch allowance exhausted; preserve the ledger and incomplete outcome")
+    if capacity is not None:
+        saved["recovery_capacity"] = capacity
     saved["calls"] += 1
     directory = review.safe_path(Path(assignment["store"]), f"reports/owners/{assignment['id']}")
     path = directory / f"owner-{saved['calls']}.json"
@@ -687,6 +696,7 @@ def collect_review(state, record, assignment, reports):
             return None
         return reports[0]["development"]
     checkpoint = copy.deepcopy(state["active"]["review_dispatch"])
+    checkpoint.pop("recovery_capacity", None)
     for job, report in zip(record["spec"]["jobs"], reports):
         checkpoint["reports"].append({
             "role": job["role"], "result_file": job["result_file"],
@@ -764,6 +774,22 @@ def repair_script(folder, args):
         record = batch_record(state, args.batch)
         plan.require(record["status"] == "prepared",
                      "Only an unclaimed script may be repaired; collect or reconcile a claimed batch")
+        for job in record["spec"]["jobs"]:
+            if job["role"] == "reviewer" or job.get("packet", {}).get("progress_file"):
+                packet_path = review.safe_path(folder, str(
+                    Path(job["result_file"] + ".packet.json").relative_to(folder)))
+                if packet_path.exists():
+                    plan.require(packet_path.is_file() and not packet_path.is_symlink(),
+                                 "Generated packet must be a regular file")
+                    content = packet_path.read_bytes()
+                    if content != plan.encode(job["packet"]):
+                        archive = packet_path.with_name(
+                            packet_path.stem + "-changed-" + plan.digest(content) + ".json")
+                        if archive.exists():
+                            plan.require(read_bytes(archive) == content, "Packet recovery archive differs")
+                        else:
+                            review.atomic_write(archive, content)
+                        review.atomic_write(packet_path, plan.encode(job["packet"]))
         path = script_path(folder, args.batch)
         if path.exists():
             plan.require(path.is_file() and not path.is_symlink(), "Generated script must be a regular file")

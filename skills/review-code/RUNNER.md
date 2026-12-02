@@ -109,13 +109,23 @@ Snapshot errors report unavailability only when that diagnostic can be written.
 The controller uses an exclusive lock; per-job supervisors retain their own locks
 and claims. Repeating `run` collects existing work and never blindly relaunches an
 assignment. Completed runs print the same retained canonical report.
-An interrupted controller can resume while its supervisors continue. A supervisor
-missing without a terminal receipt is uncertain, not failed-before-work.
+An interrupted controller can resume while its supervisors continue. Under the
+job lock, the runner can record startup failure when a new-format claim has no
+durable launch boundary, or the job has never been claimed. It cannot launch
+that same job again. Existing startup-retry limits still apply.
+A missing supervisor with a launch boundary or legacy claim remains uncertain.
 Use its native session/raw evidence with DISPATCH.md to reconcile it; do not restart
 discovery. Unrecoverable evidence yields an honest incomplete result.
 
 `cancel` records a request, not proof of stopping. Active supervisors interrupt their
 owned native process groups and escalate after a ten-second shutdown grace period.
+They check the group, not just its leader, and allow two seconds after escalation
+to confirm shutdown. Unconfirmed group shutdown stays explicit and prevents
+terminal acceptance. The native probe also bounds its wait for the supervisor
+and returns the retained job path if shutdown cannot be confirmed.
+Once the group is absent, repeat collection. The runner retains a separate
+shutdown confirmation bound to the original receipt; it does not rewrite the
+receipt, relaunch work or turn the failed result into success.
 The grace period is cleanup, not a deadline on review work. Continue/resume the
 controller to collect terminal evidence and abandon never-launched reservations.
 No process-name killing, other-session cancellation or assumed terminal success.

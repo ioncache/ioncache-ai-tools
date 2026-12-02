@@ -27,6 +27,14 @@ def enabled(project):
     return FEATURE in catalog and FEATURE not in disabled
 
 
+def availability(project):
+    try:
+        return {"status": "enabled" if enabled(project) else "disabled"}
+    except (OSError, ValueError, TypeError, KeyError, storage.LedgerError) as error:
+        return {"status": "unavailable", "reason": str(error),
+                "recovery": "Retain the finalized review; repair comparison settings before a separate capture."}
+
+
 def ref(value):
     records.require(isinstance(value, dict) and set(value) == {"attempt", "key"},
                     "Issue reference needs attempt and key")
@@ -70,8 +78,12 @@ def source_identity(value, root):
 def snapshot(run, plan, handoff, adjudication):
     records.verify_identity(plan)
     active = {key for values in handoff["active"].values() for key in values}
+    merge = adjudication.get("merge")
+    extra = (merge or {}).get("assembly", {}).get("supplemental", [])
+    attempts = [*handoff["attempts"], *(item["attempt"] for item in extra)]
+    active.update(item["attempt"]["id"] for item in extra)
     discoveries, judgments, unkeyed, seen = [], [], [], set()
-    for attempt in handoff["attempts"]:
+    for attempt in attempts:
         result = attempt.get("result")
         if result is None:
             continue
@@ -91,11 +103,10 @@ def snapshot(run, plan, handoff, adjudication):
                 discoveries.append({"ref": reference, "category": attempt["packet"]["review_type"],
                                     "kind": kind, "active": attempt["id"] in active,
                                     "candidate": copy.deepcopy(candidate)})
-    for report in adjudication["reports"]:
+    for report in [*adjudication["reports"], *(item["assessment"] for item in extra)]:
         for item in report["assessments"]:
             judgments.append({"stage": "report", "ref": {"attempt": report["attempt"], "key": item["key"]},
                               "assessment": copy.deepcopy(item)})
-    merge = adjudication.get("merge")
     if merge is not None:
         for item in merge.get("assembly", merge).get("assessments", []):
             if item.get("duplicate_of"):
@@ -118,7 +129,7 @@ def snapshot(run, plan, handoff, adjudication):
         "sources": [], "measurements": None,
         "source_batches": {
             attempt["id"]: copy.deepcopy((attempt.get("result") or {}).get("coverage", {}).get(
-                "source_batch_metrics")) for attempt in handoff["attempts"]},
+                "source_batch_metrics")) for attempt in attempts},
         "limitations": ["Record comparison does not establish semantic truth, native execution or model consistency.",
                         "Unmatched and ambiguous records are not evidence of a discovery miss.",
                         "Requested role settings do not establish observed models or effort."],
@@ -191,12 +202,13 @@ def compare(snapshots, matches):
                 assessed = {(item["run"], *ref(item["ref"])) for item in observations}
                 row["classifications"][stage]["missing_assessments"] = [
                     {"run": identity[0], "ref": candidate["ref"]}
-                    for identity, candidate in occurrences if candidate["active"] and identity not in assessed]
+                    for identity, candidate in occurrences if candidate["active"] and
+                    candidate["kind"] == "candidate" and identity not in assessed]
         issues.append(row)
     keys = sorted({key for value in by_run.values() for key in value["context"]})
     contexts = {key: {run: value["context"].get(key) for run, value in by_run.items()} for key in keys}
     drift = {key: value for key, value in contexts.items()
-             if len({json.dumps(item, sort_keys=True) for item in value.values()}) > 1}
+             if len({json.dumps(item, sort_keys=True) for item in value.values() if item is not None}) > 1}
     unavailable = {run: sorted(key for key in ("governing_sources", "review_inputs", "options",
                                              "observed_execution") if value["context"].get(key) is None or
                               key == "observed_execution" and
@@ -300,10 +312,12 @@ def automatic(runtime):
     status_path = directory / "comparison-status.json"
     if status_path.exists():
         return review_setup.read(status_path)
-    if not enabled(runtime.setup["project"]):
-        return {"status": "disabled"}
+    configuration = availability(runtime.setup["project"])
+    if configuration["status"] == "disabled":
+        return configuration
     destination = directory / "comparison.json"
     try:
+        records.require(configuration["status"] == "enabled", configuration.get("reason", "Comparison unavailable"))
         inputs = review_setup.read(directory / "comparison-inputs.json")
         records.verify_identity(inputs)
         records.require(inputs["plan"] == runtime.manifest["plan"] and inputs["run_log"] == runtime.log and

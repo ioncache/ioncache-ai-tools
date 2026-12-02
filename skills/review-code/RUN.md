@@ -24,6 +24,7 @@ python3 -B "/absolute/plugin/scripts/review_run.py" init "/private/run.jsonl" \
   --plan "/private/plan.json" --run "review-identity"
 python3 -B "/absolute/plugin/scripts/review_run.py" record "/private/run.jsonl" "/private/event.json"
 python3 -B "/absolute/plugin/scripts/review_run.py" inspect "/private/run.jsonl"
+python3 -B "/absolute/plugin/scripts/review_run.py" recover "/private/run.jsonl"
 python3 -B "/absolute/plugin/scripts/review_native.py" "/private/run.jsonl" \
   --copilot-events "/absolute/native/session/events.jsonl"
 python3 -B "/absolute/plugin/scripts/review_run.py" close "/private/run.jsonl" \
@@ -65,6 +66,11 @@ evidence and returns assignments, native identities and finalized references,
 not another launch roster. `record` returns a small current-head receipt.
 Python callers use `init(log, plan, run, ...)`, `record(log, event)`, `load(log)`
 and `finalize(log, event_id, outcome)` with the same contracts.
+After a torn append, `recover` verifies the committed prefix under the writer
+lock, archives the incomplete suffix beside the log, and restores the committed
+boundary. Retry the same event afterward. Writers also perform this recovery
+before appending. Invalid complete records or changed evidence remain errors;
+recovery never removes them. Read-only inspection does not repair files.
 Final coverage consumers call `finalized_evidence(log, *, plan_identity=None)`
 or the `finalized` command. It replays the log, verifies original file digests,
 requires closure and optionally binds the exact frozen plan. Its result includes
@@ -124,7 +130,7 @@ the reserved attempt; `source` describes the retained evidence or caller observa
 | Type | Data |
 | --- | --- |
 | `reserve` | `assignment`, `role`, `category`, `retry_of`, `result_file`, `required`; optional `coverage_recovery` for a bound same-category supplement |
-| `register` | `assignment`, `worker`, `source`; `worker` is an observed native ID, or null for failed allocation |
+| `register` | `assignment`, `worker`, `source`; `worker` is an observed native ID, or null for failed allocation; optional `reconstructed: true` for registration recovered at collection rather than observed at launch |
 | `work-started` | `assignment`, `source`, `native_at`, `evidence_file` |
 | `terminal` | `assignment`, `status`, `source`, `native_at`, `evidence_file`, `failure_kind`, `work_started`; optional `model: {name, source}` for an observed native model |
 | `result` | `assignment`, `outcome`, `output_file`, `finalized`, `source` |
@@ -148,6 +154,8 @@ be immutable files, not live transcripts that continue changing.
 The runner carries the receipt's observed model and its native transcript source
 into the terminal event. This supplies runtime model labels even when native
 timestamps are unavailable; caller-observation timing stays labelled as such.
+Reconstructed registration does not establish execution start. Without separate
+start evidence its execution duration remains unavailable.
 Omit model evidence when unavailable, never substitute a requested model.
 Existing finalized reports remain unchanged on resume.
 

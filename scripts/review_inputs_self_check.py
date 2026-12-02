@@ -121,3 +121,23 @@ def test_input_reference_cannot_claim_a_different_definition(source, tmp_path):
         review_inputs.reference(private, plan)
     review_setup.save(private / "input-bundle.json", pointer)
     assert review_inputs.reference(private, plan) == pointer
+
+
+@pytest.mark.parametrize("field,value", [
+    ("objective", "A different objective"),
+    ("constraints", ["Do not execute checks"]),
+    ("exclusions", {"security": "Outside this review"}),
+    ("language_inventory", []),
+])
+def test_input_reference_rejects_another_definition_even_when_its_marker_agrees(
+        source, tmp_path, field, value):
+    _, manifest, bundle = frozen(source, tmp_path)
+    private = Path(manifest["records"]["scratch_directory"])
+    plan = review_setup.read(manifest["plan"])
+    definition = review_setup.read(bundle)
+    definition["decisions"][field] = value
+    definition = review_assignments.seal({key: item for key, item in definition.items() if key != "identity"})
+    review_setup.save(bundle, definition)
+    review_setup.save(private / "input-bundle.json", {"path": str(bundle), "identity": definition["identity"]})
+    with pytest.raises(ValueError, match="does not match"):
+        review_inputs.reference(private, plan)

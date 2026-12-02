@@ -9,7 +9,7 @@ EVENT = "PreToolUse"
 TOOLS = {
     "SendMessage", "send_message", "send_input", "write_agent", "read_agent", "list_agents",
     "send_session_message", "list_sessions", "create_session", "close_session",
-    "Agent", "Task", "task", "spawn_agent", "resume_agent", "close_agent", "stop_agent",
+    "Agent", "Task", "TaskStop", "task", "spawn_agent", "resume_agent", "close_agent", "stop_agent",
     "run_dynamic_workflow", "session_store_sql",
 }
 

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import review_process
+import review_process_probe
 import review_setup
 
 
@@ -174,3 +175,100 @@ def test_retained_private_aliases_have_explicit_write_denials(process_job, host)
     denied = [command[index + 1] for index, value in enumerate(command) if value == flag]
     rule = f"write({directory}/**)" if host == "copilot" else f"Edit(/{directory}/**)"
     assert rule in denied
+
+
+@pytest.mark.parametrize("boundary", ["claim", "launch"])
+def test_crash_reconciliation_only_recovers_proven_nonlaunch(process_job, monkeypatch, boundary):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    retain = review_setup.retain
+    launched = []
+
+    def crash(path, value):
+        retain(path, value)
+        if path.name == boundary + ".json":
+            raise SystemExit("simulated supervisor crash")
+
+    monkeypatch.setattr(review_setup, "retain", crash)
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kw: launched.append(args), DEVNULL=subprocess.DEVNULL))
+    with pytest.raises(SystemExit):
+        review_process.supervise(directory)
+    monkeypatch.setattr(review_setup, "retain", retain)
+    assert not launched
+    assert review_process.reconcile_unlaunched(directory) is (boundary == "claim")
+    if boundary == "claim":
+        receipt = review_setup.read(directory / "receipt.json")
+        assert receipt["job"] == job["identity"] and receipt["work_started"] is False
+        assert receipt["failure_kind"] == "startup"
+    review_process.supervise(directory)
+    assert not launched
+
+
+@pytest.mark.process
+def test_wrong_requested_identity_is_never_published_as_started(process_job, monkeypatch):
+    runtime, action, directory = process_job
+    action["prompt"] = "wait-for-cancel"
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    monkeypatch.setattr(review_process, "observations", lambda *args, **kw: {
+        "worker": "wrong-session", "model": None, "finished": False})
+    review_process.supervise(directory)
+    assert not (directory / "started.json").exists()
+    assert "different session" in review_setup.read(directory / "receipt.json")["error"]
+
+
+@pytest.mark.parametrize("group_stops", [False, True])
+def test_cancellation_confirms_group_not_just_exited_leader(monkeypatch, group_stops):
+    clock, signals = [0], []
+    process = SimpleNamespace(pid=4321, poll=lambda: 0)
+    monkeypatch.setattr(review_process.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(review_process.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+
+    def signal_group(pid, sig):
+        assert pid == process.pid
+        if sig == 0 and group_stops and review_process.signal.SIGKILL in signals:
+            raise ProcessLookupError
+        if sig:
+            signals.append(sig)
+
+    monkeypatch.setattr(review_process.os, "killpg", signal_group)
+    assert review_process.shutdown_group(process) is group_stops
+    assert review_process.signal.SIGKILL in signals
+    assert clock[0] < 15
+
+
+def test_probe_returns_bounded_unconfirmed_shutdown_instead_of_waiting_forever(tmp_path, monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(review_process, "prepare", lambda directory, *args, **kw: directory.mkdir())
+    monkeypatch.setattr(review_process, "profile", lambda host: {})
+    monkeypatch.setattr(review_process_probe, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kw: SimpleNamespace(poll=lambda: None), DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process_probe.time, "monotonic", lambda: clock[0])
+
+    def advance(delay):
+        clock[0] += 10
+        assert clock[0] < 200, "Probe still waits after shutdown deadline"
+
+    monkeypatch.setattr(review_process_probe.time, "sleep", advance)
+    result = review_process_probe.probe("copilot", tmp_path / "probe")
+    assert result["status"] == "shutdown-unconfirmed"
+    assert result["cancellation_requested"] and Path(result["evidence"]).is_relative_to(tmp_path)
+
+
+def test_unconfirmed_shutdown_can_be_confirmed_later_without_rewriting_original(process_job, monkeypatch):
+    _, _, directory = process_job
+    directory.mkdir()
+    original = {"job": "fixture", "pid": 4321, "status": "failed", "finished": "original",
+                "shutdown_confirmed": False}
+    path = directory / "receipt.json"
+    review_setup.retain(path, original)
+    content = path.read_bytes()
+    monkeypatch.setattr(review_process, "signal_group", lambda process, sig: True)
+    with pytest.raises(ValueError, match="remains active"):
+        review_process.terminal_receipt(directory)
+    monkeypatch.setattr(review_process, "signal_group", lambda process, sig: False)
+    receipt, evidence = review_process.terminal_receipt(directory)
+    assert receipt["shutdown_confirmed"] is True and receipt["status"] == "failed"
+    assert path.read_bytes() == content
+    assert review_setup.read(evidence)["original"] == original
+    assert review_process.terminal_receipt(directory) == (receipt, evidence)

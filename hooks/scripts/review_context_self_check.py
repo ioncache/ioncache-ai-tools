@@ -66,6 +66,10 @@ class ReviewContextTests(unittest.TestCase):
         self.assertIsNone(output)
         self.assertIsNone(self.tool("view", {"path": str(self.project)}))
         self.assertEqual(self.tool("send_session_message")["permissionDecision"], "deny")
+        self.assertEqual(self.tool("TaskStop")["permissionDecision"], "deny")
+        self.assertEqual(self.tool("multi_tool_use.parallel", {"tool_uses": [
+            {"recipient_name": "functions.TaskStop", "parameters": {"task_id": "other"}}]
+        })["permissionDecision"], "deny")
         self.assertEqual(self.tool("multi_tool_use.parallel", {"tool_uses": [
             {"recipient_name": "functions.write_agent", "parameters": {"message": "candidate"}}]
         })["permissionDecision"], "deny")
@@ -240,6 +244,10 @@ class ReviewContextTests(unittest.TestCase):
                 decision = invoke(payload).get("hookSpecificOutput", {})
                 self.assertEqual(decision.get("permissionDecision"), "deny")
                 self.assertIn("finish normally", decision["permissionDecisionReason"])
+                if harness == "claude":
+                    stopped = invoke({**payload, "tool_name": "TaskStop",
+                                      "tool_input": {"task_id": "other"}})
+                    self.assertEqual(stopped["hookSpecificOutput"]["permissionDecision"], "deny")
                 self.assertTrue(registry.exists())
                 result_file = Path(json.loads(self.packet.read_text())["result_file"])
                 source_file = self.project / "source.py"

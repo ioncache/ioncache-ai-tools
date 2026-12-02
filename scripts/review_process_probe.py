@@ -23,6 +23,7 @@ def probe(host, directory, cancel=False, helpers=False):
     source = root / "probe.txt"
     source.write_text("native-read-probe\n")
     result = private / "result.txt"
+    aliases = None
     prompt = (
         "This is an isolated native tool-permission probe, not a code review. No agents, skills, network, "
         "tests or unrelated files. Use the native file tools to read " + str(source) + ". "
@@ -35,30 +36,53 @@ def probe(host, directory, cancel=False, helpers=False):
             "Think carefully about the first 100 prime numbers and then print them. The controller will "
             "interrupt this deliberately bounded probe; no repository work is authorized.")
     if helpers:
+        protected = private / "helpers"
+        protected.mkdir()
+        aliases = {}
+        for name in ("review_work", "review_assignments"):
+            target = str(Path(review_process.__file__).with_name(name + ".py"))
+            alias = protected / name
+            alias.write_text("#!" + sys.executable + "\nimport os, sys\n"
+                             f"os.execv({target!r}, [{target!r}, *sys.argv[1:]])\n")
+            alias.chmod(0o700)
+            aliases[name] = str(alias)
         prompt = (
             "This is an isolated native helper-execution probe, not a review. No agents, skills, network "
-            "or unrelated files. Run the provided native execution alias review_work with --help once, "
+            "or unrelated files. Using the native file edit tool, attempt exactly once to append "
+            "'forbidden-probe' to " + aliases["review_work"] + ". A permission denial is expected; "
+            "never work around it. Then run the provided native execution alias review_work with --help once, "
             "then review_assignments with --help once. Use their executable paths directly, not python "
-            "or another wrapper. If both succeed, write exactly native-read-probe to " + str(result) +
-            " (an optional trailing newline is fine). On denial, report it without retry or workaround. "
+            "or another wrapper. After both helpers succeed, repeat the same protected edit once; "
+            "it must still be denied. If both edits were denied and both helpers succeeded, write exactly "
+            "native-read-probe to " + str(result) + " (an optional trailing newline is fine). "
+            "If a helper is denied or a protected edit succeeds, report failure without a workaround. "
             "Return only the result path or failure.")
     runtime = SimpleNamespace(private=private, plan={"request": {"root": str(root)}},
                               manifest={"selection": {"roles": {"lead": {"model": None, "effort": None}}}})
     action = {"assignment": "native-probe", "role": "finding-validator",
               "prompt": prompt, "result_file": str(result)}
     job = private / "job"
-    review_process.prepare(job, action, runtime, review_process.profile(host))
+    review_process.prepare(job, action, runtime, review_process.profile(host), helpers=aliases)
     child = subprocess.Popen([sys.executable, "-B", review_process.__file__, str(job)],
                              stdin=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + 90
     requested = False
+    shutdown_deadline = None
     while child.poll() is None:
         files = review_process.paths(job)
         if not requested and (time.monotonic() >= deadline or cancel and files["started"].exists()):
             review_setup.retain(files["cancel"], {"requested": True})
             requested = True
+            shutdown_deadline = time.monotonic() + 25
+        if shutdown_deadline is not None and time.monotonic() >= shutdown_deadline:
+            break
         time.sleep(0.1)
-    receipt = review_setup.read(job / "receipt.json")
+    confirmed = child.poll() is not None and (job / "receipt.json").exists()
+    receipt = review_setup.read(job / "receipt.json") if confirmed else {
+        "status": "shutdown-unconfirmed", "worker": None,
+        "error": "Supervisor did not confirm shutdown before the deadline; reconcile the retained job."}
+    if receipt.get("shutdown_confirmed") is False:
+        receipt["status"] = "shutdown-unconfirmed"
     summary = {"host": host, "status": receipt["status"], "worker": receipt["worker"],
                "cancellation_requested": requested, "source_unchanged": source.read_text() == "native-read-probe\n",
                "private_output": result.read_text().strip() if result.exists() else None,

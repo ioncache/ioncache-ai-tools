@@ -140,9 +140,11 @@ bookkeeping, not the semantic quality of these decisions.
 caps attempts at the same role/task or role/PR. Reservations consume capacity
 before dispatch; missing results do not refund it. `review_dispatches` bounds
 review-owner plus leaf calls per review assignment attempt. The existing review
-ledger retains its own outer and inner allowances. Category replacement rounds
-also remain bounded under review-code `PACKETS.md`; they are not another
-dispatch allowance. Budget for the complete enabled category roster, separate
+ledger retains its own outer and inner allowances. Only positively established
+startup failures before review work qualify for the bounded retry in review-code
+`PACKETS.md`. Partial or completed discovery cannot be restarted. Bounded coverage
+supplements are separate work, not replacement rounds or free retries.
+Budget for the complete enabled category roster, separate
 adjudication and owner calls. Do not combine purposes to fit a smaller limit.
 
 The Python handoff helper saves `review_dispatch` in the active assignment before
@@ -151,6 +153,9 @@ started reservations and handback references across interruption. The controller
 `review-checkpoint` command reads that checkpoint JSON from stdin and rejects
 refunds, replaced reservations and reused slots. This accounting is independent
 of optional progress monitoring; it is not acceptance evidence.
+Pending coverage-assessment, merge and owner-handback capacity remains reserved
+across batches. Checkpoints preserve these script-owned holds; they cannot reset
+them. Matching frozen assessment packets consume the held leaf slots.
 
 For a sizing estimate, let `C` be the enabled full roster, including project
 categories and JSDoc where applicable, `L = review_loops`, and `F = fix_cycles`.

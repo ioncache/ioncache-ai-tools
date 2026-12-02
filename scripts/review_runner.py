@@ -134,14 +134,18 @@ class Runner:
 
     def collect(self, directory):
         files = review_process.paths(directory)
-        job, receipt = review_setup.read(files["job"]), review_setup.read(files["receipt"])
+        job = review_setup.read(files["job"])
+        receipt, terminal_evidence = review_process.terminal_receipt(directory)
         records.verify_identity(job)
         records.require(receipt["job"] == job["identity"], "Native receipt belongs to a different launch")
+        records.require(receipt.get("shutdown_confirmed") is not False,
+                        "Owned process-group shutdown remains unconfirmed; reconcile this retained native job")
         state = review_run.load(self.runtime.log)
         row = state["assignments"][job["assignment"]]
         source = "Owned native CLI process; original JSONL and process exit retained in " + str(directory)
         if row["registration"] is None:
-            self.deliver("register", job["assignment"], worker=receipt["worker"], source=source)
+            self.deliver("register", job["assignment"], worker=receipt["worker"], source=source,
+                         reconstructed=True)
         provenance = {"harness": {
             "name": job["profile"]["host"], "version": job["profile"]["version"],
             "source": "native-context", "evidence": "Native CLI version query retained in job.json"}}
@@ -155,7 +159,7 @@ class Runner:
                      if receipt["model"] else {})
             return self.deliver(
                 "terminal", job["assignment"], status=receipt["status"], source=source, native_at=None,
-                evidence_file=str(files["receipt"]), failure_kind=receipt["failure_kind"],
+                evidence_file=str(terminal_evidence), failure_kind=receipt["failure_kind"],
                 work_started=receipt["work_started"], **model)
         return None
 
@@ -175,7 +179,9 @@ class Runner:
         if handle is not None and handle.poll() is None:
             return False
         files = review_process.paths(directory)
-        return not files["receipt"].exists() and not review_process.active(directory)
+        if files["receipt"].exists() or review_process.active(directory):
+            return False
+        return not review_process.reconcile_unlaunched(directory)
 
     def stop(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -306,7 +312,7 @@ class Runner:
         if inputs is None and result.get("handoff") and result.get("adjudication"):
             inputs = {"run": state["run"], "plan": runtime.manifest["plan"],
                       "handoff": result["handoff"], "adjudication": result["adjudication"], "run_log": runtime.log}
-        if inputs is not None and review_compare.enabled(runtime.setup["project"]):
+        if inputs is not None and review_compare.availability(runtime.setup["project"])["status"] == "enabled":
             review_setup.retain(self.directory / "comparison-inputs.json", records.seal(inputs))
         review_run.finalize(runtime.log, "runner-close", outcome)
         return self.output()
@@ -387,7 +393,7 @@ class Runner:
             cancelled = (self.directory / "cancel.json").exists()
             if cancelled:
                 self.stop()
-            running = [path for path in self.jobs() if not review_process.paths(path)["receipt"].exists() and
+            running = [path for path in self.jobs() if
                        state["assignments"][review_setup.read(path / "job.json")["assignment"]]["terminal"] is None]
             if not cancelled:
                 candidates = [*self.runtime.manifest["launches"], *result.get("actions", [])]

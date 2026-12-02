@@ -32,7 +32,8 @@ def descriptor(plan, attempt, report):
     if plan.get("coverage_contract", 0) != 1 or attempt["packet"].get("coverage_recovery"):
         return None
     checked = records.check_report(plan, attempt)
-    review_progress.checked_assessment(report, attempt, require_coverage=False)
+    if not review_progress.checked_assessment(report, attempt, require_coverage=False):
+        return None
     targets = gaps(report)
     if not targets or not checked["structurally_complete"]:
         return None

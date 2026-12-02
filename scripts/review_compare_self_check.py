@@ -175,6 +175,42 @@ def test_new_and_legacy_comparisons_keep_missing_inputs_unverified():
     result = compare.compare([left, right], matches(left, right))
     assert "governing_sources" in result["comparability"]["unavailable"]["right"]
     assert "observed_execution" in result["comparability"]["unavailable"]["left"]
+    assert result["comparability"]["status"] == "unverified"
+    assert result["context_differences"] == {}
+
+
+def test_keyed_rejected_hypothesis_does_not_require_candidate_assessment():
+    left = captured("left", "one")
+    right = copy.deepcopy(left)
+    right["run"] = "right"
+    right["discoveries"][0]["kind"] = "rejected-hypothesis"
+    right["judgments"] = []
+    right = records.seal({key: value for key, value in right.items() if key != "identity"})
+    issue = compare.compare([left, right], matches(left, right))["issues"][0]
+    assert issue["classifications"]["report"]["missing_assessments"] == []
+    assert issue["discovered_by"]["right"] == []
+
+
+def test_comparison_retains_supplemental_discovery_and_assessment_from_merge_receipt():
+    original = captured("original", "one")
+    handoff = copy.deepcopy(original["originals"]["handoff"])
+    extra = copy.deepcopy(handoff["attempts"][0])
+    extra["id"] = "supplement"
+    extra["result"]["candidates"][0]["key"] = "additional"
+    assessment = copy.deepcopy(original["originals"]["adjudication"]["reports"][0])
+    assessment["attempt"] = "supplement"
+    assessment["assessments"][0]["key"] = "additional"
+    adjudication = copy.deepcopy(original["originals"]["adjudication"])
+    adjudication["merge"] = {"assembly": {
+        "supplemental": [{"attempt": extra, "assessment": assessment}],
+        "assessments": [{"sources": [{"attempt": "supplement", "key": "additional"}]}]}}
+    plan = records.seal({"request": {**original["context"],
+                                    "review_options": {"configuration": {}, "roles": {}}}})
+    value = compare.snapshot("supplemented", plan, handoff, adjudication)
+    added = next(row for row in value["discoveries"] if row["ref"]["attempt"] == "supplement")
+    assert added["active"] and added["candidate"]["key"] == "additional"
+    assert {row["stage"] for row in value["judgments"] if row["ref"] == added["ref"]} == {"report", "merge"}
+    assert value["originals"]["handoff"] == handoff
 
 
 def test_display_options_are_captured_outside_feature_configuration(source):

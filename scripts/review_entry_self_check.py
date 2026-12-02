@@ -74,9 +74,22 @@ def test_simultaneous_preparations_share_inputs_without_sharing_workers(source):
         decisions["objective"] += f" (proposal {index})"
         setup.save(Path(item["decisions_file"]), decisions)
     script = (
-        "import json, sys; sys.path.insert(0, sys.argv[1]); import review_entry as entry; "
-        "print('ready', flush=True); "
-        "print(json.dumps(entry.prepare(sys.argv[2], entry.setup.read(sys.argv[3]))))"
+        "import json, sys\n"
+        "from contextlib import contextmanager\n"
+        "sys.path.insert(0, sys.argv[1]); import review_entry as entry\n"
+        "original = entry.setup.review_records.locked\n"
+        "signalled = False\n"
+        "@contextmanager\n"
+        "def observed(path):\n"
+        "    global signalled\n"
+        "    try:\n"
+        "        with original(path): yield\n"
+        "    except BlockingIOError:\n"
+        "        if not signalled:\n"
+        "            print('contended', flush=True); signalled = True\n"
+        "        raise\n"
+        "entry.setup.review_records.locked = observed\n"
+        "print(json.dumps(entry.prepare(sys.argv[2], entry.setup.read(sys.argv[3]))))\n"
     )
     folder = Path(entry.entry_for(setup.load(starts[0]["setup_file"]))["bundle"]).parent
     children = []
@@ -89,7 +102,7 @@ def test_simultaneous_preparations_share_inputs_without_sharing_workers(source):
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
             for child in children:
                 assert select.select([child.stdout], [], [], 10)[0], "Preparation did not become ready"
-                assert child.stdout.readline() == "ready\n"
+                assert child.stdout.readline() == "contended\n"
         manifests = []
         for child in children:
             output, error = child.communicate(timeout=20)
@@ -145,6 +158,9 @@ def test_missing_cli_leaves_executable_direct_fallback_and_rechecks_after_repair
     assert route["mode"] == "direct"
     assert "offline missing CLI" in route["reason"]
     assert route["next_command"][-1] == manifest["manifest_file"]
+    readiness = setup.read(Path(manifest["plan"]).with_name("decisions.json"))["readiness"]
+    assert "selected route" in readiness["cancellation"]
+    assert "selected route" in readiness["collection"]
     assert review_dispatch.main(route["next_command"][3:]) == 0
     assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())
     monkeypatch.setattr(entry, "native_profile", lambda host, roles: {"host": host})
@@ -283,6 +299,8 @@ def test_native_readiness_uses_only_executable_version_and_help(source, tmp_path
     global_flags = "--ask-for-approval" if host == "codex" else flags
     if missing:
         global_flags = global_flags.replace(required, required + "-unrelated")
+    flags = "Options:\n" + "\n".join("  " + flag for flag in flags.split())
+    global_flags = "Options:\n" + "\n".join("  " + flag for flag in global_flags.split())
     executable.write_text(
         "#!" + sys.executable + "\n"
         "import json, sys\n"
@@ -309,4 +327,25 @@ def test_native_readiness_uses_only_executable_version_and_help(source, tmp_path
         assert entry.route(manifest, host)["mode"] == "native-cli"
         executable.write_text(original)
         assert entry.route(manifest, host)["mode"] == "direct"
+
+
+@pytest.mark.parametrize("help_location", ["description", "wrong-command"])
+def test_native_readiness_rejects_mentions_and_flags_declared_for_another_command(
+        monkeypatch, help_location):
+    profile = {"host": "codex", "executable": "/offline/codex", "version": "fixture",
+               "allow_tools": []}
+    monkeypatch.setattr(entry.review_process, "profile", lambda host: profile)
+    monkeypatch.setattr(entry.review_process, "command",
+                        lambda job: [profile["executable"], "--ask-for-approval", "never", "exec", "--json"])
+    root = "Options:\n  --ask-for-approval <mode>  Approval mode\n"
+    child = "Options:\n  --model <name>  Works with --json output\n"
+    if help_location == "wrong-command":
+        root += "  --json  Root-only output\n"
+
+    def help_result(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, child if "exec" in args else root, "")
+
+    monkeypatch.setattr(entry.subprocess, "run", help_result)
+    with pytest.raises(ValueError, match="lacks required flags: --json"):
+        entry.native_profile("codex")
         assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())

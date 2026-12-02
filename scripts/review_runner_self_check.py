@@ -160,6 +160,61 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert len(launches) == 5
 
 
+@pytest.mark.parametrize("error", [ValueError("Malformed comparison settings"), OSError("Unreadable settings")])
+def test_comparison_settings_failure_cannot_prevent_finalization_or_delivery(
+        source, native, monkeypatch, capsys, error):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+
+    def unavailable(project):
+        raise error
+
+    monkeypatch.setattr(review_compare, "enabled", unavailable)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert "Automatic comparison capture unavailable" in text
+    assert str(error) in text
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert (review.private / "runner/report.md").read_text() in text
+    status = review_setup.read(review.private / "runner/comparison-status.json")
+    assert status["status"] == "unavailable"
+    assert len(launches) == 5
+
+
+def test_receipt_arriving_after_collection_scan_is_collected_before_finalization(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    exists = Path.exists
+    hidden = set()
+
+    def delayed(path):
+        if path.name == "receipt.json" and exists(path) and path not in hidden:
+            hidden.add(path)
+            return False
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", delayed)
+    monkeypatch.setattr(review_runner.Runner, "orphaned", lambda self, path: False)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    assert len(launches) == len(hidden) == 5
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"]["outcome"] == "complete"
+    assert all(row["terminal"] is not None for row in state["assignments"].values())
+
+
+def test_reconstructed_registration_does_not_claim_near_zero_execution_time(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    document = review_run.timing_document(review_run.load(review.manifest["run_log"]))
+    assert document["agents"]
+    assert all(row["started"] is None for row in document["agents"])
+
+
 def test_runner_progress_tracks_native_work_without_changing_canonical_output(
         source, native, monkeypatch, capsys):
     review = Fixture(source)
@@ -450,7 +505,8 @@ def test_runtime_models_use_observations_not_requested_choices(source, native, m
     assert "| requested-only | completed |" not in output
     timing = review_run.timing_document(review_run.load(review.manifest["run_log"]))
     for row in timing["agents"]:
-        assert row["started"]["kind"] == row["finished"]["kind"] == "observation"
+        assert row["started"] is None
+        assert row["finished"]["kind"] == "observation"
         if model is None:
             assert row["model"] is None
         else:
@@ -498,14 +554,17 @@ def test_cancel_before_dispatch_abandons_only_never_started_work(source, native,
                for row in review_run.load(review.manifest["run_log"])["assignments"].values())
 
 
-def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch):
+@pytest.mark.parametrize("evidence", ["legacy-claim", "launch"])
+def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch, evidence):
     review = Fixture(source)
     runner = review_runner.Runner(review.path)
     runner.directory.mkdir()
     configuration = runner.configuration("claude")
     action = review.manifest["launches"][0]
     directory = runner.job_directory(action["assignment"])
-    review_process.prepare(directory, action, runner.runtime, native)
+    job = review_process.prepare(directory, action, runner.runtime, native)
+    review_setup.retain(directory / ("claim.json" if evidence == "legacy-claim" else "launch.json"),
+                        {"job": job["identity"], "supervisor": 1234})
     launches = install_launch(monkeypatch, review)
     result = runner.execute(configuration)
     assert result["outcome"] == "unavailable"

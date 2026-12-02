@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import tempfile
 
 
 JOB_ENV = "IONCACHE_REVIEW_SOURCE_JOB"
@@ -56,8 +57,27 @@ def capture(data, root):
         if read(destination) != receipt:
             raise ValueError("Conflicting native source startup evidence")
         return
-    with os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as stream:
-        json.dump(receipt, stream, sort_keys=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".source-receipt.",
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(receipt, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            if read(destination) != receipt:
+                raise ValueError("Conflicting native source startup evidence") from None
+        descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def observation(job, directory):

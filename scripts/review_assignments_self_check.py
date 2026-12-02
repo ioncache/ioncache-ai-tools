@@ -1987,6 +1987,16 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertIn("claim-validation gaps", " ".join(checked["errors"]))
         self.assertNotIn("coverage remains incomplete", " ".join(checked["errors"]))
 
+    def test_incomplete_judgment_retains_findings_without_requiring_publication_fields(self):
+        plan, handoff, state, _, judgment = self.assembly_fixture(partial=True)
+        manifest = review_assembly.prepare(plan, handoff, state["reports"], posting={"base": "fixture"})
+        judgment.update(input_identity=manifest["identity"], outcome="incomplete")
+        value = review_assembly.consolidate(plan, handoff, state, judgment, posting=manifest["posting"])
+        self.assertEqual(value["outcome"], "incomplete")
+        self.assertTrue(value["ids"])
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            review_assembly.post_input(value, {})
+
     def test_partial_consolidation_opt_out_is_frozen_and_preserves_complete_reviews(self):
         plan, handoff, state, manifest, judgment = self.assembly_fixture(partial=True)
         state["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
@@ -2251,6 +2261,13 @@ class ReviewAssignmentTests(unittest.TestCase):
                     "outcome": "complete", "summary": "No material findings", "evidence": ["Fixture judgment"],
                     "decisions": [{"record": row["ref"], "reason": "Keep rejection"}
                                   for row in manifest["records"]]}
+        judgment_path = Path(data["plan"]).with_name("judgment.json")
+        judgment_path.write_text(json.dumps(judgment))
+        batch = {"id": "B2", "assignment": assignment["id"], "status": "collected", "submitted": {},
+                 "spec": {"store": assignment["store"], "jobs": [
+                     {"role": "adjudicator", "result_file": str(judgment_path)}]}}
+        batch["submitted"]["1"] = development_handoff.report_for(assignment, batch, 1)["receipt"]
+        state["handoffs"]["B2"] = batch
         evidence["merge"] = review_assembly.assemble(manifest, judgment)["merge"]
         Path(data["handoff"]).write_text(json.dumps(handoff))
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
@@ -2334,6 +2351,25 @@ class ReviewAssignmentTests(unittest.TestCase):
         attempt["result"]["outcome"] = "partial"
         self.assertFalse(assignments.check_report(plan, attempt)["structurally_complete"])
         self.assertEqual(attempt["round"], 0)
+
+    def test_assessment_packet_accepts_coverage_gaps_but_not_invalid_source_identity(self):
+        self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
+        plan = assignments.prepare(self.request)
+        attempt = self.attempt(plan["packets"]["security"])
+        attempt["result"]["coverage"]["read_log"].pop()
+        original = copy.deepcopy(attempt)
+        packet = assignments.assessment_packet(
+            plan, "report-adjudicator", "assess-gap", str(self.scratch / "assessment.json"),
+            [str(self.scratch / "attempt.json")], attempt=attempt)
+        self.assertEqual(packet["assessment_binding"], review_progress.assessment_binding(attempt))
+        self.assertEqual(attempt, original)
+        with self.assertRaisesRegex(ValueError, "Missing whole-file reads"):
+            assignments.check_report(plan, attempt)
+        attempt["result"]["packet_identity"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "packet identity mismatch"):
+            assignments.assessment_packet(
+                plan, "report-adjudicator", "assess-gap", str(self.scratch / "assessment.json"),
+                [str(self.scratch / "attempt.json")], attempt=attempt)
 
     def test_boundary_preflight_requires_unchanged_producer_before_assessment(self):
         self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
@@ -2502,9 +2538,14 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual(result["ids"], {"a": "SEC1", "b": "SEC2"})
         self.assertEqual([item["related"] for item in result["findings"]], [["SEC2"], ["SEC1"]])
         self.assertEqual(result, review_findings.assign([attempt], list(reversed(assessments))))
-        assessments[0]["related_keys"] = ["duplicate"]
-        with self.assertRaisesRegex(ValueError, "canonical issues"):
-            review_findings.assign([attempt], assessments)
+        assessments[0]["related_keys"] = ["duplicate", "invalid"]
+        result = review_findings.assign([attempt], assessments)
+        self.assertEqual(next(row for row in result["findings"] if row["key"] == "b")["related"], [])
+        self.assertEqual(assessments[0]["related_keys"], ["duplicate", "invalid"])
+        for related in (["unknown"], ["b"]):
+            assessments[0]["related_keys"] = related
+            with self.assertRaisesRegex(ValueError, "canonical issues"):
+                review_findings.assign([attempt], assessments)
 
     def test_numbering_requires_resolved_independent_discovery_provenance(self):
         plan = assignments.prepare(self.request)

@@ -11,6 +11,7 @@ import pytest
 import review_assignments
 import review_assembly
 import review_assessment
+import review_coverage
 import review_dispatch as dispatch
 import review_options
 import review_progress
@@ -337,7 +338,10 @@ def test_missing_coverage_is_completed_and_independently_assessed_without_replac
 
 @pytest.mark.parametrize("failure", ["partial", "failed", "cancelled"])
 def test_unresolved_supplement_is_bounded_and_still_delivers_the_original_findings(review, failure):
-    _, recovery = begin_recovery(review)
+    candidate = {"key": "original-finding", "origin": "specialist", "title": "Handle the failing branch",
+                 "summary": "The caller receives the wrong result.", "locations": ["app.txt:1"],
+                 "next_step": "Correct the branch.", "done_when": "Exercise the failing branch."}
+    _, recovery = begin_recovery(review, candidate)
     review.finish_assessment(review.finish_review("correctness-initial"))
     if failure == "partial":
         judge = review.finish_review(recovery["assignment"], partial=True)
@@ -354,8 +358,64 @@ def test_unresolved_supplement_is_bounded_and_still_delivers_the_original_findin
     assert final["outcome"] == "incomplete"
     handback = review_setup.read(final["handback"])
     assert handback["merge"]["assembly"]["coverage"]["gaps"]
+    assert handback["ids"] == {"original-finding": "SEC1"}
+    finding = handback["assessments"][0]
+    assert finding["validation"] == "valid" and finding["report_action"] == "Act"
+    assert finding["sources"] == [{"attempt": "security-initial", "key": "original-finding"}]
+    original = next(row for row in handback["attempts"] if row["id"] == "security-initial")
+    assert original["result"]["candidates"] == [candidate]
     assert len([row for row in review_run.load(review.manifest["run_log"])["assignments"].values()
                 if row["role"] == "category-reviewer"]) == 3
+
+
+def test_unsettled_candidate_cannot_allocate_a_coverage_supplement(review):
+    candidate = {"key": "claim", "origin": "specialist", "title": "Check the caller",
+                 "summary": "The caller changes.", "locations": ["app.txt:1"],
+                 "next_step": "Trace the caller.", "done_when": "Caller contract established."}
+    begin_recovery(review, candidate)
+    result = dispatch.operate(review.path)
+    attempt = review_setup.read(result["handoff"])["attempts"][0]
+    report = review_setup.read(result["adjudication"])["reports"][0]
+    assert review_coverage.descriptor(review.plan, attempt, report)
+    report["assessments"][0]["validation"] = "pending"
+    assert review_coverage.descriptor(review.plan, attempt, report) is None
+
+
+@pytest.mark.parametrize("legacy_receipt", [False, True])
+def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_discovery(review, legacy_receipt):
+    for key in ("security-initial", "correctness-initial"):
+        result = review.finish_assessment(review.finish_review(key))
+    job = next(row for row in result["actions"] if row.get("role") == "merge-adjudicator")
+    merge_input = review_setup.read(result["merge_input"])
+    review.register(job["assignment"])
+    judgment = {"schema": 1, "input_identity": "wrong", "worker": None,
+                "outcome": "complete", "summary": "Original merge decisions",
+                "evidence": ["Retained source assessments"], "decisions": []}
+    review.write(job["assignment"], judgment)
+    original = Path(job["result_file"]).read_bytes()
+    runtime = dispatch.Dispatch(review.path)
+    receipt_path = runtime.path("judgment", job["assignment"])
+    if legacy_receipt:
+        review_setup.retain(receipt_path, review_assignments.seal({
+            "original_sha256": dispatch.storage.digest(original), "json_repairs": {},
+            "reported_worker": None,
+            "judgment": {**judgment, "worker": "native-" + job["assignment"]}}))
+    rejected = review.terminal(job["assignment"])
+    assert any("different inputs" in row.get("error", "") for row in rejected["actions"])
+    judgment["input_identity"] = merge_input["identity"]
+    review.write(job["assignment"], judgment)
+    resumed = dispatch.operate(review.path)
+    assert next(row for row in resumed["actions"] if row["action"] == "finalize")["outcome"] == "complete"
+    preserved = [review_setup.read(path) for path in runtime.directory.glob("merge-submission-*.json")]
+    assert any(item["content"].encode() == original for item in preserved)
+    accepted = receipt_path.read_bytes()
+    accepted_output = Path(job["result_file"]).read_bytes()
+    Path(job["result_file"]).write_text(json.dumps({**judgment, "summary": "Changed after acceptance"}))
+    with pytest.raises(ValueError, match="Retained evidence changed"):
+        dispatch.operate(review.path)
+    assert receipt_path.read_bytes() == accepted
+    Path(job["result_file"]).write_bytes(accepted_output)
+    assert len(review_run.load(review.manifest["run_log"])["assignments"]) == 5
 
 
 @pytest.mark.parametrize("when", ["before-freeze", "after-freeze"])

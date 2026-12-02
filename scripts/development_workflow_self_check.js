@@ -200,6 +200,11 @@ async function persistedScenario(fixture) {
     }
     const finish = JSON.parse(prompt.match(/^Finish arguments: (.+)$/m)[1])
     try {
+      const precheck = JSON.parse(prompt.match(candidate
+        ? /^Candidate check arguments: (.+)$/m
+        : /^Check arguments: (.+)$/m)[1])
+      assert.equal(precheck[precheck.indexOf('--candidate') + 1], candidate || resultFile)
+      python(precheck.slice(1), { input: '', stdio: 'pipe', timeout: 30000 })
       python((candidate ? submit : finish).slice(1), { input: '', stdio: 'pipe', timeout: 30000 })
     } catch (error) {
       throw new Error(String(error.stdout || error.stderr || error))

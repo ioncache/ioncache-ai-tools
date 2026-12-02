@@ -31,13 +31,16 @@ def reservation(state, path, value):
                  "Invalid review reservation")
 
 
-def checkpoint(state, data):
+def checkpoint(state, data, *, capacity=None):
     active = active_review(state)
-    plan.fields(data, "assignment calls reservations reports")
+    optional = " recovery_capacity" if isinstance(data, dict) and "recovery_capacity" in data else ""
+    plan.fields(data, "assignment calls reservations reports" + optional)
     plan.require(data["assignment"] == active["id"] and state["outcome"] == "running" and
                  not active.get("review_resume_ready"), "Review dispatch is not claimed for this assignment")
     old = active.get("review_dispatch")
     plan.require(old is not None, "Dispatch accounting unavailable; use resume-review with native dispatch evidence")
+    plan.require("recovery_capacity" not in data or data["recovery_capacity"] == old.get("recovery_capacity"),
+                 "Pending recovery capacity is script-owned and cannot be reset by a checkpoint")
     calls = data["calls"]
     plan.require(type(calls) is int and old["calls"] <= calls <= state["manifest"]["limits"]["review_dispatches"],
                  "Review dispatch allowance cannot be reset or exceeded")
@@ -47,23 +50,34 @@ def checkpoint(state, data):
     plan.require(old["reservations"].keys() <= reservations.keys(), "Review reservations cannot be removed")
     slots = set()
     checked = {}
-    reserved_paths = {str(Path(path)) for path in old["reservations"]}
+    from development_jobs import capacity_slots, request_paths
+
+    capacity = old.get("recovery_capacity") if capacity is None else capacity
+    plan.require(capacity is None or calls + capacity_slots(capacity) <=
+                 state["manifest"]["limits"]["review_dispatches"],
+                 "Review dispatch allowance must retain pending independent coverage assessment and merge capacity")
+
+    reserved_paths = set()
     for path, value in reservations.items():
         reservation(state, path, value)
         previous = old["reservations"].get(path)
+        if previous is None:
+            plan.require(str(Path(path)) == path and "//" not in path,
+                         "Review result paths must be normalized; use distinct canonical report paths")
+        destinations = request_paths(path, value)
+        plan.require(not reserved_paths.intersection(destinations),
+                     "Review report or packet path is already reserved; use distinct destinations")
+        reserved_paths.update(destinations)
         if previous is None or value["identity"] != previous["identity"]:
             value = {**value, "identity": review.digest(value["identity"].encode())}
         if previous is not None:
             plan.require(all(value[key] == previous[key] for key in ("identity", "dispatch", "role")) and
                          (not previous["started"] or value["started"]), "Review reservation cannot be replaced or reset")
         else:
-            plan.require(str(Path(path)) == path and "//" not in path,
-                         "Review result paths must be normalized; use distinct canonical report paths")
-            plan.require(path not in reserved_paths, "Review result path is already reserved; use a fresh path")
-            reserved_paths.add(path)
             plan.require(old["calls"] < value["dispatch"] <= calls,
                          "New review reservation must consume a fresh dispatch slot")
-            plan.require(not Path(path).exists(), "Existing review reports cannot be overwritten by a fresh reservation")
+            plan.require(not any(Path(target).exists() for target in destinations),
+                         "Existing review reports or packets cannot be overwritten by a fresh reservation")
         plan.require(value["dispatch"] <= calls and value["dispatch"] not in slots, "Duplicate review dispatch slot")
         slots.add(value["dispatch"])
         checked[path] = value
@@ -75,6 +89,8 @@ def checkpoint(state, data):
                      item.get("outcome") in ("complete", "blocked", "not_started", "interrupted") and
                      (item["outcome"] == "not_started" or saved["started"]), "Invalid review handback")
     active["review_dispatch"] = {"calls": calls, "reservations": checked, "reports": reports}
+    if capacity is not None:
+        active["review_dispatch"]["recovery_capacity"] = capacity
     state["history"][-1] = active
 
 

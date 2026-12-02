@@ -40,6 +40,11 @@ def write_json(path, value, *, encoder=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -142,19 +147,26 @@ def checkpoint(packet, update, *, deliveries=None, batch_metrics=None, expected_
     reads = update.get("reads", [])
     require(isinstance(reads, list), "Read receipts must be a list")
     for receipt in reads:
-        require(isinstance(receipt, dict) and set(receipt) == {"path", "start", "end", "evidence"},
-                "Read receipt needs path, start, end and actual tool evidence")
+        require(isinstance(receipt, dict) and {"path", "start", "end", "evidence"} <= receipt.keys()
+                <= {"path", "start", "end", "evidence", "source"},
+                "Read receipt needs path, start, end, actual tool evidence and optional read-time source")
         name = text(receipt["path"], "Read path")
         observed = source(packet, name)
+        expected = receipt.get("source")
         if expected_sources is not None:
-            require(observed == expected_sources[name], "Source changed since delivery; do not credit stale ranges")
+            expected = expected_sources[name]
+        if expected is not None:
+            require(observed == expected, "Source changed since delivery; do not credit stale ranges")
         start, end = receipt["start"], receipt["end"]
         require(type(start) is int and type(end) is int and
                 (1 <= start <= end <= observed["lines"] or start == 0 == end == observed["lines"]),
                 "Record only the actual returned line range; use 0..0 for a verified empty file")
         evidence = text(receipt["evidence"], "Read evidence")
-        row = value["reads"].setdefault(name, {"source": observed, "ranges": [], "evidence": []})
+        row = value["reads"].setdefault(name, {"source": observed, "ranges": [], "evidence": [],
+                                             "source_observed_at": "read" if expected else "checkpoint"})
         require(row["source"] == observed, f"Source changed since its read receipt: {name}; preserve snapshot evidence")
+        if expected is None:
+            row["source_observed_at"] = "checkpoint"
         if [start, end] not in row["ranges"]:
             row["ranges"].append([start, end])
         if evidence not in row["evidence"]:
@@ -206,8 +218,10 @@ def status(packet):
         if gaps:
             pending[name] = gaps
         else:
+            provenance = ("read-time sha256:" if row.get("source_observed_at") == "read" else
+                          "self-reported native ranges; read-time source unverified; checkpoint-time sha256:")
             read_log.append({"path": name, "how": "whole",
-                             "evidence": "; ".join(row["evidence"]) + "; sha256:" + observed["sha256"]})
+                             "evidence": "; ".join(row["evidence"]) + "; " + provenance + observed["sha256"]})
     return {"packet_identity": packet["identity"], "pending": pending, "unavailable": unavailable,
             "read_log": read_log, "caller_files": value.get("callers", []),
             "caller_exclusions": value.get("caller_exclusions", []),
@@ -224,10 +238,13 @@ def acknowledge(packet, identifiers, update=None):
     value = load(packet)
     deliveries = copy.deepcopy(value.get("source_deliveries", {}))
     metrics = dict(value.get("source_batch_metrics", {}))
-    reads, newly_acknowledged = [], 0
+    reads, newly_acknowledged, expected = [], 0, {}
     for key in identifiers:
         require(key in deliveries, "Unknown receipt; reread the source rather than inventing delivery")
         receipt = deliveries[key]
+        require(receipt["path"] not in expected or expected[receipt["path"]] == receipt["source"],
+                "Receipts contain conflicting source versions; acknowledge only one unchanged version")
+        expected[receipt["path"]] = receipt["source"]
         require(source(packet, receipt["path"]) == receipt["source"],
                 "Source changed since delivery; do not credit stale ranges")
         reads.append({field: receipt[field] for field in ("path", "start", "end")} |
@@ -239,7 +256,7 @@ def acknowledge(packet, identifiers, update=None):
     metrics["receipts_acknowledged"] = metrics.get("receipts_acknowledged", 0) + newly_acknowledged
     metrics["checkpoint_updates"] = metrics.get("checkpoint_updates", 0) + 1
     return checkpoint(packet, {**update, "reads": reads}, deliveries=deliveries, batch_metrics=metrics,
-                      expected_sources={deliveries[key]["path"]: deliveries[key]["source"] for key in identifiers})
+                      expected_sources=expected)
 
 
 def batch_encode(value):

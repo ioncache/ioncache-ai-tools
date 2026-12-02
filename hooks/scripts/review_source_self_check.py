@@ -17,6 +17,9 @@ def source_job(tmp_path, monkeypatch):
     manifest.parent.mkdir(parents=True)
     adapter.write_text("fixture adapter\n")
     manifest.write_text('{"name":"ioncache-ai-tools"}')
+    skill = root / "skills/review-code/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("# Review code\n")
     private = tmp_path / "private"
     private.mkdir()
     job = {"identity": "fixture-job", "session": "native-session", "private": str(private),
@@ -56,6 +59,43 @@ def test_source_evidence_failure_never_blocks_native_guidance(source_job, monkey
     assert copilot_adapter.run_hook("sessionStart", data)["additionalContext"]
     assert review_source.observation(job, private)["status"] == "unverified"
     assert not (tmp_path / "must-not-write.json").exists()
+    if reason == "wrong-session":
+        assert not (private / "source-receipt.json").exists()
+
+
+def test_interrupted_receipt_publication_can_retry_without_partial_final_evidence(source_job, monkeypatch):
+    job, private, adapter = source_job
+    data = {"sessionId": job["session"], "cwd": job["root"]}
+    original = review_source.json.dump
+
+    def interrupted(value, stream, **kwargs):
+        stream.write("{")
+        raise OSError("interrupted publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_source.json, "dump", interrupted)
+        assert copilot_adapter.run_hook("sessionStart", data)["additionalContext"]
+    assert not (private / "source-receipt.json").exists()
+    assert review_source.json.dump is original
+    copilot_adapter.run_hook("sessionStart", data)
+    assert review_source.observation(job, private)["status"] == "verified"
+
+
+def test_concurrent_matching_source_receipt_is_not_replaced(source_job, monkeypatch):
+    job, private, adapter = source_job
+    data = {"sessionId": job["session"], "cwd": job["root"]}
+    original = review_source.os.link
+    published = []
+
+    def racing_publication(source, destination):
+        original(source, destination)
+        published.append(destination)
+        original(source, destination)
+
+    monkeypatch.setattr(review_source.os, "link", racing_publication)
+    copilot_adapter.run_hook("sessionStart", data)
+    assert review_source.observation(job, private)["status"] == "verified"
+    assert published == [private / "source-receipt.json"]
 
 
 def test_source_receipt_cannot_be_adopted_by_another_job(source_job):

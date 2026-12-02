@@ -544,7 +544,7 @@ def checked_isolation_assessment(attempt, assessment):
             "Isolation correction needs source references and supporting evidence")
 
 
-def checked_result(attempt, assessed=False):
+def checked_result(attempt, assessed=False, *, require_coverage=True):
     packet, worker = attempt["packet"], attempt["worker"]
     result = attempt["result"]
     if result is not None:
@@ -579,7 +579,7 @@ def checked_result(attempt, assessed=False):
                 "the assigned ruleset. Retain this report rather than silently rewriting it")
         owned = strings(result["coverage"].get("files"), "Coverage files")
         require(set(owned) == set(packet["scope_files"]), "Shard coverage differs from assignment")
-        checked_reads(packet, result, complete=result["outcome"] == "complete" or assessed)
+        checked_reads(packet, result, complete=require_coverage and (result["outcome"] == "complete" or assessed))
 
 
 def boundary_reads(packet, result, *, complete):
@@ -971,7 +971,10 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
     binding = None
     if role == "report-adjudicator" and plan.get("assessment_contract", 0) == 1:
         require(attempt is not None, "Supply --attempt with the original attempt for code-owned assessment binding")
-        check_report(plan, attempt)
+        checked_attempt(plan, attempt)
+        normalized, _ = repair_result(attempt)
+        require(normalized is not None, "Assessment needs the original returned report")
+        checked_result({**attempt, "result": normalized}, require_coverage=False)
         from review_progress import assessment_binding
 
         binding = assessment_binding(attempt)
