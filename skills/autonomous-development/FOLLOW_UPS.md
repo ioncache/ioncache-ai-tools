@@ -10,7 +10,11 @@ diagnostics. Review even this draft for safe disclosure
 before publication; a supplied `sensitive: false` is an assessment, not proof.
 Preserve the underlying keys during full-PR review,
 including earlier task findings. Resolve key aliases with evidence before
-handback. Absence from a later report does not establish resolution.
+handback. Each retained assessment is bound to the new report's snapshot, even
+when its key and disposition are unchanged. Fixed findings cease to be reported
+as unpublished when that accepted snapshot is published. Absence from a later
+report does not establish resolution or confirm a historical fix against the
+new publication.
 
 ## Known issues not fixed here
 

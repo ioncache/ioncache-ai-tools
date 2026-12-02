@@ -654,7 +654,11 @@ def lifecycle_instructions(assignment, role):
                 "Do not require a completed review or predecessor readiness. ")
     if role == "publish":
         return ("Push the accepted correction commit to the existing owned PR without force. Keep it "
-                "draft; final audit, current-head checks and readiness follow this publication. ")
+                "draft; final audit, current-head checks and readiness follow this publication. "
+                "Clean accepted-review rebase recovery grants no rewrite authority: the remote must "
+                "already contain the rebased head through separately authorized publication, or permit "
+                "an ordinary fast-forward push. Owned-child restack permission does not authorize an "
+                "ad hoc rewrite here. If publication cannot proceed, preserve work and report blocked. ")
     if role == "verify":
         return ("Run the approved task and PR checks for the exact published head, including required CI "
                 "commands. Pending, failed or unavailable checks are not success. Do not edit code, "

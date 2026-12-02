@@ -8092,14 +8092,15 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.git("rev-list", "--merges", "main..second"), "")
         self.assertTrue(all(attempt == 1 for attempt in development.load(self.store)["attempts"].values()))
 
-    def test_prepare_rejects_missing_dependency_evidence_and_unrelated_bases_until_corrected(self):
+    def test_legacy_prepare_rejects_missing_dependency_evidence_and_unrelated_bases_until_corrected(self):
         second = copy.deepcopy(self.plan["prs"][0])
         second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
         self.plan["prs"].append(second)
         task = copy.deepcopy(self.plan["tasks"][0])
         task.update(id="second", pr="second")
         self.plan["tasks"].append(task)
-        self.init()
+        with patch.object(manifest, "require_stacked_dependencies"):
+            self.init()
         self.preflight()
         self.prepare()
         while self.next()["role"] != "prepare":
@@ -8471,7 +8472,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(ready["role"], "ready")
         self.assertEqual(ready["progress"]["evidence"]["commit"], commit)
 
-    def test_waiting_dependencies_leave_independent_prs_eligible(self):
+    def test_legacy_waiting_dependencies_leave_independent_prs_eligible(self):
         second = copy.deepcopy(self.plan["prs"][0])
         second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
         third = copy.deepcopy(second)
@@ -8481,7 +8482,8 @@ class DevelopmentRunTests(unittest.TestCase):
             task = copy.deepcopy(self.plan["tasks"][0])
             task.update(id=pr, pr=pr)
             self.plan["tasks"].append(task)
-        self.init()
+        with patch.object(manifest, "require_stacked_dependencies"):
+            self.init()
         self.preflight()
         root = self.prepare()
         while self.next()["role"] != "prepare":
@@ -8519,7 +8521,11 @@ def workflow_lifecycle_fixture(fixture, worker=None):
         worker.git("add", "app.txt", root=root)
         worker.git("commit", "-qm", "Offline generated lifecycle commit", root=root)
         data["commit"] = worker.git("rev-parse", "HEAD", root=root)
-    elif role in ("draft", "publish", "ready", "draft-status"):
+    elif role == "draft-status":
+        published = assignment["progress"]["published"]
+        data.update(commit=published["commit"], url=published["url"], state="draft",
+                    evidence="Isolated description-only fixture, no publication")
+    elif role in ("draft", "publish", "ready"):
         pr = assignment["pr_plan"]
         worker.git("push", "origin", f"HEAD:refs/heads/{pr['branch']}", root=root)
         data.update(commit=worker.git("rev-parse", "HEAD", root=root),

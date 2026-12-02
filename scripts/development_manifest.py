@@ -151,6 +151,14 @@ def stack_chain(records, key):
     return chain
 
 
+def require_stacked_dependencies(manifest):
+    records = indexed(manifest["prs"])
+    for key, item in records.items():
+        require(not item["dependencies"] or stack_chain(records, key),
+                "New draft-first runs require dependent PRs to target an owned predecessor branch; "
+                "arrange dependencies into a branch chain before approval")
+
+
 def checks(value):
     require(isinstance(value, list) and bool(value), "Acceptance checks are required")
     names = set()

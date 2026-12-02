@@ -193,6 +193,20 @@ def remote_head(root, remote, branch):
     return rows[0].split()[0]
 
 
+def refresh_remote(root, repository):
+    remote, approved = repository["remote"], repository["url"]
+    plan.require(git_operation(root, "config", "--get", f"remote.{remote}.url") == approved,
+                 "Approved remote URL changed; restore it before retrying")
+    destinations = [
+        git_operation(root, "remote", "get-url", "--all", remote).splitlines(),
+        git_operation(root, "remote", "get-url", "--push", "--all", remote).splitlines(),
+    ]
+    plan.require(all(values and all(value == approved for value in values) for values in destinations),
+                 "Refresh destinations differ from the approved repository; correct remote URLs or Git URL "
+                 "rewrites before retrying. No destination has been contacted")
+    return remote
+
+
 def refresh_inputs(state, assignment, settings):
     import development_run as run
 
@@ -202,9 +216,7 @@ def refresh_inputs(state, assignment, settings):
     plan.require(enabled(settings, "autonomous-development-stack-refresh"),
                  "Owned-child refresh is disabled; retain the published draft and report incomplete")
     root = run.check_worktree(state, assignment["pr"])
-    remote = state["manifest"]["repository"]["remote"]
-    plan.require(git_operation(root, "config", "--get", f"remote.{remote}.url") ==
-                 state["manifest"]["repository"]["url"], "Approved remote URL changed")
+    remote = refresh_remote(root, state["manifest"]["repository"])
     expected = assignment["dependency_refresh"]
     plan.require(expected["after"] == lifecycle.dependency_heads(state, assignment["pr"]),
                  "Recorded prerequisite heads changed; preserve the refresh and reconcile")
@@ -274,7 +286,8 @@ def publish_refresh(state, assignment, record, path, settings, assessment):
         plan.require(current == expected, "Child remote lease changed; do not adopt the new head or force-push")
         record["stage"] = "publishing"
         review.atomic_write(path, plan.encode(record))
-        git_operation(root, "push", remote, f"--force-with-lease=refs/heads/{pr['branch']}:{expected}",
+        git_operation(root, "push", "--no-follow-tags", remote,
+                      f"--force-with-lease=refs/heads/{pr['branch']}:{expected}",
                       f"HEAD:refs/heads/{pr['branch']}")
     git_operation(root, "fetch", "--no-tags", remote,
                   f"refs/heads/{pr['branch']}:refs/remotes/{remote}/{pr['branch']}")

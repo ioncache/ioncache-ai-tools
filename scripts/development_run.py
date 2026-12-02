@@ -126,6 +126,7 @@ def initialize(args):
     source = Path(args.manifest).resolve()
     validated = plan.read(source)
     manifest = validated["manifest"]
+    plan.require_stacked_dependencies(manifest)
     plan.require_provider(manifest, args.provider)
     plan.require(args.approved == validated["identity"], "Approval must identify this exact manifest")
     root = Path(args.root).resolve()
@@ -398,6 +399,33 @@ def claim_dispatch(state, args, settings):
         yield
 
 
+def abandoned_pre_review_effect(state, target):
+    pr, role, task = target
+    if role != "refresh" and (role != "commit" or task is None):
+        return None
+    key = f"{pr}:{role}:{task or 'pr'}"
+    previous = next((item for item in reversed(state["history"]) if item["key"] == key), None)
+    if previous is None or previous["outcome"] == "complete":
+        return None
+    if role == "refresh":
+        journal = Path(state["store"]) / "operations" / previous["id"] / "refresh.json"
+        if journal.exists() or journal.is_symlink():
+            return (f"Retired or blocked refresh {previous['id']} retains its original operation journal. "
+                    "Preserve its backup, exact lease and receipts; report incomplete without replaying effects.")
+    expected = state["prs"][pr].get("published" if role == "refresh" else "verified")
+    if role == "refresh" and expected:
+        expected = expected["snapshot"]
+    try:
+        current = capture(check_worktree(state, pr))
+    except (ValueError, OSError, KeyError, TypeError):
+        return (f"Cannot verify the retained checkout after {previous['id']}. Preserve its evidence "
+                "and report incomplete without replaying effects.")
+    if current != expected:
+        return (f"Retired or blocked {role} {previous['id']} changed the pre-review checkout. "
+                "Preserve its effects and receipts; report incomplete without adopting or replaying them.")
+    return None
+
+
 def reservation_target(state, settings):
     while True:
         target = current_target(state)
@@ -417,7 +445,16 @@ def reservation_target(state, settings):
         if exhausted:
             lifecycle.incomplete(state, pr, role, f"Assignment allowance exhausted: {key}")
             continue
+        abandoned = abandoned_pre_review_effect(state, target)
+        if abandoned:
+            lifecycle.incomplete(state, pr, role, abandoned)
+            continue
         if role == "refresh":
+            if pr_stack(state, pr) is None:
+                lifecycle.incomplete(state, pr, role,
+                                     "Retained dependency plan has no owned predecessor branch. Preserve its "
+                                     "draft and report incomplete; independent PR work can continue.")
+                continue
             feature_id = "autonomous-development-stack-refresh"
             approved = state["manifest"]["permissions"].get("restack_owned_branches", False)
             if not approved or feature_id not in settings.catalog or feature_id in settings.disabled:

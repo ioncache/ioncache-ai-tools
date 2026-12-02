@@ -25,18 +25,23 @@ def retain(progress, report):
     progress["finding_inventory"] = reporting.merge(prior, incoming)
 
 
+def publication_status(item, published):
+    if item.get("disposition") != "fixed" or (
+            item.get("snapshot") and item["snapshot"] == published.get("review_snapshot")):
+        return item
+    reason = "A private correction is recorded, but its publication has not been established."
+    public = reporting.public_presentation(item.get("public"))
+    return {**item, "disposition": "open", "reason": reason,
+            "public": {**public, "reason": reason} if public is not None else None}
+
+
 def presentation(progress, settings):
     inventory = progress.get("finding_inventory")
     if inventory is None:
         inventory = reporting.records(progress.get("review") or {})
     published = progress.get("published")
     if published is not None:
-        inventory = [
-            {**item, "disposition": "open",
-             "reason": "A private correction is recorded, but its publication has not been established."}
-            if item.get("disposition") == "fixed" and
-            (not item.get("snapshot") or item["snapshot"] != published.get("review_snapshot")) else item
-            for item in inventory]
+        inventory = [publication_status(item, published) for item in inventory]
     report = reporting.project(inventory)
     options = {"show": reporting.enabled(settings), "tickets": progress.get("follow_up_issues")}
     result = {**report, "known_issues_report": reporting.render(report, **options),

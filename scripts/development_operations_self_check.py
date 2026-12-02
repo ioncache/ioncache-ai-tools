@@ -2,10 +2,18 @@
 
 import copy
 import json
+import os
 from pathlib import Path
+import shlex
+import signal
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+import pytest
 
 import development_operations as operations
 import development_run as run
@@ -65,19 +73,123 @@ class DevelopmentOperationsTests(unittest.TestCase):
         self.assertIn("failed-check-output", record["executions"][0]["output"])
         self.assertEqual(result["verification"]["task:change"]["checks"][0]["result"], "failed")
 
-    def test_timeout_and_interruption_leave_incomplete_execution_evidence(self):
-        self.fixture.plan["tasks"][0]["checks"][0]["command"] = "python3 -c 'import time; time.sleep(10)'"
+    @staticmethod
+    def descendant_alive(pid):
+        result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=2)
+        return bool(result.stdout.strip()) and not result.stdout.lstrip().startswith("Z")
+
+    def descendant_command(self):
+        folder = self.fixture.folder / "descendant"
+        folder.mkdir()
+        pid_path = folder / "pid"
+
+        def cleanup():
+            if pid_path.exists():
+                pid = int(pid_path.read_text())
+                if self.descendant_alive(pid):
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+        self.addCleanup(cleanup)
+        child = (
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "folder = Path(sys.argv[1])\n"
+            "(folder / 'pid').write_text(str(os.getpid()))\n"
+            "deadline = time.monotonic() + 15\n"
+            "while not (folder / 'release').exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.01)\n"
+            "if (folder / 'release').exists():\n"
+            "    (folder / 'late-write').write_text('descendant survived command return')\n"
+        )
+        parent = (
+            f"import subprocess, sys; "
+            f"child = subprocess.Popen([sys.executable, '-c', {child!r}, {str(folder)!r}]); "
+            "child.wait(timeout=20)"
+        )
+        return folder, shlex.join([sys.executable, "-c", parent])
+
+    def assert_descendant_stopped(self, folder):
+        self.assertTrue((folder / "pid").exists(), "The owned descendant must start before shutdown")
+        pid = int((folder / "pid").read_text())
+        (folder / "release").touch()
+        deadline = time.monotonic() + 3
+        while self.descendant_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(self.descendant_alive(pid), "The descendant survived the command runner")
+        self.assertFalse((folder / "late-write").exists(), "The descendant wrote after command return")
+        recovered = operations.command_result(
+            self.fixture.root, {"cwd": ".", "command": "printf recovered"}, 5)
+        self.assertEqual((recovered["status"], recovered["exit_code"], recovered["output"]),
+                         ("passed", 0, "recovered"))
+
+    @pytest.mark.process(helpers=False)
+    def test_timeout_stops_owned_descendant_before_returning_failed_receipt(self):
+        folder, command = self.descendant_command()
+        self.fixture.plan["tasks"][0]["checks"][0]["command"] = command
         self.case.start()
-        result = self.execute(timeout=0.05)
+        result = self.execute(timeout=2)
         record = json.loads(Path(result["verification_receipt"]).read_bytes())
+        self.assert_descendant_stopped(folder)
         self.assertEqual(record["executions"][0]["status"], "timed_out")
         self.assertEqual(result["outcome"], "failed")
-        with patch.object(operations.selectors.DefaultSelector, "select", side_effect=KeyboardInterrupt):
-            result = self.execute()
+
+    @pytest.mark.process(helpers=False)
+    def test_interruption_stops_owned_descendant_before_returning_failed_receipt(self):
+        folder, command = self.descendant_command()
+        self.fixture.plan["tasks"][0]["checks"][0]["command"] = command
+        self.case.start()
+        select = operations.selectors.DefaultSelector.select
+
+        def interrupt_after_child_starts(selector, timeout):
+            if (folder / "pid").exists():
+                raise KeyboardInterrupt
+            return select(selector, timeout)
+
+        with patch.object(operations.selectors.DefaultSelector, "select", interrupt_after_child_starts):
+            result = self.execute(timeout=5)
         record = json.loads(Path(result["verification_receipt"]).read_bytes())
+        self.assert_descendant_stopped(folder)
         self.assertEqual(record["executions"][0]["status"], "interrupted")
         self.assertEqual(record["executions"][1]["status"], "not_run")
         self.assertEqual(result["outcome"], "failed")
+
+    @pytest.mark.process(helpers=False)
+    def test_receipts_bound_output_at_byte_limit_and_drain_verbose_commands(self):
+        limit = operations.OUTPUT_BYTES
+        cases = {
+            "below": (f"b'A' * {limit - 1}", b"A" * (limit - 1)),
+            "exact": (f"b'B' * {limit}", b"B" * limit),
+            "above": (f"b'C' * {limit + 1}", b"C" * (limit + 1)),
+            "verbose": (f"b'D' * {limit * 128}", b"D" * (limit * 128)),
+            "multibyte": (f"b'E' * {limit - 1} + chr(0x20ac).encode('utf-8')",
+                          b"E" * (limit - 1) + chr(0x20ac).encode("utf-8")),
+        }
+        checks = []
+        for name, (expression, _) in cases.items():
+            code = f"import sys; sys.stdout.buffer.write({expression}); sys.stdout.buffer.flush()"
+            if name == "verbose":
+                code += f"; sys.stderr.buffer.write(b'F' * {limit * 128})"
+            checks.append({"name": name, "command": shlex.join([sys.executable, "-c", code]),
+                           "cwd": ".", "expected": "Exit zero after draining all output"})
+        self.fixture.plan["tasks"][0]["checks"] = checks
+        self.case.start()
+        result = self.execute(timeout=5)
+        path = Path(result["verification_receipt"])
+        record = json.loads(path.read_bytes())
+        self.assertEqual(result["outcome"], "passed")
+        executions = {item["command"]: item for item in record["executions"]}
+        for check in checks:
+            with self.subTest(case=check["name"]):
+                output = cases[check["name"]][1]
+                observed = executions[check["command"]]
+                self.assertEqual((observed["status"], observed["exit_code"]), ("passed", 0))
+                self.assertEqual(observed["output"], output[:limit].decode("utf-8", errors="replace"))
+                self.assertEqual(observed["output_truncated"], len(output) > limit)
+        self.assertLess(path.stat().st_size, limit * (len(cases) + 1))
 
     def test_check_generated_source_drift_is_not_verified(self):
         self.fixture.plan["tasks"][0]["checks"][0]["command"] = "printf changed > app.txt"
@@ -264,6 +376,92 @@ class DevelopmentOperationsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lease changed"):
             operations.execute_refresh(state, assignment, settings, publish=True,
                                        assessment="Original checks still available; no new lease")
+
+    def prepared_refresh(self):
+        self.fixture.plan["permissions"]["restack_owned_branches"] = True
+        self.case.finish_parent()
+        self.fixture.next()
+        state = run.load(self.fixture.store)
+        settings = run.feature_settings({"cwd": state["root"]})
+        prepared = operations.execute_refresh(state, state["active"], settings)
+        self.assertEqual(prepared["outcome"], "awaiting_assessment")
+        return state, settings, prepared["data"]
+
+    def test_refresh_rejects_all_extra_push_destinations_before_remote_contact(self):
+        state, settings, prepared = self.prepared_refresh()
+        fixture = self.fixture
+        assignment = state["active"]
+        root = Path(assignment["root"])
+        approved = state["manifest"]["repository"]["url"]
+        extra = fixture.folder / "unapproved.git"
+        fixture.git("clone", "--bare", approved, str(extra))
+        original = assignment["dependency_refresh"]["published"]["commit"]
+        self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=extra), original)
+        fixture.git("remote", "set-url", "--add", "--push", "origin", approved)
+        fixture.git("remote", "set-url", "--add", "--push", "origin", str(extra))
+        with patch.object(operations, "git_operation", wraps=operations.git_operation) as calls:
+            with self.assertRaisesRegex(ValueError, "destination"):
+                operations.execute_refresh(state, assignment, settings, publish=True,
+                                           assessment="Approved checks passed")
+        self.assertFalse(any(call.args[1] in ("push", "fetch", "ls-remote")
+                             for call in calls.call_args_list))
+        for remote in (Path(approved), extra):
+            self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=remote), original)
+        fixture.git("config", "--unset-all", "remote.origin.pushurl")
+        fixture.git("config", "remote.origin.pushurl", approved)
+        fixture.git("config", f"url.{extra}.pushInsteadOf", approved)
+        completed = operations.execute_refresh(state, assignment, settings, publish=True,
+                                               assessment="Approved checks passed")
+        self.assertEqual(completed["outcome"], "complete")
+        self.assertEqual(operations.remote_head(root, approved, "second"), prepared["commit"])
+        self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=extra), original)
+
+    def test_refresh_rejects_effective_push_and_fetch_url_rewrites_before_contact(self):
+        state, settings, _ = self.prepared_refresh()
+        fixture = self.fixture
+        assignment = state["active"]
+        approved = state["manifest"]["repository"]["url"]
+        extra = fixture.folder / "unapproved.git"
+        fixture.git("clone", "--bare", approved, str(extra))
+        configurations = [
+            [("remote.origin.pushurl", str(extra))],
+            [(f"url.{extra}.pushInsteadOf", approved)],
+            [(f"url.{extra}.insteadOf", approved)],
+            [("remote.origin.pushurl", "fixture-push-alias"),
+             (f"url.{extra}.insteadOf", "fixture-push-alias")],
+        ]
+        for configuration in configurations:
+            with self.subTest(configuration=configuration):
+                for key, value in configuration:
+                    fixture.git("config", "--add", key, value)
+                try:
+                    with patch.object(operations, "git_operation", wraps=operations.git_operation) as calls:
+                        with self.assertRaisesRegex(ValueError, "destination"):
+                            operations.execute_refresh(state, assignment, settings, publish=True,
+                                                       assessment="Approved checks passed")
+                    self.assertFalse(any(call.args[1] in ("push", "fetch", "ls-remote")
+                                         for call in calls.call_args_list))
+                finally:
+                    for key, _ in configuration:
+                        fixture.git("config", "--unset-all", key)
+
+    def test_refresh_does_not_publish_eligible_tags_when_follow_tags_is_enabled(self):
+        state, settings, prepared = self.prepared_refresh()
+        fixture = self.fixture
+        root = Path(state["active"]["root"])
+        approved = Path(state["manifest"]["repository"]["url"])
+        before = fixture.git("for-each-ref", "--format=%(refname) %(objectname)", root=approved).splitlines()
+        fixture.git("tag", "-a", "local-only", "-m", "Unpublished fixture annotation", prepared["commit"], root=root)
+        fixture.git("config", "push.followTags", "true", root=root)
+        completed = operations.execute_refresh(state, state["active"], settings, publish=True,
+                                               assessment="Approved checks passed")
+        self.assertEqual(completed["outcome"], "complete")
+        self.assertEqual(fixture.git("tag", "--list", "local-only", root=root), "local-only")
+        self.assertEqual(fixture.git("tag", "--list", root=approved), "")
+        after = fixture.git("for-each-ref", "--format=%(refname) %(objectname)", root=approved).splitlines()
+        expected = [f"refs/heads/second {prepared['commit']}" if row.startswith("refs/heads/second ") else row
+                    for row in before]
+        self.assertEqual(after, expected)
 
     def test_interrupted_refresh_and_failed_checks_resume_without_rebasing_or_republishing(self):
         fixture = self.fixture

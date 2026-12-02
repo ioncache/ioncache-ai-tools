@@ -89,6 +89,10 @@ predecessor's `branch` and include its ID in `dependencies`; every other PR
 dependency must be an ancestor in that chain. A predecessor has at most one
 stacked successor. Independent chains can share the same ultimate target.
 These relationships use existing schema-1 fields without rewriting approvals.
+New initialization rejects PR dependencies outside an owned predecessor chain
+before creating run storage. Historical validation remains readable without
+changing approval bytes. A retained lifecycle-2 run with an unsupported
+dependency refresh reports that draft incomplete and continues eligible work.
 `base` remains the known approved ancestor; the not-yet-created predecessor
 commit is resolved from verified publication evidence, not predicted in the plan.
 
@@ -248,7 +252,10 @@ Immediate startup-failure recovery also needs its actual counted capacity.
 Never rerun a reviewer after substantive work or retry an entire roster;
 all-agent failure is systemic and must be reported.
 No estimate silently increases the approved limit.
-Fixes also require room for subsequent full-scope confirmation in `L`.
+Under the `full` completion policy, fixes also require room for subsequent
+full-scope confirmation in `L`. Under `focused`, completion uses the retained
+full baseline and independently validated correction chain; an additional full
+confirmation is not mandatory.
 Explain the proposed number before approval. Parallelism reduces latency, not
 the number of counted calls.
 
@@ -380,10 +387,16 @@ See [AUDIT.md](AUDIT.md).
 ## Durable controller
 
 Use `../../scripts/development_run.py` relative to the installed skill directory.
-It returns JSON and never launches a model, runs an acceptance command, commits,
-pushes, or invokes a hosting API. Agents execute assigned operations and supply
-evidence; the controller validates bookkeeping and local Git/review invariants.
-It does not prove the truth of model reports or remote-operation receipts.
+It returns JSON and never launches a model, runs an acceptance command, commits
+or pushes. Agents execute assigned operations and supply evidence; the controller
+validates bookkeeping and local Git/review invariants.
+With publication observation enabled, collection also reads GitHub through
+`gh api` for draft, publish, draft-status, ready and refresh receipts. It needs
+authenticated repository read access and network availability; collection is not wholly
+offline. The observations check the PR's repository, branch, head, base and state,
+not the truth of every model report or remote-operation claim. Disabling
+observation retains the local checks without independently confirming remote
+receipts.
 
 Private storage contains `RUN.json`, `MANIFEST.json`, approved `inputs/`, `reports/`,
 optional review `progress/`, and native `models/` observations. It must be

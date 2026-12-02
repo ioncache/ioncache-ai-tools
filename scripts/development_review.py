@@ -27,6 +27,14 @@ def observed_identity(batch, number):
     return agents[0]["agentId"] if agents else None
 
 
+def unlaunched_job(batch, number, worker):
+    key = str(number)
+    if worker is not None or key in batch["submitted"] or key in batch.get("started", {}) or batch.get("native"):
+        return False
+    return batch["status"] == "prepared" or (
+        batch["status"] == "released" and bool(batch.get("release", {}).get("evidence")))
+
+
 def phase_attempts(state, assignment, phase):
     attempts, rounds, owned, pending = [], {}, {}, []
     for batch in state.get("handoffs", {}).values():
@@ -39,8 +47,9 @@ def phase_attempts(state, assignment, phase):
             if packet.get("phase_id") != phase["phase_id"]:
                 continue
             assignments.verify_packet(phase, packet)
+            worker = observed_identity(batch, number)
             submitted = str(number) in batch["submitted"]
-            if not submitted and str(number) not in batch.get("started", {}):
+            if unlaunched_job(batch, number, worker):
                 continue
             category = packet["review_type"]
             files = set(packet["scope_files"]) or {""}
@@ -53,7 +62,6 @@ def phase_attempts(state, assignment, phase):
             result = jobs.retained_report(batch, number) if collected else None
             if batch["status"] not in ("collected", "reconciled"):
                 pending.append(packet["result_file"])
-            worker = observed_identity(batch, number)
             attempts.append({
                 "id": packet["assignment"], "round": current, "packet": packet,
                 "worker": worker, "result": result,
@@ -286,12 +294,12 @@ def require_phase_identity(phase, assignment, saved, snapshot, kind):
 
 
 def require_language_continuity(previous, phase, delta):
-    old = assignments.language_inventory(previous["request"])
     current = assignments.language_inventory(phase["request"])
     changed = {item["file"] for item in delta}
-    for name in current.keys() & old.keys() - changed:
-        manifest.require(current[name]["languages"] == old[name]["languages"],
+    for name in current.keys() & previous.keys() - changed:
+        manifest.require(current[name]["languages"] == previous[name]["languages"],
                          "Unchanged language applicability cannot be relabeled: " + name)
+    return {**{name: record for name, record in previous.items() if name not in changed}, **current}
 
 
 def checked_correction(context, record, cycle):
@@ -313,7 +321,7 @@ def checked_correction(context, record, cycle):
     validator = next(item for item in handoff["other_workers"] if item["role"] == "validator")
     jobs.require_collected_worker(state, assignment, validator)
     require_passes(cycle["review"], handoff)
-    require_language_continuity(context["previous"], phase, delta)
+    context["language_inventory"] = require_language_continuity(context["language_inventory"], phase, delta)
     workers = observed_workers(handoff)
     manifest.require(not context["workers"].intersection(workers),
                      "Focused correction reused an earlier worker context")
@@ -340,7 +348,8 @@ def focused_coverage(state, assignment, report, data):
     manifest.require(isinstance(records, list) and len(records) == len(loop["cycles"]),
                      "Provide every ordered correction plan and handoff from the completed loop")
     context = {"state": state, "assignment": assignment, "saved": saved, "baseline": baseline,
-               "previous": baseline, "report": current, "workers": set(observed_workers(handoff))}
+               "previous": baseline, "language_inventory": assignments.language_inventory(baseline["request"]),
+               "report": current, "workers": set(observed_workers(handoff))}
     endpoint = loop["snapshot"]
     corrections, files, phases = [], set(baseline["request"]["files"]), {baseline["phase_id"]}
     for record, cycle in zip(records, loop["cycles"]):

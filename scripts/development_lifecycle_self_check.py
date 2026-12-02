@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -158,6 +159,129 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         self.assertEqual(saved["manifest"], fixture.plan)
         self.assertEqual(saved["approval"], development.plan.digest(development.plan.encode(fixture.plan)))
 
+    def add_independent_pr(self):
+        fixture = self.fixture
+        fixture.plan["prs"].append({
+            **copy.deepcopy(fixture.plan["prs"][0]), "id": "second", "branch": "second",
+            "worktree": ".worktrees/second"})
+        fixture.plan["tasks"].append({
+            **copy.deepcopy(fixture.plan["tasks"][0]), "id": "second", "pr": "second"})
+
+    def test_new_nonstack_dependencies_are_rejected_before_run_creation(self):
+        fixture = self.fixture
+        self.add_independent_pr()
+        fixture.plan["prs"][1]["dependencies"] = ["first"]
+        fixture.path.write_bytes(development.plan.encode(fixture.plan))
+        validated = fixture.cli("validate", fixture.path)
+        approval = validated["identity"]
+        self.assertIn("predecessor", fixture.cli(
+            "init", fixture.path, "--approved", approval, "--root", fixture.root,
+            "--store", fixture.store, ok=False))
+        self.assertFalse(fixture.store.exists())
+        self.assertEqual(development.plan.digest(fixture.path.read_bytes()), approval)
+        self.assertEqual(fixture.cli("validate", fixture.path)["identity"], approval)
+
+    def test_retained_nonstack_dependency_can_report_and_continue_an_independent_pr(self):
+        fixture = self.fixture
+        self.add_independent_pr()
+        fixture.plan["prs"][1]["dependencies"] = ["first"]
+        fixture.plan["prs"].append({
+            **copy.deepcopy(fixture.plan["prs"][0]), "id": "third", "branch": "third",
+            "worktree": ".worktrees/third"})
+        fixture.plan["tasks"].append({
+            **copy.deepcopy(fixture.plan["tasks"][0]), "id": "third", "pr": "third"})
+        with patch.object(development.plan, "require_stacked_dependencies"):
+            fixture.init()
+        fixture.preflight()
+        first = fixture.prepare()
+        fixture.next()
+        (first / "app.txt").write_text("parent\n")
+        fixture.finish({"verification": self.verification(first)})
+        fixture.execute_fixture(fixture.next())
+        fixture.execute_fixture(fixture.next())
+        parent = development.load(fixture.store)["prs"]["first"]["published"]["commit"]
+        third = fixture.prepare()
+        fixture.next()
+        (third / "app.txt").write_text("independent\n")
+        fixture.finish({"verification": self.verification(third)})
+        fixture.execute_fixture(fixture.next())
+        fixture.execute_fixture(fixture.next())
+        assignment = fixture.next()
+        self.assertEqual((assignment["pr"], assignment["role"]), ("second", "prepare"))
+        second = Path(assignment["root"])
+        fixture.git("worktree", "add", "-b", "second", str(second), parent)
+        fixture.finish({"base": parent, "dependency_heads": {"first": parent}})
+        fixture.next()
+        (second / "app.txt").write_text("child\n")
+        fixture.finish({"verification": self.verification(second)})
+        fixture.execute_fixture(fixture.next())
+        fixture.execute_fixture(fixture.next())
+        approved = (fixture.store / "MANIFEST.json").read_bytes()
+        assignment = fixture.next()
+        self.assertEqual((assignment["pr"], assignment["role"]), ("first", "review"))
+        (first / "app.txt").write_text("parent correction\n")
+        self.accept_review(assignment)
+        fixture.execute_fixture(fixture.next())
+        fixture.execute_fixture(fixture.next())
+        self.verify_published()
+        fixture.execute_fixture(fixture.next())
+        self.assertNotEqual(development.load(fixture.store)["prs"]["first"]["published"]["commit"], parent)
+        independent = fixture.next()
+        self.assertEqual((independent["pr"], independent["role"]), ("third", "review"))
+        self.accept_review(independent)
+        fixture.execute_fixture(fixture.next())
+        fixture.execute_fixture(fixture.next())
+        self.verify_published()
+        fixture.execute_fixture(fixture.next())
+        self.assertEqual(fixture.next()["role"], "draft-status")
+        self.assertIn("predecessor", fixture.state["prs"]["second"]["incomplete"]["reason"])
+        published = development.load(fixture.store)["prs"]["second"]["published"]
+        fixture.finish({"commit": published["commit"], "url": published["url"], "state": "draft",
+                        "evidence": "Status-only report for retained nonstack dependency"})
+        self.assertIsNone(fixture.next())
+        self.assertEqual(fixture.state["outcome"], "incomplete")
+        self.assertEqual((fixture.store / "MANIFEST.json").read_bytes(), approved)
+        self.assertEqual(development.load(fixture.store)["attempts"]["third:review:pr"], 1)
+
+    def test_retired_task_commit_preserves_effect_and_allows_independent_work(self):
+        self.add_independent_pr()
+        root = self.start()
+        fixture = self.fixture
+        fixture.finish({"verification": self.verification(root)})
+        batch = self.start_handoff("commit")
+        before = development.load(fixture.store)
+        fixture.git("add", "app.txt", root=root)
+        fixture.git("commit", "-qm", "Completed task before lost response", root=root)
+        committed = fixture.git("rev-parse", "HEAD", root=root)
+        fixture.retire_fixture()
+        assignment = fixture.next()
+        self.assertEqual((assignment["pr"], assignment["role"]), ("second", "prepare"))
+        saved = development.load(fixture.store)
+        self.assertIn("incomplete", saved["prs"]["first"])
+        self.assertEqual(saved["prs"]["first"]["verified"], before["prs"]["first"]["verified"])
+        self.assertIsNone(saved["prs"]["first"].get("published"))
+        self.assertIsNone(saved["prs"]["first"]["accepted"])
+        self.assertEqual(saved["attempts"]["first:commit:change"], 1)
+        self.assertEqual(saved["approval"], before["approval"])
+        self.assertEqual(saved["history"][-2]["outcome"], "retired")
+        self.assertEqual(saved["handoffs"][batch["batch"]]["started"],
+                         before["handoffs"][batch["batch"]]["started"])
+        self.assertEqual(fixture.git("rev-parse", "HEAD", root=root), committed)
+        fixture.finish({}, outcome="waiting")
+        self.assertIsNone(fixture.next())
+        self.assertEqual(fixture.state["outcome"], "incomplete")
+
+    def test_retired_task_commit_without_effect_keeps_counted_retry(self):
+        root = self.start()
+        fixture = self.fixture
+        fixture.finish({"verification": self.verification(root)})
+        self.start_handoff("commit")
+        fixture.retire_fixture()
+        retry = fixture.next()
+        self.assertEqual((retry["role"], retry["attempt"]), ("commit", 2))
+        fixture.execute_fixture(retry)
+        self.assertEqual(fixture.next()["role"], "draft")
+
     def test_child_delivery_precedes_parent_review(self):
         fixture = self.fixture
         fixture.init()
@@ -260,17 +384,87 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         self.assertEqual(saved["prs"]["first"]["delivery_verification"]["commit"], commit)
         self.assertEqual(fixture.next()["role"], "ready")
 
-    def test_rebase_recovery_requires_republication_and_fresh_checks(self):
+    def rebased_publication(self, *, retry_checks=False):
+        self.local_publication_fixture()
         root = self.reviewed_publication()
         fixture = self.fixture
+        if retry_checks:
+            fixture.finish({}, outcome="blocked")
+            fixture.mutate("resume", "--reason", "Retry failed final check within its allowance")
         self.verify_published()
+        before = development.load(fixture.store)
+        old_head = before["prs"]["first"]["published"]["commit"]
+        fixture.git("push", "origin", f"{old_head}:refs/heads/fixture-feature")
+        new_base = fixture.advance_rebase_target(root)
+        fixture.git("push", "origin", "main")
+        with self.assertRaises(subprocess.CalledProcessError):
+            fixture.git("push", "origin", "HEAD:refs/heads/fixture-feature", root=root)
+        self.assertEqual(fixture.git("ls-remote", "origin", "refs/heads/fixture-feature").split()[0], old_head)
+        external_publication = {"branch": "fixture-feature", "expected": old_head,
+                                "commit": fixture.git("rev-parse", "HEAD", root=root)}
+        fixture.git("push", "origin", f"--force-with-lease=refs/heads/fixture-feature:{old_head}",
+                    f"{external_publication['commit']}:refs/heads/fixture-feature", root=root)
+        return root, before, new_base, external_publication
+
+    def test_rebase_recovery_requires_republication_and_fresh_checks(self):
+        fixture = self.fixture
+        fixture.plan["permissions"]["restack_owned_branches"] = False
+        config = fixture.root / ".claude/ioncache-ai-tools.local.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps({"features": {"autonomous-development-stack-refresh": False}}))
+        root, before, new_base, external_publication = self.rebased_publication()
+        review = before["prs"]["first"]["review"]
+        ledger = Path(review["ledger"])
+        original_ledger = ledger.read_bytes()
+        fixture.mutate("rebase-review", "--pr", "first", "--new-base", new_base,
+                       "--reason", "Separately authorized exact-lease publication already completed")
         saved = development.load(fixture.store)
-        settings = development.feature_settings({"cwd": str(root)})
-        position = development.rebase_delivery_position(saved, "first", "a" * 40, settings)
-        self.assertEqual(development.sequence(saved, "first")[position], ("publish", None))
-        current = saved["prs"]["first"]["published"]["commit"]
-        self.assertEqual(development.rebase_delivery_position(saved, "first", current, settings),
-                         saved["prs"]["first"]["position"])
+        current = external_publication["commit"]
+        self.assertEqual(saved["prs"]["first"]["review"], review)
+        self.assertEqual(saved["attempts"], before["attempts"])
+        self.assertEqual(saved["prs"]["first"]["review_rebases"][-1]["delivery_refresh"], ["publish", "verify"])
+        with self.assertRaisesRegex(ValueError, "Complete verification"):
+            development.require_assignment_evidence(saved, {"pr": "first", "role": "ready", "root": str(root)})
+        assignment = fixture.next()
+        self.assertEqual((assignment["role"], assignment["attempt"]), ("publish", 2))
+        self.publish(assignment)
+        self.prepare_verification()
+        self.assertEqual(fixture.state["assignment"]["attempt"], 2)
+        self.assertIn("snapshot", fixture.finish({
+            "commit": current, "verification": before["prs"]["first"]["delivery_verification"]["checks"]},
+            ok=False))
+        self.verify_published()
+        self.publish(fixture.next())
+        self.assertIsNone(fixture.next())
+        saved = development.load(fixture.store)
+        self.assertEqual(saved["outcome"], "completed")
+        self.assertEqual(saved["prs"]["first"]["published"]["commit"], current)
+        self.assertEqual(saved["prs"]["first"]["delivery_verification"]["commit"], current)
+        self.assertEqual(saved["attempts"]["first:review:pr"], before["attempts"]["first:review:pr"])
+        self.assertEqual(ledger.read_bytes(), original_ledger)
+        self.assertEqual(fixture.git("ls-remote", "origin", "refs/heads/fixture-feature").split()[0], current)
+        self.assertEqual(fixture.git("ls-remote", "origin", "refs/heads/main").split()[0], new_base)
+
+    def assert_rebase_capacity_preserved(self, expected, *, retry_checks=False):
+        fixture = self.fixture
+        _, before, new_base, _ = self.rebased_publication(retry_checks=retry_checks)
+        original = (fixture.store / "RUN.json").read_bytes()
+        self.assertIn(expected, fixture.mutate(
+            "rebase-review", "--pr", "first", "--new-base", new_base,
+            "--reason", "Insufficient retained delivery allowance", ok=False))
+        self.assertEqual((fixture.store / "RUN.json").read_bytes(), original)
+        self.assertEqual(development.load(fixture.store)["attempts"], before["attempts"])
+
+    def test_rebase_recovery_preserves_state_without_publication_attempts(self):
+        self.fixture.plan["limits"]["attempts"] = 1
+        self.assert_rebase_capacity_preserved("No attempts remain for first:publish:pr")
+
+    def test_rebase_recovery_preserves_state_without_verification_attempts(self):
+        self.assert_rebase_capacity_preserved("No attempts remain for first:verify:pr", retry_checks=True)
+
+    def test_rebase_recovery_preserves_state_without_delivery_capacity(self):
+        self.fixture.plan["limits"]["assignments"] = 10
+        self.assert_rebase_capacity_preserved("Not enough assignment allowance")
 
     def test_failed_reporting_does_not_spend_another_review(self):
         self.fixture.plan["limits"]["attempts"] = 1
@@ -442,6 +636,45 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         self.assertIsNotNone(fixture.state["prs"]["first"]["published"])
         self.assertIsNone(development.load(fixture.store)["prs"]["first"]["accepted"])
 
+    def generated_private_commit_failure(self, provider):
+        fixture = self.fixture
+        self.local_publication_fixture()
+        fixture.plan["configuration"]["execution"]["provider"] = provider
+        fixture.plan["limits"]["attempts"] = 1
+        root = self.published_first()
+        published = copy.deepcopy(development.load(fixture.store)["prs"]["first"]["published"])
+        fixture.git("push", "origin", "HEAD:refs/heads/fixture-feature", root=root)
+        assignment = fixture.next()
+        (root / "app.txt").write_text("accepted but unpublished correction\n")
+        self.accept_review(assignment)
+        fixture.execute_fixture(fixture.next())
+        private_head = fixture.git("rev-parse", "HEAD", root=root)
+        self.assertNotEqual(private_head, published["commit"])
+        self.assertEqual(fixture.next()["role"], "publish")
+        fixture.finish({}, outcome="blocked")
+        original_git = fixture.git
+
+        def without_publication(*args, **kwargs):
+            self.assertNotIn("push", args, "Status-only reporting attempted publication")
+            return original_git(*args, **kwargs)
+
+        with patch.object(fixture, "git", side_effect=without_publication):
+            self.assertEqual(fixture.workflow("lifecycle"), ["draft-status"], fixture.state["reason"])
+        saved = development.load(fixture.store)
+        self.assertEqual(saved["outcome"], "incomplete")
+        self.assertEqual(saved["prs"]["first"]["published"], published)
+        self.assertEqual(fixture.git("rev-parse", "HEAD", root=root), private_head)
+        self.assertEqual(fixture.git("ls-remote", "origin", "refs/heads/fixture-feature").split()[0],
+                         published["commit"])
+        self.assertEqual(saved["history"][-1]["report"]["data"]["commit"], published["commit"])
+        self.assertNotIn("ready", [item["role"] for item in saved["history"]])
+
+    def test_claude_generated_status_preserves_unpublished_commit(self):
+        self.generated_private_commit_failure("claude-workflows")
+
+    def test_copilot_generated_status_preserves_unpublished_commit(self):
+        self.generated_private_commit_failure("copilot-workflows")
+
     def test_claude_generated_delivery_preserves_draft_after_review_failure(self):
         self.generated_delivery_failure("claude-workflows")
 
@@ -558,7 +791,7 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         self.verify_published()
         self.publish(fixture.next())
 
-    def prepare_verification(self):
+    def start_handoff(self, role):
         fixture = self.fixture
         native = (fixture.copilot_handoff if fixture.plan["configuration"]["execution"]["provider"] ==
                   "copilot-workflows" else fixture.handoff)
@@ -566,7 +799,11 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         native("claim", "--batch", batch["batch"])
         fixture.handoff("start", "--batch", batch["batch"], "--job", 1)
         fixture.state = fixture.cli("status", fixture.store)
-        self.assertEqual(fixture.state["assignment"]["role"], "verify")
+        self.assertEqual(fixture.state["assignment"]["role"], role)
+        return batch
+
+    def prepare_verification(self):
+        self.start_handoff("verify")
 
     def verify_published(self):
         fixture = self.fixture
@@ -593,6 +830,71 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
             assessment="Observed exit zero matches each fixture's approved Exit zero expectation")
         self.assertEqual(result["outcome"], "complete")
         fixture.finish(result["data"])
+
+    def abandoned_refresh(self, *, lost_push=False):
+        fixture = self.fixture
+        fixture.plan["permissions"]["restack_owned_branches"] = True
+        fixture.plan["limits"]["assignments"] = 40
+        fixture.plan["prs"][0]["checks"] = [{
+            **fixtures.CHECK, "command": "python3 -c 'import os; assert not os.environ.get(\"FAIL_REFRESH\")'"}]
+        self.finish_parent()
+        batch = self.start_handoff("refresh")
+        before = development.load(fixture.store)
+        active = before["active"]
+        root = Path(active["root"])
+        original = active["dependency_refresh"]["published"]["commit"]
+        settings = development.feature_settings({"cwd": str(root)})
+        if lost_push:
+            development.operations.execute_refresh(before, active, settings)
+            operation = development.operations.git_operation
+
+            def lost_reply(checkout, *args):
+                result = operation(checkout, *args)
+                if "push" in args:
+                    raise ValueError("Lost successful publication response")
+                return result
+
+            with patch.object(development.operations, "git_operation", side_effect=lost_reply):
+                with self.assertRaisesRegex(ValueError, "Lost successful publication"):
+                    development.operations.execute_refresh(
+                        before, active, settings, publish=True, assessment="Approved expectations passed")
+            fixture.retire_fixture()
+        else:
+            with patch.dict(os.environ, {"FAIL_REFRESH": "1"}):
+                with self.assertRaisesRegex(ValueError, "Refresh checks failed"):
+                    development.operations.execute_refresh(before, active, settings)
+            fixture.report({}, outcome="blocked")
+            fixture.handoff("finish", "--batch", batch["batch"], "--job", 1)
+            fixture.handoff("collect", "--batch", batch["batch"])
+            fixture.state = fixture.cli("status", fixture.store)
+            fixture.mutate("resume", "--reason", "Retain the failed operation without repeating its effects")
+        retained = fixture.git("rev-parse", "HEAD", root=root)
+        self.assertNotEqual(retained, original)
+        journal = fixture.store / "operations" / active["id"] / "refresh.json"
+        original_journal = journal.read_bytes()
+        self.assertEqual(fixture.git("rev-parse", active["dependency_refresh"]["backup_ref"], root=root), original)
+        with patch.object(development.operations, "execute_refresh",
+                          side_effect=AssertionError("Retired operation must not be replayed")):
+            assignment = fixture.next()
+        self.assertEqual((assignment["pr"], assignment["role"]), ("second", "draft-status"))
+        saved = development.load(fixture.store)
+        self.assertEqual(saved["attempts"][active["key"]], 1)
+        self.assertEqual(saved["history"][-2]["dependency_refresh"], active["dependency_refresh"])
+        self.assertEqual(saved["prs"]["second"]["published"], before["prs"]["second"]["published"])
+        self.assertIsNone(saved["prs"]["second"]["accepted"])
+        self.assertEqual(journal.read_bytes(), original_journal)
+        self.assertEqual(fixture.git("rev-parse", "HEAD", root=root), retained)
+        self.assertEqual(fixture.git("ls-remote", "origin", "refs/heads/second").split()[0],
+                         retained if lost_push else original)
+        fixture.finish({"commit": original, "url": before["prs"]["second"]["url"], "state": "draft",
+                        "evidence": "Status only; retained original publication and abandoned refresh journal"})
+        self.assertEqual((fixture.next()["pr"], fixture.state["assignment"]["role"]), ("third", "refresh"))
+
+    def test_refresh_check_failure_collection_reaches_status_without_replay(self):
+        self.abandoned_refresh()
+
+    def test_refresh_lost_push_retirement_reaches_status_without_replay(self):
+        self.abandoned_refresh(lost_push=True)
 
     def test_parent_correction_refreshes_published_descendants_without_merges(self):
         fixture = self.fixture

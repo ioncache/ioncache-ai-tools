@@ -88,7 +88,9 @@ Git commands and the Node workflow also remain real in other tests; the marker
 selects boundary contracts, not every test which happens to start a process.
 
 Build new scenarios with shared immutable starting fixtures and private copies.
-The two largest suites copy a committed Git seed into each test's directory.
+The development and review-ledger suites copy a committed Git seed into each
+test's directory. Nested lifecycle and operations scenarios share those seeds
+and representative executors through the same pytest fixtures.
 Do not copy persisted run state with absolute roots, worktree paths or content
 digests unchanged. Non-process development scenarios pin a small representative
 executor; executor-resource and native-launch tests pin the complete source.
