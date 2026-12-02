@@ -162,7 +162,8 @@ async function persistedScenario(fixture) {
       }
       report.requests ||= []
     } else if (options.label === 'reviewer') {
-      const handoff = JSON.parse(fs.readFileSync(review.handoff, 'utf8'))
+      const retained = review || JSON.parse(fs.readFileSync(path.join(fixture.store, 'reports/workflow-review.json'), 'utf8'))
+      const handoff = JSON.parse(fs.readFileSync(retained.handoff, 'utf8'))
       const packet = JSON.parse(prompt.slice(prompt.indexOf('\nFrozen packet: ') + '\nFrozen packet: '.length))
       const attempt = handoff.attempts.find(item => item.packet.identity === packet.identity)
       assert.deepEqual(packet, attempt.packet)

@@ -3481,44 +3481,60 @@ class DevelopmentRunTests(unittest.TestCase):
         job = self.claim_handoff(batch)[0]
         return root, batch, Path(job["result_file"])
 
-    def submit_fixture(self, batch, number, candidate):
+    def submit_fixture(self, batch, number, candidate, *, ok=True):
         path = self.store / f"candidate-{batch['batch']}-{number}.json"
         path.write_bytes(manifest.encode(candidate))
-        self.handoff("submit", "--batch", batch["batch"], "--job", number, "--candidate", path)
+        return self.handoff("submit", "--batch", batch["batch"], "--job", number, "--candidate", path, ok=ok)
 
     def collect_review_stage(self, owner, requests, results, *, check_envelope=False):
         self.submit_fixture(owner, 1, {"outcome": "dispatch", "requests": requests, "result_file": ""})
         self.handoff("collect", "--batch", owner["batch"])
-        batch = self.handoff("prepare")
-        jobs = self.claim_handoff(batch)
-        self.assertEqual(len(jobs), len(requests))
-        for number, job in enumerate(jobs, 1):
-            candidate = results[job["result_file"]]
-            if check_envelope and number == 1:
-                self.assertIn("meaningful nonempty text", job["prompt"])
-                self.assertIn("owner binds them with bind-assessment", job["prompt"])
-                self.assertIn("assessments is []", job["prompt"])
-                path = self.store / "invalid-adjudicator.json"
-                before = (self.store / "RUN.json").read_bytes()
-                for field, value, error in (
-                    ("outcome", None, "Leaf report requires"),
-                    ("summary", None, "Adjudicator summary"),
-                    ("summary", " \n", "Adjudicator summary"),
-                ):
-                    malformed = {**candidate, field: value}
-                    path.write_bytes(manifest.encode(malformed))
-                    rejected = self.handoff("check-report", "--batch", batch["batch"], "--job", number,
-                                            "--candidate", path, ok=False)
-                    self.assertIn(error, rejected["error"])
-                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
-            self.submit_fixture(batch, number, candidate)
-        self.handoff("collect", "--batch", batch["batch"])
-        saved = development.load(self.store)["handoffs"][batch["batch"]]
-        retained = [handoffs.jobs.retained_report(saved, number) for number in range(1, len(jobs) + 1)]
-        self.assertEqual(retained, [results[job["result_file"]] for job in jobs])
+        retained = self.collect_pending_review_results(results, check_envelope=check_envelope)
+        self.assertEqual(retained, [results[job["result_file"]] for job in requests])
         owner = self.handoff("prepare")
         self.assertEqual(self.claim_handoff(owner)[0]["role"], "review-owner")
         return owner, retained
+
+    def collect_pending_review_results(self, results, *, check_envelope=False):
+        retained, observed = [], set()
+        while development.load(self.store)["active"].get("pending_requests"):
+            batch = self.handoff("prepare")
+            jobs = self.claim_handoff(batch)
+            self.assertTrue(jobs)
+            for number, job in enumerate(jobs, 1):
+                path = job["result_file"]
+                self.assertNotIn(path, observed)
+                observed.add(path)
+                candidate = results[path]
+                if check_envelope and number == 1:
+                    self.check_adjudicator_envelope(batch, job, candidate)
+                if isinstance(candidate, bytes):
+                    Path(path).write_bytes(candidate)
+                    self.handoff("finish", "--batch", batch["batch"], "--job", number)
+                else:
+                    self.submit_fixture(batch, number, candidate)
+            self.handoff("collect", "--batch", batch["batch"])
+            saved = development.load(self.store)["handoffs"][batch["batch"]]
+            retained.extend(handoffs.jobs.retained_report(saved, number)
+                            for number in range(1, len(jobs) + 1))
+        return retained
+
+    def check_adjudicator_envelope(self, batch, job, candidate):
+        self.assertIn("meaningful nonempty text", job["prompt"])
+        self.assertIn("owner binds them with bind-assessment", job["prompt"])
+        self.assertIn("assessments is []", job["prompt"])
+        path = self.store / "invalid-adjudicator.json"
+        before = (self.store / "RUN.json").read_bytes()
+        for field, value, error in (
+            ("outcome", None, "Leaf report requires"),
+            ("summary", None, "Adjudicator summary"),
+            ("summary", " \n", "Adjudicator summary"),
+        ):
+            path.write_bytes(manifest.encode({**candidate, field: value}))
+            rejected = self.handoff("check-report", "--batch", batch["batch"], "--job", 1,
+                                    "--candidate", path, ok=False)
+            self.assertIn(error, rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
 
     def recover_generated_gap(self, owner, phase, handoff, adjudication, scratch):
         parent = handoff["attempts"][0]
@@ -3719,10 +3735,10 @@ class DevelopmentRunTests(unittest.TestCase):
         forged["merge"] = review_assembly.assemble(inputs, judgment)["merge"]
         self.assertTrue(assignments.check(phase, handoff, forged)["structurally_complete"])
         Path(data["adjudication"]).write_bytes(manifest.encode(forged))
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("collected merge judgment", rejected["error"])
         Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
         self.handoff("collect", "--batch", owner["batch"])
         saved = development.load(self.store)
         coverage = saved["prs"]["first"]["review"]["coverage"]
@@ -3740,8 +3756,7 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_final_acceptance_rejects_amended_clean_assessment_even_when_merge_is_collected(self):
         owner, data, _, adjudication = self.generated_review_fixture(amend_assessment=True)
         self.assertEqual(adjudication["reports"][0]["assessments"], [])
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("collected report assessment", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
 
@@ -3869,18 +3884,17 @@ class DevelopmentRunTests(unittest.TestCase):
         owner, data, phase, adjudication = self.generated_review_fixture()
         before = development.load(self.store)
         missing = {key: value for key, value in data.items() if key != "adjudication"}
-        self.submit_fixture(owner, 1, self.owner_completion(missing))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(missing), ok=False)
         self.assertIn("Incremental adjudication is unfinished", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
         stale = copy.deepcopy(adjudication)
         stale["reports"][0]["result_identity"] = "stale-original-report"
         Path(data["adjudication"]).write_bytes(manifest.encode(stale))
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("Stale report assessment", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
         Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
         self.handoff("collect", "--batch", owner["batch"])
         saved = development.load(self.store)
         self.assertEqual(saved["attempts"], before["attempts"])
@@ -3935,11 +3949,7 @@ class DevelopmentRunTests(unittest.TestCase):
         owner_path.write_bytes(manifest.encode({"outcome": "dispatch", "result_file": "", "requests": requests}))
         self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         self.handoff("collect", "--batch", batch["batch"])
-        leaves = self.handoff("prepare")
-        for number, job in enumerate(self.claim_handoff(leaves), 1):
-            Path(job["result_file"]).write_bytes(results[job["result_file"]])
-            self.handoff("finish", "--batch", leaves["batch"], "--job", number)
-        self.handoff("collect", "--batch", leaves["batch"])
+        self.collect_pending_review_results(results)
         owner = self.handoff("prepare")
         path = Path(self.claim_handoff(owner)[0]["result_file"])
         path.write_bytes(manifest.encode({
@@ -4225,6 +4235,8 @@ class DevelopmentRunTests(unittest.TestCase):
         archive = self.store / "handoffs" / leaves["batch"] / f"{number}-{receipt['sha256']}.json"
         self.assertEqual(archive.read_bytes(), completed.read_bytes())
         self.assertNotEqual(archive.read_bytes(), original.read_bytes())
+        self.collect_pending_review_results(results)
+        saved = development.load(self.store)
         folder = Path(job["result_file"]).parent
         data = {"plan": str(folder / "phase.json"), "handoff": str(folder / "handoff.json")}
         handoff = json.loads(Path(data["handoff"]).read_bytes())
@@ -4308,13 +4320,15 @@ class DevelopmentRunTests(unittest.TestCase):
         leaves = self.handoff("prepare")
         self.assertNotEqual(leaves["batch"], first["batch"])
         jobs = self.claim_handoff(leaves)
-        self.assertEqual(len(jobs), len(requests))
+        self.assertEqual([job["result_file"] for job in jobs],
+                         [job["result_file"] for job in requests[:len(jobs)]])
         denied = self.handoff("release", "--batch", leaves["batch"], "--evidence", "Started", ok=False)
         self.assertIn("A worker started this batch", denied["error"])
         for number, job in enumerate(jobs, 1):
             Path(job["result_file"]).write_bytes(results[job["result_file"]])
             self.handoff("finish", "--batch", leaves["batch"], "--job", number)
         self.handoff("collect", "--batch", leaves["batch"])
+        self.collect_pending_review_results(results)
         owner = self.handoff("prepare")
         self.assertEqual(development.load(self.store)["handoffs"][owner["batch"]]["spec"]["jobs"][0]["role"],
                          "review-owner")
@@ -5579,6 +5593,8 @@ class DevelopmentRunTests(unittest.TestCase):
         self.workflow("review-throw")
         before = development.load(self.store)
         spent = before["active"]["review_dispatch"]
+        unstarted = {path for path, reservation in spent["reservations"].items()
+                     if not reservation["started"]}
         self.assertGreater(spent["calls"], 1)
         original = Path(json.loads((self.store / "reports/workflow-review.json").read_bytes())["ledger"])
         evidence = development.review.stored_files(original.parent)
@@ -5595,14 +5611,16 @@ class DevelopmentRunTests(unittest.TestCase):
                      "--candidate", previous["spec"]["jobs"][0]["result_file"], ok=False)
         roles = self.workflow("review-recovered")
         self.assertIn("review-owner", roles)
-        self.assertNotIn("reviewer", roles)
+        self.assertEqual(roles.count("reviewer"), len(unstarted))
         self.assertIn("commit", roles)
         saved = development.load(self.store)
         reviewed = next(item for item in saved["history"] if item["id"] == before["active"]["id"])
         self.assertEqual(reviewed["outcome"], "complete")
         self.assertEqual(reviewed["attempt"], before["active"]["attempt"])
-        self.assertEqual(reviewed["review_dispatch"]["calls"], spent["calls"] + 1)
-        self.assertEqual(reviewed["review_dispatch"]["reservations"], spent["reservations"])
+        self.assertEqual(reviewed["review_dispatch"]["calls"], spent["calls"] + 1 + bool(unstarted))
+        self.assertEqual(reviewed["review_dispatch"]["reservations"], {
+            path: {**reservation, "started": True} if path in unstarted else reservation
+            for path, reservation in spent["reservations"].items()})
         self.assertFalse(reviewed["review_resume_ready"])
         self.assertEqual(reviewed["report"]["data"]["ledger"], str(recovered))
         self.assertEqual(saved["attempts"][reviewed["key"]], before["attempts"][reviewed["key"]])
@@ -8348,6 +8366,15 @@ def workflow_review_fixture(fixture):
                 if job["role"] == "reviewer":
                     worker.handoff("finish", "--batch", batch["id"], "--job", number)
     handoff = json.loads(Path(data["handoff"]).read_bytes())
+    missing = [attempt["packet"] for attempt in handoff["attempts"]
+               if not Path(attempt["packet"]["result_file"]).exists()]
+    if missing:
+        reservations = development.load(worker.store)["active"]["review_dispatch"]["reservations"]
+        for packet in missing:
+            worker.assertFalse(reservations[packet["result_file"]]["started"])
+        return {"outcome": "dispatch", "result_file": "", "requests": [
+            {"role": "reviewer", "prompt": "", "result_file": packet["result_file"], "packet": packet}
+            for packet in missing]}
     for attempt in handoff["attempts"]:
         attempt["result"] = json.loads(Path(attempt["packet"]["result_file"]).read_bytes())
     Path(data["handoff"]).write_bytes(manifest.encode(handoff))
