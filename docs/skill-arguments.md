@@ -86,10 +86,17 @@ Accepts the following context in plain language, not as named flags.
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| PR and review context | Current request; establish the PR and comparison base before drafting | Identify the PR and any related PRs needed to understand the findings. |
+| PR and review context | Current request; reuse established context | Identify the PR or thread. Resolve the comparison base and related PRs only when a claim or anchor needs them. |
 | Findings or existing comments | Current request | Supply findings to verify, or identify comments to revise or reply to. Supplying findings does not start an unsolicited full review. |
 | Requested action | No implied permission to publish | Ask to draft, edit, add comments to a review, publish, or reply. Drafting or editing alone does not authorize posting. A request to reply to an existing published comment does, unless you request a local draft. |
-| Correction-round limit | Three rounds per comment | State a different finite limit in plain language for the independent correctness and clarity checks. Reaching the limit does not make an unverified comment ready to post. |
+| Correction-round limit | Three rounds per comment when independent checks are needed | State a different finite limit in plain language. Revisions and replacement readers do not reset it; reaching the limit does not make an unverified comment ready to post. |
+
+Replies using already-verified claims and wording-only revisions get an author
+evidence and clarity check without mandatory subagents. New review comments and
+new or materially changed claims retain separate correctness and clarity readers,
+with focused source reads and finite read or tool-call allowances. Recheck only
+affected claims and unresolved reader findings; a short comment is not an
+exemption from verification.
 
 Adding comments to a review normally uses a pending review. Explicit requests
 for direct publication are honored, but the skill never submits the review.

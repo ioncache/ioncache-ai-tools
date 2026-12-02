@@ -103,16 +103,16 @@ never cite line references into other files.
 
 ## Process
 
-1. Establish the PR, base, context-only sibling PRs, and carry-over claims.
+1. Establish the requested action and relevant PR or thread. Reuse established
+   context; resolve the base or sibling PRs only when a claim or anchor needs it.
    If asked to perform an automated review, use `review-code` and finish it
    before posting. If the human supplies findings, verify those without
    starting an unsolicited review. Keep PR-specific details out of this skill.
 2. Verify candidates against code and sources; reviewer conclusions are leads,
    not evidence. Keep unresolved concerns in separate notes with the missing
    evidence, not among ready comments.
-3. Draft in a session-scratchpad Markdown file. Run the readiness check and
-   address the independent readers' findings before presenting the file with
-   its full path.
+3. Draft in a session-scratchpad Markdown file. Follow the readiness check below,
+   using independent readers only when required, before presenting its full path.
    Never post an unpresented draft or re-render the comment list in the terminal.
 4. Apply requested edits; the request authorises them, including systemic
    feedback across the file. Report which comments changed. Answer questions
@@ -153,10 +153,12 @@ and no stated branch-specific test policy. Check that policy first.
 
 ## Verify fully, explain briefly
 
-Trace intervening callers, transformations, validation, and error handling.
+For claims needing verification, read the relevant functions and tests, then
+trace intervening callers, transformations, validation, and error handling.
+Expand reads when a dependency requires it, not to complete whole files.
 A shared helper or indirect call alone proves nothing; do not assume inputs
-arrive unchanged or errors escape their callers. This is verification work,
-not a checklist of things to include in the comment.
+arrive unchanged or errors escape their callers. Reuse applicable evidence for
+unchanged claims rather than repeating the trace after a wording edit.
 
 Keep the connection to the anchored change clear. Include a non-obvious trigger
 or intermediate step when leaving it out would make the finding confusing or
@@ -205,10 +207,13 @@ Do not renumber remaining comments after removal.
 
 ## Citing third-party documentation
 
-Verify current sources, not memory or reviewer summaries. Identify the version
-actually used, including client overrides; check names/shapes against installed
-types or versioned schemas. Prefer pinned-version evidence; newer-only removals
-or deprecations are not findings for the pinned version.
+Use applicable verified documentation; reuse it when the claim and version
+still match. A summary establishes only its stated details, not unstated
+behaviour or proof that documentation is silent. A reviewer's verdict alone is
+not evidence. Identify the version actually used, including client overrides;
+check names/shapes against installed types or versioned schemas. Prefer
+pinned-version evidence; newer-only removals or deprecations are not findings
+for the pinned version.
 
 Read and link human-facing pages, not alternate Markdown or filtered views.
 Use supported version-specific URLs, never invented parameters; if unavailable,
@@ -217,7 +222,7 @@ IDs. For unanchored fields, link the containing section and name the field.
 Include a link when it helps the author verify or act on the point, not as a
 mandatory appendix. Do not paste documentation into every comment. Quote only
 when the exact wording matters, keep it short, and preserve it verbatim.
-Unreachable evidence stays unverified, not ready to post.
+Missing required evidence stays unverified, not ready to post.
 
 ## GitHub suggestion blocks
 
@@ -229,50 +234,70 @@ PR-head diff; verify the whole range is inside a hunk and replacement syntax is 
 
 ## Readiness check
 
-Before presentation and posting, use separate fresh-context subagents for
-correctness and comprehensibility. The author's reread does not count as either
-check. Give each worker only its single-purpose instructions below; workers
-must ignore ambient review guidance, not load other skills or generic review
-workflows, and not delegate another review layer.
+Choose checks by changed meaning and available evidence, not line count.
 
-1. **Correctness:** verify every factual claim against evidence, not the
-   author's conclusions. Read whole relevant files and trace callers,
-   transformations, validation, and error handling. Check the current anchor,
-   the full affected set, proposed fixes against neighbouring paths, and
-   whether requested assertions would fail under the regression.
-   Cite current applicable vendor documentation for external claims; use
-   authorised read-only live data when a claim depends on deployed state.
-   A claim that documentation is silent requires reading the relevant
-   documentation, including separate guides that address the behaviour.
-   A failed search or one silent page is not evidence of absence.
-   Report each claim's evidence or gap and a per-comment verdict: verified,
-   incorrect, or unverified. Keep human-selected preferences labelled honestly.
-2. **Comprehensibility:** use a different fresh-context reader given only each
-   comment, its anchored lines, and access to the PR, never the review notes or
-   correctness report. For each comment, report inexact or ambiguous terms
-   with the correct names, missing facts, hard-to-parse sentences, and a verdict:
-   clear or needs revision. Check the fragment layout, complete questions,
-   tied paragraphs, and lists. Check that the causal step and relevance are
-   understandable without private context, and that the wording invites
-   discussion rather than declaring the author wrong.
+For a reply using already-verified claims, or a wording-only revision, the author
+checks the final text against the evidence and for clarity; do not launch
+subagents just to repeat those checks. Confirm the supporting code, documentation
+version and relevant thread context still apply. Keep a brief source reference
+with each claim in the existing working notes, not a new ledger or full history.
+Being published or previously approved is not evidence. Missing or stale
+evidence, an unresolved reader finding, or changed meaning requires the affected
+independent check below.
 
-Fix the findings and rerun the independent checks on revised comments until
-every comment retained for posting is verified and clear. Recheck changed
-claims as well as wording; do not carry a verdict across edits it did not cover.
-Read the comments together for repeated openings or a stamped-out pattern,
-and cut repeated context, investigation detail, and unnecessary quotations.
+New review comments and new or materially changed claims require separate
+fresh-context correctness and comprehensibility readers. A short reply can still
+introduce a new claim. Changing "may" to "will", removing a condition, broadening
+the affected set, or adding a proposed fix is not merely rewording.
 
-Bound correction rounds to three per comment unless the human sets another
-finite limit. If a reader or required evidence is unavailable, or a comment
-still fails at the limit, keep it unposted, report the gap, and continue other
-authorised work. A retry limit never makes a failed check pass.
-If a comment is wrong, explain why and propose deletion; the human decides.
-Do not silently remove it or ask again for a removal already authorised.
+Give each reader only its single-purpose instructions and the comments it must
+check. Name the relevant functions, tests or documentation sections rather than
+providing whole files or transcripts. Readers must ignore ambient review and
+whole-file-reading guidance, load no other skills, and spawn no review layer.
+Set a finite source-read or tool-call allowance in each brief; a token target
+alone is not an enforced cap. Readers may follow relevant dependencies within
+that allowance, then report missing evidence instead of starting a broader audit.
 
-Unverified claims or unexplained relevance leave a comment unready, however
-polished.
-For already-presented drafts, make the requested edits without another approval
-round. Explain remaining gaps and ask only about changes not already authorised.
+1. **Correctness:** provide the claims needing verification, source locations
+   and any prior evidence, not just the author's conclusions. Verify the causal
+   path, applicable anchor, affected set, proposed fixes against neighbouring
+   paths, and requested test assertions. Use focused source reads and applicable
+   vendor documentation; use authorised read-only live data for deployed-state
+   claims. Absence claims need coverage of the relevant documentation, including
+   separate guides; a failed search or one silent page is insufficient.
+   Report evidence or gaps for each assigned claim and a verdict:
+   verified, incorrect, or unverified. Label human-selected preferences honestly.
+2. **Comprehensibility:** provide the comment, its anchored lines or existing
+   thread, access to the PR, and the Voice and length and Terminology sections,
+   never the correctness report or private reasoning. Check exact terms, missing
+   causal steps, relevance, readable sentences, the supplied voice and layout,
+   and an invitation to discuss rather than a verdict.
+   Report specific ambiguities and a verdict: clear or needs revision. Do not
+   perform a second correctness investigation.
+
+After revision, send only the affected comments and changes to the reader whose
+check was invalidated. Keep correctness and clarity workers separate; reuse a
+worker only for the same purpose. Wording that preserves verified meaning gets
+the author's final clarity check, not another correctness pass. An unresolved
+clarity finding goes back to the clarity reader; changed meaning needs both.
+Do not restart checks on unchanged comments or rerun successful checks merely
+because an unchanged, ready draft is now being posted. Still refresh the posting
+target and any evidence affected by intervening changes.
+
+Keep the existing three-round limit per comment unless the human sets another
+finite limit; revisions or replacement readers do not reset it. A check that
+succeeds on the last permitted read or round remains valid. At a limit, keep
+comments unposted only if a required check remains incomplete or failed.
+Also withhold comments when a required reader or evidence is unavailable.
+Report any gap and continue other authorised work. Limits never make a failed
+check pass. Do not silently drop a comment or delete it:
+explain a wrong finding and propose removal unless already authorised.
+
+Before presentation, read the final comments together for clarity and repetition,
+and compare them with the requested edits. Do not add a finding, remove an agreed
+point, or change the requested posting action as a side effect of rewording.
+Make authorised edits without another approval round; ask only about changes
+not already authorised.
 
 ## File format
 
