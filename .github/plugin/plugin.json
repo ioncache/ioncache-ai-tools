@@ -7,5 +7,6 @@
   },
   "license": "MIT",
   "skills": "./skills",
+  "agents": "./agents",
   "hooks": "./hooks/copilot-hooks.json"
 }

@@ -43,9 +43,23 @@ the review coordinator or any worker. Use `review-code` with the recorded
 base and current ledger snapshot; do not create a second run or snapshot.
 Follow the [shared orchestration instructions](../review-code/ORCHESTRATION.md):
 the dedicated review coordinator owns specialist launches in nested mode;
-the loop owns launches and collection in flat mode, then uses a separate
-adjudicator. Every review task uses a fresh single-purpose worker, regardless
+the loop owns launches and collection in flat mode. By default it dispatches
+independent adjudication on each returned report, then a separate final merge.
+When the frozen phase enables report assembly, use review-code/ASSEMBLY.md:
+the final judge supplies decisions, and code constructs the handback and
+human findings. Map assembled assessments into the existing ledger fields;
+keep the receipt and original judgments private without adding event fields.
+Keep PACKETS.md's incremental evidence with the retained handback and pass it
+to the final structural check. Aggregate mode remains available through its
+independent opt-out. Every review task uses a fresh single-purpose worker, regardless
 of change size. Keep integration separate from coordination and adjudication.
+Retain the shared review run log and its referenced evidence without adding
+ledger event fields. Close the log only after terminal cleanup and posting or
+its explicit skip. Timing sidecars are for legacy inspection only; new final
+timing requires that finalized log.
+Use [../review-code/TIMING.md](../review-code/TIMING.md) for each review's compact
+summary and forward `run_details` unchanged for expanded output. Do not fold
+fixer execution into review-agent durations or reset clocks to hide pauses.
 Neither the loop owner nor review coordinator may perform review passes inline.
 Retain every enabled general category across the whole requested scope,
 including functional correctness. Use the plan's evidenced language prerequisites
@@ -209,8 +223,14 @@ requirements; reuse the frozen plan until the next full phase unless the owner
 requires changed coverage.
 Recheck saved assignment and instruction-set identities too. Do not adopt
 bundled-worker or inline-review coverage from an older plan as independent;
-replace affected assignments within existing counts and limits, or report
-the remaining coverage gap. Never relabel the old worker as several reviewers.
+report the remaining coverage gap without rediscovery. Never relabel the old
+worker as several reviewers or use reconciliation to repeat the same roster.
+For a current phase's otherwise-complete single-category report, follow
+review-code/PACKETS.md's bounded coverage completion when enabled and within
+remaining dispatch capacity. Keep the original and supplement history. This
+does not repair bundled-worker or inline-review coverage, refund a round, or
+permit another full discovery pass. Unresolved gaps still require an incomplete
+outcome rather than a `review_done` or `fixes_reviewed` event.
 Put the merged request in the `resume` reason, or the next phase event's
 reason/evidence when continuing a running run. Never replace saved role choices
 with the parser's omitted-option defaults.
@@ -264,8 +284,10 @@ Use `blocked` for recoverable worker/capability failures and `interrupted`
 for interruptions. Use terminal `failed` for unrecoverable errors or
 `stalled` when further progress is abandoned. Do not copy a worker's `failed`
 outcome into the run outcome without deciding whether the run can resume.
-Use at most the recorded replacement rounds per failed category, including
-shards and model fallback. Preserve failed attempts and select active reports
+Use review-code/RUN.md's one immediate startup retry only, including model
+fallback. Never retry partial/completed work or the entire initial cohort.
+A legitimate changed-code review phase is not recovery for a failed unchanged
+roster. Preserve failed attempts and select active reports
 only in the caller's map. Exhaustion is incomplete coverage, not a tool fence.
 Do not repeatedly relaunch a failing worker within a phase to evade counts.
 The coordinator's ledger reasons record the failure and its consequences.

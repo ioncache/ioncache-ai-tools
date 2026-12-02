@@ -12,7 +12,7 @@ import plugin_config
 
 ROLES = ("lead", "reviewer", "validator")
 SKILLS = ("review-code", "review-validate-fix-loop")
-REVIEW_FIELDS = ("model_selection", "fallback", "strategy") + tuple(
+REVIEW_FIELDS = ("model_selection", "fallback", "strategy", "checks", "run_details") + tuple(
     f"{role}_{setting}" for role in ROLES for setting in ("model", "effort")
 )
 # Posting is a review-code caller action, not a review choice: these fields are
@@ -21,7 +21,13 @@ POSTING_FIELDS = ("post_comments", "post_sensitive")
 SENSITIVE_POLICIES = ("none", "private", "all")
 POSTING_FEATURE = "review-post-comments"
 NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review-known-issues",
-                        "review-report-json-recovery", "review-records")
+                        "review-report-json-recovery", "review-records", "review-incremental-adjudication",
+                        "review-targeted-checks", "review-timing", "review-report-assembly",
+                        "review-research-cache", "review-run-log", "review-worker-isolation",
+                        "review-work-progress", "review-partial-consolidation", "review-claim-sources",
+                        "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
+                        "review-source-batches", "review-canonical-output", "review-runner",
+                        "review-live-progress", "review-coverage-recovery")
 
 
 class PostingConflict(ValueError):
@@ -80,6 +86,10 @@ def parser_for(skill):
                         help="launch fallback (default: fail for explicit overrides, configured otherwise)")
     parser.add_argument("--strategy", choices=("auto", "sweep-first", "specialists"), default="auto",
                         action=Once, help="review order; auto uses isolated specialists, sweep-first changes order only")
+    parser.add_argument("--checks", choices=("targeted", "source"), default="targeted", action=Once,
+                        help="claim-directed isolated checks or source-only; never automatic installs or routine suites")
+    parser.add_argument("--run-details", action=OnceFlag,
+                        help="show per-agent timings, timeline and recorded waits after the compact runtime summary")
     for role in ROLES:
         parser.add_argument(f"--{role}-model", type=nonempty, action=Once, metavar="MODEL",
                             help=f"explicit {role} model; omitted roles use the selection policy")
@@ -133,7 +143,8 @@ def validate_posting_choice(name, value):
 
 
 def apply_values(options, values):
-    result = {**options, **{name: values[name] for name in ("model_selection", "fallback", "strategy")}}
+    result = {**options, **{name: values[name] for name in
+                          ("model_selection", "fallback", "strategy", "checks", "run_details")}}
     result["effective_strategy"] = "specialists" if values["strategy"] == "auto" else values["strategy"]
     result["roles"] = {}
     for role in ROLES:
@@ -148,22 +159,34 @@ def apply_values(options, values):
 def review_values(options):
     return {
         **{name: options[name] for name in ("model_selection", "fallback", "strategy")},
+        "checks": options.get("checks", "targeted"),
+        "run_details": options.get("run_details", False),
         **{f"{role}_{setting}": options["roles"][role][setting]
            for role in ROLES for setting in ("model", "effort")},
     }
 
 
-def validate_values(skill, values):
+def option_arguments(values):
     argv = []
     for name, value in values.items():
         if name not in REVIEW_FIELDS:
             raise ValueError(f"unknown review option in context: {name}")
+        if name == "run_details":
+            if type(value) is not bool:
+                raise ValueError("expected a boolean for run_details")
+            if value:
+                argv.append("--run-details")
+            continue
         if value is None and name not in ("model_selection", "strategy"):
             continue
         if not isinstance(value, str):
             raise ValueError(f"expected a string for {name}")
         argv.append(f"--{name.replace('_', '-')}={value}")
-    return review_values(parse_options(skill, argv))
+    return argv
+
+
+def validate_values(skill, values):
+    return review_values(parse_options(skill, option_arguments(values)))
 
 
 def merge_context(options, context):
@@ -214,8 +237,8 @@ def merge_context(options, context):
                          "option_limitations": limitations}, values)
 
 
-def read_configuration(skill):
-    project = str(Path.cwd())
+def read_configuration(skill, project=None):
+    project = str(Path(project or Path.cwd()).resolve())
     catalog = plugin_config.defaults()
     disabled = plugin_config.synchronize(project, catalog=catalog, persist=False, strict=True)
     return {
@@ -227,9 +250,49 @@ def read_configuration(skill):
         "post_comments_enabled": POSTING_FEATURE in catalog and POSTING_FEATURE not in disabled,
         "known_issues_enabled": "review-known-issues" in catalog and "review-known-issues" not in disabled,
         "records_enabled": "review-records" in catalog and "review-records" not in disabled,
+        "incremental_adjudication_enabled": "review-incremental-adjudication" in catalog and
+        "review-incremental-adjudication" not in disabled,
+        "targeted_checks_enabled": "review-targeted-checks" in catalog and "review-targeted-checks" not in disabled,
+        "timing_enabled": "review-timing" in catalog and "review-timing" not in disabled,
+        "report_assembly_enabled": "review-report-assembly" in catalog and "review-report-assembly" not in disabled,
+        "partial_consolidation_enabled": "review-partial-consolidation" in catalog and
+        "review-partial-consolidation" not in disabled,
+        "research_cache_enabled": "review-research-cache" in catalog and "review-research-cache" not in disabled,
+        "run_log_enabled": "review-run-log" in catalog and "review-run-log" not in disabled,
+        "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
+        "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
+        "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
+        "input_reuse_enabled": "review-input-reuse" in catalog and "review-input-reuse" not in disabled,
+        "dispatch_enabled": "review-dispatch" in catalog and "review-dispatch" not in disabled,
+        "assessment_decisions_enabled": "review-assessment-decisions" in catalog and
+        "review-assessment-decisions" not in disabled,
+        "source_batches_enabled": "review-source-batches" in catalog and "review-source-batches" not in disabled,
+        "canonical_output_enabled": "review-canonical-output" in catalog and "review-canonical-output" not in disabled,
+        "runner_enabled": "review-runner" in catalog and "review-runner" not in disabled,
+        "live_progress_enabled": "review-live-progress" in catalog and "review-live-progress" not in disabled,
+        "coverage_recovery_enabled": "review-coverage-recovery" in catalog and
+        "review-coverage-recovery" not in disabled,
+        "report_json_recovery_enabled": "review-report-json-recovery" in catalog and
+        "review-report-json-recovery" not in disabled,
+        "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,
         "review_features": {name: name not in disabled for name in catalog
                             if name.startswith("review-") and name not in NON_CATEGORY_FEATURES},
     }
+
+
+def configured_options(options, configuration):
+    options = {**options, "configuration": configuration}
+    options["effective_checks"] = options["checks"] if configuration["targeted_checks_enabled"] else "source"
+    options["effective_model_selection"] = (
+        options["model_selection"] if configuration["auto_selection_enabled"] else "configured"
+    )
+    if "post_comments" in options:
+        options["effective_post_comments"] = options["post_comments"] and configuration["post_comments_enabled"]
+        if options["post_comments"] and not configuration["post_comments_enabled"]:
+            options["option_limitations"] = options["option_limitations"] + [
+                f"Posting was requested but {POSTING_FEATURE} is disabled; the review runs without posting."
+            ]
+    return options
 
 
 def main(argv=None):
@@ -255,19 +318,7 @@ def main(argv=None):
               "Continue authorized work without this skill; do not infer model override permission.",
               file=sys.stderr)
         return 2
-    options["configuration"] = configuration
-    options["effective_model_selection"] = (
-        options["model_selection"] if configuration["auto_selection_enabled"] else "configured"
-    )
-    if "post_comments" in options:
-        options["effective_post_comments"] = (
-            options["post_comments"] and configuration["post_comments_enabled"]
-        )
-        if options["post_comments"] and not configuration["post_comments_enabled"]:
-            options["option_limitations"] = options["option_limitations"] + [
-                f"Posting was requested but {POSTING_FEATURE} is disabled; the review runs without posting."
-            ]
-    print(json.dumps(options, indent=2))
+    print(json.dumps(configured_options(options, configuration), indent=2))
     return 0
 
 

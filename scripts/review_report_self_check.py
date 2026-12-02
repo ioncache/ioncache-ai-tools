@@ -1,0 +1,147 @@
+"""Canonical presentation from real offline dispatch and finalized records."""
+
+import copy
+import json
+
+import pytest
+
+import review_assignments
+import review_dispatch
+import review_options
+import review_report
+import review_run
+import review_runner
+import review_setup
+from review_dispatch_self_check import Fixture
+from review_setup_self_check import source
+
+
+def finalized(source, argv=(), partial=False):
+    review = Fixture(source, argv)
+    for key in ("security-initial", "correctness-initial"):
+        result = review.finish_assessment(review.finish_review(key),
+                                          coverage="incomplete" if partial else "complete")
+    result = review.finish_merge(result)
+    outcome = next(row["outcome"] for row in result["actions"] if row["action"] == "finalize")
+    review_run.record(review.manifest["run_log"], {"id": "skip", "type": "posting", "data": {
+        "outcome": "skipped", "receipt_file": None, "source": "Publication was not requested."}})
+    review_run.finalize(review.manifest["run_log"], "close", outcome)
+    return review
+
+
+@pytest.mark.parametrize("details,partial", [(False, False), (True, False), (True, True)])
+def test_complete_report_is_repeatable_and_keeps_all_required_sections(source, details, partial, capsys):
+    review = finalized(source, ["--run-details"] if details else [], partial)
+    assert review_report.main(["report", review.path]) == 0
+    first = capsys.readouterr().out
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == first
+    assert [line for line in first.splitlines() if line.startswith("## ")] == [
+        "## Scope", "## Findings", "## Known issues not fixed here",
+        "## Execution and limitations", "## Publication", "## Runtime",
+        "## Artifacts"]
+    assert ("### Agents" in first) is details
+    assert ("### Timeline" in first) is details
+    assert "Total elapsed:" in first
+    assert "handback: " in first and "timing: " + review.manifest["run_log"] in first
+    assert f"Outcome: {'incomplete' if partial else 'complete'}" in first
+    if partial:
+        assert "Incomplete coverage" in first
+
+
+@pytest.mark.parametrize("details", [True, False])
+def test_startup_is_generated_from_frozen_scope_and_display_choices(source, details):
+    review = Fixture(source, ["--checks", "source", *(["--run-details"] if details else [])])
+    runtime = review_dispatch.Dispatch(review.path)
+    value = review_report.startup(runtime)
+    request = runtime.plan["request"]
+    table, remainder = value.split("\n\n**Selection**\n\n", 1)
+    assert table.splitlines() == [
+        "# Review started", "", "| Field | Value |", "| --- | --- |",
+        "| Target | fixture |",
+        f"| Base | {request['base']} |",
+        f"| Snapshot | {request['snapshot']} |",
+        "| Files | 1 |", "| Required categories | 2 |", "| Checks | source |",
+        f"| Run details | {'enabled' if details else 'disabled'} |",
+    ]
+    assert remainder == (runtime.manifest["selection"]["disclosure"] +
+                         "\n\n**Manifest**\n\n" + str(runtime.manifest_path) + "\n")
+    assert value == review_report.startup(runtime)
+    with pytest.raises(ValueError, match="not finalized"):
+        review_report.document(runtime)
+
+
+def test_startup_table_escapes_cell_boundaries_without_shortening_identifiers(source):
+    runtime = review_dispatch.Dispatch(Fixture(source).path)
+    runtime.plan["request"]["target"] = "pr:97 | branch\\name\r\ncontinued"
+    value = review_report.startup(runtime)
+    assert "| Target | pr:97 \\| branch\\\\name continued |" in value
+    assert f"| Base | {runtime.plan['request']['base']} |" in value
+    assert f"| Snapshot | {runtime.plan['request']['snapshot']} |" in value
+
+
+def test_changed_final_artifact_cannot_be_rendered_as_verified(source):
+    review = finalized(source)
+    state = review_run.load(review.manifest["run_log"])
+    from pathlib import Path
+    Path(state["verification"]["files"]["assembly_file"]["path"]).write_text("{}")
+    with pytest.raises(ValueError, match="changed"):
+        review_dispatch.Dispatch(review.path)
+
+
+def test_opt_out_retains_records_and_other_reporting(source, monkeypatch, capsys):
+    review = finalized(source)
+    original = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**original(), "review-canonical-output": False})
+    assert review_report.main(["report", review.path]) == 0
+    assert '"enabled": false' in capsys.readouterr().out
+    runtime = review_dispatch.Dispatch(review.path)
+    assert runtime.config["timing_enabled"]
+    assert runtime.state["closed"]["outcome"] == "complete"
+
+
+def test_json_evidence_remains_readable_when_markdown_rendering_is_unavailable(source, monkeypatch, capsys):
+    review = finalized(source, partial=True)
+    expected = review_report.document(review_dispatch.Dispatch(review.path))
+
+    def unavailable(value):
+        raise ValueError("Markdown rendering unavailable")
+
+    monkeypatch.setattr(review_report, "render", unavailable)
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_missing_assembly_is_incomplete_not_a_clean_report(source):
+    value = review_report.document(review_dispatch.Dispatch(finalized(source).path))
+    value["handback"] = {"error": "Native merge did not complete"}
+    value["outcome"] = "incomplete"
+    value = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
+    assert "not a clean review" in review_report.render(value)
+    changed = copy.deepcopy(value)
+    changed["outcome"] = "complete"
+    changed = review_assignments.seal({key: item for key, item in changed.items() if key != "identity"})
+    with pytest.raises(ValueError, match="lacks an assembled"):
+        review_report.render(changed)
+
+
+def test_legacy_runner_report_is_delivered_without_reformatting(source, capsys):
+    review = finalized(source)
+    runner = review_runner.Runner(review.path)
+    value = review_report.document(runner.runtime)
+    runner.directory.mkdir()
+    path = runner.directory / ("report-" + value["identity"] + ".md")
+    text = review_report.render(value) + "\nCanonical report: " + str(path) + "\n"
+    path.write_text(text)
+    review_setup.save(path.with_suffix(".json"), value)
+    review_setup.save(runner.directory / "final-report.json", review_assignments.seal({
+        "head": runner.runtime.state["head"], "outcome": value["outcome"], "filename": path.name,
+        "sha256": review_setup.storage.digest(text.encode())}))
+    before = path.read_bytes()
+    assert runner.output()["text"] == text
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == text
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == value
+    assert path.read_bytes() == before

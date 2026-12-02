@@ -1,0 +1,356 @@
+"""Verify native process ownership offline with isolated fake CLI executables."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import review_process
+import review_process_probe
+import review_setup
+
+
+@pytest.fixture
+def process_job(tmp_path, monkeypatch):
+    root, private = tmp_path / "source", tmp_path / "private"
+    root.mkdir()
+    private.mkdir()
+    shim = private / "shim.py"
+    shim.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, pathlib, sys, time\n"
+        "assert pathlib.Path(sys.argv[0]).name == 'copilot', 'shim name was resolved away'\n"
+        "if '--version' in sys.argv:\n"
+        "    print('fixture-cli'); sys.exit(0)\n"
+        "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "if 'wrong-session' in ' '.join(sys.argv):\n"
+        "    session = 'wrong-session'\n"
+        "print(json.dumps({'type':'session.start','data':{'sessionId':session}}), flush=True)\n"
+        "if 'wait-for-cancel' in ' '.join(sys.argv):\n"
+        "    time.sleep(30)\n"
+        "print(json.dumps({'type':'result','sessionId':session,'exitCode':0}), flush=True)\n")
+    shim.chmod(0o700)
+    executable = private / "copilot"
+    executable.symlink_to(shim)
+    monkeypatch.setattr(review_process.shutil, "which", lambda host: str(executable))
+    runtime = SimpleNamespace(private=private, plan={"request": {"root": str(root)}},
+                              manifest={"selection": {"roles": {"lead": {"model": None, "effort": None}}}})
+    action = {"assignment": "offline-native", "role": "finding-validator", "prompt": "offline",
+              "result_file": str(private / "result.json")}
+    return runtime, action, private / "job"
+
+
+@pytest.mark.process
+def test_native_executable_shim_completes_once_and_retains_observed_identity(process_job):
+    runtime, action, directory = process_job
+    profile = review_process.profile("copilot")
+    job = review_process.prepare(directory, action, runtime, profile)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["status"] == "completed" and receipt["worker"] == job["session"]
+    before = {path.name: path.read_bytes() for path in directory.iterdir()}
+    review_process.supervise(directory)
+    assert before == {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+@pytest.mark.process
+def test_owned_native_process_cancels_and_releases_supervisor_lock(process_job):
+    runtime, action, directory = process_job
+    action["prompt"] = "wait-for-cancel"
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    child = subprocess.Popen([sys.executable, "-B", review_process.__file__, str(directory)])
+    try:
+        deadline = time.monotonic() + 10
+        while not (directory / "started.json").exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert review_process.active(directory)
+        assert (directory / "started.json").exists()
+    finally:
+        review_setup.retain(directory / "cancel.json", {"requested": True})
+        child.wait(timeout=15)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["status"] == "cancelled" and receipt["worker"]
+    assert not review_process.active(directory)
+    with pytest.raises(ProcessLookupError):
+        os.kill(receipt["pid"], 0)
+
+
+@pytest.mark.parametrize("events,host,finished", [
+    ([{"type": "system", "session_id": "native"},
+      {"type": "result", "session_id": "native", "subtype": "success", "is_error": False}], "claude", True),
+    ([{"type": "thread.started", "thread_id": "native"}, {"type": "turn.completed"},
+      {"type": "turn.started"}, {"type": "turn.failed"}], "codex", False),
+    ([{"type": "session.start", "data": {"sessionId": "native"}},
+      {"type": "result", "sessionId": "native", "exitCode": 1}], "copilot", False),
+])
+def test_native_terminal_events_do_not_turn_failed_or_unfinished_work_into_success(tmp_path, events, host, finished):
+    path = tmp_path / "events.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in events))
+    observed = review_process.observations(path, host)
+    assert observed["worker"] == "native" and observed["finished"] is finished
+
+
+def test_conflicting_native_identities_are_not_silently_adopted(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"type":"session.start","data":{"sessionId":"first"}}\n'
+                    '{"type":"result","sessionId":"different","exitCode":0}\n')
+    with pytest.raises(ValueError, match="Conflicting"):
+        review_process.observations(path, "copilot")
+
+
+def test_native_session_selection_is_not_substituted_for_observed_model(tmp_path):
+    path = tmp_path / "events.jsonl"
+    events = [
+        {"type": "session.start", "data": {"sessionId": "native", "selectedModel": "requested",
+                                         "reasoningEffort": "high", "copilotVersion": "fixture"}},
+        {"type": "assistant.message", "data": {"model": "actual"}},
+        {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+        {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+        {"type": "result", "sessionId": "native", "exitCode": 0, "usage": {"premiumRequests": 1}},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in events))
+    value = review_process.observations(path, "copilot", details=True)
+    assert value["model"] == "actual" and value["effort"] is None
+    assert value["version"] == "fixture" and value["turns"] == 1
+    assert value["usage"] == {"premiumRequests": 1}
+
+
+def test_explicit_plugin_source_is_passed_to_native_cli_and_drift_prevents_new_launches(process_job):
+    runtime, action, directory = process_job
+    root = Path(review_process.__file__).resolve().parents[1]
+    profile = review_process.profile("copilot", plugin_dir=root)
+    job = review_process.prepare(directory, action, runtime, profile)
+    command = review_process.command(job)
+    assert command[command.index("--plugin-dir") + 1] == str(root)
+    profile["plugin_source"]["identity"] = "changed"
+    with pytest.raises(ValueError, match="Pinned plugin source changed"):
+        review_process.prepare(directory, action, runtime, profile)
+    with pytest.raises(ValueError, match="only Copilot"):
+        review_process.profile("claude", plugin_dir=root)
+
+
+def test_native_command_retains_scoped_permissions_for_quoted_helpers(process_job):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    command = review_process.command(job)
+    permissions = {command[index + 1] for index, value in enumerate(command) if value == "--allow-tool"}
+    helper = job["helpers"]["review_work"]
+    assert f"shell('{helper}':*)" in permissions
+    assert f'shell("{helper}":*)' in permissions
+    assert "shell" not in permissions and "write" not in permissions
+    assert f"write({job['plugin_root']}/**)" in command
+    assert "--allow-all-paths" not in command and "--allow-all-tools" not in command
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("host", ["claude", "copilot"])
+def test_approved_helpers_are_not_worker_writable_and_remain_executable(process_job, host):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile(host))
+    command = review_process.command(job)
+    private = Path(job["private"])
+    flag = "--deny-tool" if host == "copilot" else "--disallowedTools"
+    denied = [command[index + 1] for index, value in enumerate(command) if value == flag]
+    for helper in job["helpers"].values():
+        path = Path(helper)
+        assert not path.is_relative_to(private), "An approved executable must not share the worker write grant"
+        assert path.is_relative_to(Path(job["plugin_root"]))
+        rule = f"write({path.parent}/**)" if host == "copilot" else f"Edit(/{path.parent}/**)"
+        assert rule in denied
+        result = subprocess.run([helper, "--help"], capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0, result.stderr
+        assert "usage:" in result.stdout
+    write_rule = f"write({private}/**)" if host == "copilot" else f"Edit(/{private}/**)"
+    assert write_rule in command
+    result_path = Path(action["result_file"])
+    assert result_path.is_relative_to(private)
+
+
+@pytest.mark.parametrize("host", ["claude", "copilot"])
+def test_retained_private_aliases_have_explicit_write_denials(process_job, host):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile(host))
+    job["helpers"] = {name: str(directory / name) for name in job["helpers"]}
+    command = review_process.command(job)
+    flag = "--deny-tool" if host == "copilot" else "--disallowedTools"
+    denied = [command[index + 1] for index, value in enumerate(command) if value == flag]
+    rule = f"write({directory}/**)" if host == "copilot" else f"Edit(/{directory}/**)"
+    assert rule in denied
+
+
+@pytest.mark.parametrize("boundary", ["claim", "launch"])
+def test_crash_reconciliation_only_recovers_proven_nonlaunch(process_job, monkeypatch, boundary):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    retain = review_setup.retain
+    launched = []
+
+    def crash(path, value):
+        retain(path, value)
+        if path.name == boundary + ".json":
+            raise SystemExit("simulated supervisor crash")
+
+    monkeypatch.setattr(review_setup, "retain", crash)
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kw: launched.append(args), DEVNULL=subprocess.DEVNULL))
+    with pytest.raises(SystemExit):
+        review_process.supervise(directory)
+    monkeypatch.setattr(review_setup, "retain", retain)
+    assert not launched
+    assert review_process.reconcile_unlaunched(directory) is (boundary == "claim")
+    if boundary == "claim":
+        receipt = review_setup.read(directory / "receipt.json")
+        assert receipt["job"] == job["identity"] and receipt["work_started"] is False
+        assert receipt["failure_kind"] == "startup"
+    review_process.supervise(directory)
+    assert not launched
+
+
+@pytest.mark.process
+def test_wrong_requested_identity_is_never_published_as_started(process_job):
+    runtime, action, directory = process_job
+    action["prompt"] = "wait-for-cancel wrong-session"
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    review_process.supervise(directory)
+    assert not (directory / "started.json").exists()
+    receipt = review_setup.read(directory / "receipt.json")
+    assert "different session" in receipt["error"]
+    assert receipt["status"] == "failed" and receipt["shutdown_confirmed"]
+    assert not review_process.active(directory)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(receipt["pid"], 0)
+    events = [json.loads(line) for line in (directory / "stdout.jsonl").read_text().splitlines()]
+    assert any(event.get("data", {}).get("sessionId") == "wrong-session" for event in events)
+
+
+@pytest.mark.parametrize("group_stops", [False, True])
+def test_cancellation_confirms_group_not_just_exited_leader(monkeypatch, group_stops):
+    clock, signals = [0], []
+    process = SimpleNamespace(pid=4321, poll=lambda: 0)
+    monkeypatch.setattr(review_process.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(review_process.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+
+    def signal_group(pid, sig):
+        assert pid == process.pid
+        if sig == 0 and group_stops and review_process.signal.SIGKILL in signals:
+            raise ProcessLookupError
+        if sig:
+            signals.append(sig)
+
+    monkeypatch.setattr(review_process.os, "killpg", signal_group)
+    assert review_process.shutdown_group(process) is group_stops
+    assert review_process.signal.SIGKILL in signals
+    assert clock[0] < 15
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize("group_stops", [False, True])
+def test_ordinary_native_exit_confirms_entire_group_before_acceptance(
+        process_job, monkeypatch, exit_code, group_stops):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+    clock, signals = [0], []
+    monkeypatch.setattr(review_process.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(review_process.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+
+    def launch(*args, **kwargs):
+        events = [{"type": "session.start", "data": {"sessionId": job["session"],
+                                                   "selectedModel": "observed", "reasoningEffort": "high"}},
+                  {"type": "assistant.message", "data": {"model": "observed"}},
+                  {"type": "assistant.turn_end", "data": {"turnId": "0"}},
+                  {"type": "result", "sessionId": job["session"], "exitCode": exit_code,
+                   "usage": {"premiumRequests": 1}}]
+        kwargs["stdout"].write("".join(json.dumps(event) + "\n" for event in events).encode())
+        kwargs["stdout"].flush()
+        return SimpleNamespace(pid=4321, poll=lambda: exit_code)
+
+    def signal_group(pid, sig):
+        assert pid == 4321
+        if sig == 0 and group_stops and signals:
+            raise ProcessLookupError
+        if sig:
+            signals.append(sig)
+
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(Popen=launch, DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process.os, "killpg", signal_group)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["shutdown_confirmed"] is group_stops
+    assert receipt["status"] == ("completed" if group_stops and exit_code == 0 else "failed")
+    assert receipt["exit_code"] == exit_code and receipt["worker"] == job["session"]
+    assert receipt["model"] == "observed" and receipt["effort"] == "high"
+    assert receipt["usage"] == {"premiumRequests": 1} and receipt["turns"] == 1
+    assert receipt["plugin_source"]["status"] == "unverified"
+    assert signals and clock[0] < 15
+    if not group_stops:
+        with pytest.raises(ValueError, match="remains active"):
+            review_process.terminal_receipt(directory)
+
+
+@pytest.mark.parametrize("evidence", ["malformed", "wrong-session"])
+def test_unconfirmed_shutdown_keeps_its_error_when_native_observations_are_invalid(
+        process_job, monkeypatch, evidence):
+    runtime, action, directory = process_job
+    review_process.prepare(directory, action, runtime, review_process.profile("copilot"))
+
+    def launch(*args, **kwargs):
+        kwargs["stdout"].write(b"retained native evidence\n")
+        return SimpleNamespace(pid=4321, poll=lambda: 0)
+
+    def observed(*args, **kwargs):
+        if evidence == "malformed":
+            raise ValueError("Malformed native event")
+        return {"worker": "foreign-session"}
+
+    monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(Popen=launch, DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process, "signal_group", lambda *args: True)
+    monkeypatch.setattr(review_process, "shutdown_group", lambda *args: False)
+    monkeypatch.setattr(review_process, "observations", observed)
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["error"] == "Owned process-group shutdown is unconfirmed; retain this job for reconciliation"
+    assert receipt["status"] == "failed" and receipt["shutdown_confirmed"] is False
+    assert receipt["exit_code"] == 0 and receipt["worker"] is None
+    assert (directory / "stdout.jsonl").read_bytes() == b"retained native evidence\n"
+
+
+def test_probe_returns_bounded_unconfirmed_shutdown_instead_of_waiting_forever(tmp_path, monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(review_process, "prepare", lambda directory, *args, **kw: directory.mkdir())
+    monkeypatch.setattr(review_process, "profile", lambda host: {})
+    monkeypatch.setattr(review_process_probe, "subprocess", SimpleNamespace(
+        Popen=lambda *args, **kw: SimpleNamespace(poll=lambda: None), DEVNULL=subprocess.DEVNULL))
+    monkeypatch.setattr(review_process_probe.time, "monotonic", lambda: clock[0])
+
+    def advance(delay):
+        clock[0] += 10
+        assert clock[0] < 200, "Probe still waits after shutdown deadline"
+
+    monkeypatch.setattr(review_process_probe.time, "sleep", advance)
+    result = review_process_probe.probe("copilot", tmp_path / "probe")
+    assert result["status"] == "shutdown-unconfirmed"
+    assert result["cancellation_requested"] and Path(result["evidence"]).is_relative_to(tmp_path)
+
+
+def test_unconfirmed_shutdown_can_be_confirmed_later_without_rewriting_original(process_job, monkeypatch):
+    _, _, directory = process_job
+    directory.mkdir()
+    original = {"job": "fixture", "pid": 4321, "status": "failed", "finished": "original",
+                "shutdown_confirmed": False}
+    path = directory / "receipt.json"
+    review_setup.retain(path, original)
+    content = path.read_bytes()
+    monkeypatch.setattr(review_process, "signal_group", lambda process, sig: True)
+    with pytest.raises(ValueError, match="remains active"):
+        review_process.terminal_receipt(directory)
+    monkeypatch.setattr(review_process, "signal_group", lambda process, sig: False)
+    receipt, evidence = review_process.terminal_receipt(directory)
+    assert receipt["shutdown_confirmed"] is True and receipt["status"] == "failed"
+    assert path.read_bytes() == content
+    assert review_setup.read(evidence)["original"] == original
+    assert review_process.terminal_receipt(directory) == (receipt, evidence)

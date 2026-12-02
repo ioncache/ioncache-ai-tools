@@ -6,6 +6,7 @@ remain authoritative. JSON results use stdout; errors use stderr and exit 2.
 """
 
 import argparse
+import copy
 from contextlib import ExitStack, contextmanager
 import fcntl
 import json
@@ -443,13 +444,13 @@ def review_files(root, base):
 def review_coverage(state, assignment, report, data):
     records = {}
     directory = Path(state["store"]) / "reports"
-    for key in ("plan", "handoff"):
+    for key in ("plan", "handoff", *(("adjudication",) if data.get("adjudication") else ())):
         path = Path(data[key]).resolve()
         plan.require(path.is_relative_to(directory) and path != directory,
                      "Review records must remain in this run's private reports")
         records[key] = assignments.read_json(path)
     phase = records["plan"]
-    checked = assignments.check(phase, records["handoff"])
+    checked = assignments.check(phase, records["handoff"], records.get("adjudication"))
     request = phase["request"]
     plan.require(request["root"] == assignment["root"] and request["base"] == report["base"] and
                  request["snapshot"] == report["snapshot"] and request["kind"] == "full",
@@ -458,7 +459,13 @@ def review_coverage(state, assignment, report, data):
     plan.require(not omitted, "Category review omits changed files: " + json.dumps(sorted(omitted)))
     plan.require(checked["structurally_complete"],
                  "Category review is incomplete: " + json.dumps(checked))
-    checked["report_json_repairs"] = jobs.require_collected_review(state, assignment, records["handoff"])
+    checked["report_json_repairs"] = jobs.require_collected_review(
+        state, assignment, records["handoff"], records.get("adjudication"))
+    if "adjudication" in records:
+        checked["adjudication_evidence"] = {
+            "path": str(Path(data["adjudication"]).resolve()),
+            "identity": assignments.digest(records["adjudication"]), "records": records["adjudication"],
+        }
     return {"plan": str(Path(data["plan"]).resolve()),
             "handoff": str(Path(data["handoff"]).resolve()),
             "identity": phase["identity"], "files": request["files"], **checked}
@@ -736,6 +743,31 @@ def request(state, settings):
             "result_file": str(Path(state["store"]) / "reports" / (assignment["id"] + ".json"))}
 
 
+def coverage_summary(coverage):
+    if coverage is None:
+        return None
+    result = {key: copy.deepcopy(coverage[key]) for key in (
+        "plan", "handoff", "identity", "files", "structurally_complete", "missing_categories",
+        "errors", "limitations", "unresolved_applicability", "replacement_rounds_used", "evidence_limit",
+    ) if key in coverage}
+    if coverage.get("adjudication") is not None:
+        result["adjudication"] = {
+            key: copy.deepcopy(coverage["adjudication"][key])
+            for key in ("ready", "merge_ready", "complete", "errors", "limitations", "evidence_limit")
+            if key in coverage["adjudication"]}
+    if coverage.get("adjudication_evidence"):
+        result["adjudication_evidence"] = {
+            key: coverage["adjudication_evidence"][key] for key in ("path", "identity")}
+    for key, fields in (
+        ("report_repairs", ("attempt", "original_identity", "normalized_identity")),
+        ("report_json_repairs", ("attempt", "archive", "original_sha256", "decoded_identity")),
+    ):
+        if key in coverage:
+            result[key] = [{field: item[field] for field in fields if field in item}
+                           for item in coverage[key]]
+    return result
+
+
 def progress_summary(progress, settings):
     result = {key: value for key, value in progress.items()
               if key not in ("accepted", "review", "changed", "finding_inventory")}
@@ -743,7 +775,8 @@ def progress_summary(progress, settings):
     reviewed = progress.get("review")
     if reviewed:
         result["review"] = {"ledger": reviewed["ledger"], "outcome": reviewed["outcome"],
-                            "snapshot": reviewed["snapshot"], "coverage": reviewed.get("coverage")}
+                            "snapshot": reviewed["snapshot"],
+                            "coverage": coverage_summary(reviewed.get("coverage"))}
     return result
 
 

@@ -1,0 +1,197 @@
+# Code-owned native review execution
+
+Use the frozen SETUP.md manifest. The runner launches fresh Claude, Copilot or
+Codex CLI sessions, not another controller model. Models perform category review,
+independent report judgments, bounded pending-claim validation, final reconciliation
+and, when requested, publication inspection. Code owns the rest.
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json" --host claude
+python3 -B "/absolute/plugin/scripts/review_runner.py" inspect "/private/launches.json"
+python3 -B "/absolute/plugin/scripts/review_runner.py" cancel "/private/launches.json"
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json"
+```
+
+Choose the authorized installed host before first launch; resume uses its retained
+executable, version, permissions and frozen model selection. Requested models and
+efforts become native arguments; observed identities come only from native output.
+`--concurrency N` is an optional caller-selected scheduling limit, not a review
+deadline. Omit it unless an actual host limit or caller choice requires it.
+Do not invoke the runner and direct dispatch on the same manifest concurrently.
+
+For controlled Copilot comparisons, pin the same source as the invoked helper:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json" \
+  --host copilot --plugin-dir "/absolute/plugin"
+```
+
+The runner hashes shipped scripts, hooks, skills, configuration and manifests,
+passes the explicit directory to Copilot, and retains a session/job-bound receipt
+from the plugin's actual `sessionStart` adapter when the host runs it. Otherwise
+native `session.skills_loaded` events bind the loaded skill path to source hashes
+checked before launch and after exit; that evidence does not attest hook execution.
+It compares observed source to the pin and checks for drift before later launches. Restore the original checkout to
+continue a drifted run; never silently substitute another source or restart workers.
+Missing or mismatched native source evidence is reported as unverified, not inferred from
+the flag, version string or model's assertion. It does not erase review results or
+grant permissions. A startup receipt proves that adapter executed, not that no other
+extensions were loaded or that a model followed every instruction.
+
+Loaded-source evidence currently supports Copilot only. Other hosts retain their
+native execution evidence but loaded-plugin equivalence remains unverified.
+Source attestation is part of `review-runner` and follows its opt-out. Reuse
+SETUP.md's frozen input bundle for source/policy/options and use identical runner
+arguments across comparable runs. Native defaults can still resolve differently.
+
+## Execution and access
+
+SETUP.md's entry owns route selection. It checks executable/version and required
+flags from the actual native command, including selected model/effort flags,
+before launching. Codex checks include global and `exec` help.
+Installation and help output do not prove source access,
+private output access, instruction isolation or cancellation. The actual work
+retains those native observations; failures remain failures and preserve partial
+evidence. Do not require a separate diagnostic model before ordinary authorized
+reviews or fall back merely because readiness is described as unverified.
+Never use a runner to bypass a native denial or missing permission.
+
+Claude and Copilot expose a bounded file/read/shell/web tool set without worker
+launch tools. Source file edits are denied; private report writes and execution
+of the shipped record helpers are permitted. The executables stay in the
+write-denied plugin tree, outside the private worker-write grant. Copilot rules include
+the exact unquoted, single-quoted and double-quoted helper spellings because
+native shell permission matching distinguishes them. The plugin source is also
+readable for helper schemas, with native file-write denial retained.
+Direct execution uses the helpers' `python3` shebang without granting arbitrary
+Python execution. Retained jobs with older private aliases also receive explicit
+native file-write denials for their helper directories.
+`--allow-tool RULE` retains a caller-authorized native permission rule for additional
+evidence access; never add blanket shell/write approvals to make a failure disappear.
+Native managed policy still applies. These tool profiles are not OS sandboxes and
+must not be described as a guarantee against arbitrary shell or ambient extensions.
+
+Codex executes with a workspace-write sandbox rooted at the external private
+directory, not the reviewed tree. No source directory is added as writable.
+Temporary-directory writes and sandbox network access are disabled. This permits
+private reports and record helpers while keeping source outside the writable
+workspace. Configured native providers and managed restrictions still apply.
+Unsupported flags or denied evidence access remain actual failures/limitations,
+not reasons to enable bypass flags.
+
+Each assignment retains its job, native stdout JSONL, stderr, process receipt and
+observed session ID. A successful process exit alone is insufficient: a recognized
+successful native terminal event and session identity are also required. Code then
+checks the assigned JSON report. A report file alone is never completion.
+Ordinary success and failure also require the entire owned process group to
+end. Surviving descendants receive the bounded cleanup described below;
+unconfirmed shutdown prevents terminal acceptance.
+Assessment starts when its report completes; only merge waits for the collection.
+Each pending claim receives at most one independent validation assignment.
+Named coverage gaps may receive one same-category supplement and a separate
+assessment before merge. Failed or unresolved recovery stays incomplete; it
+does not launch another roster or recursively add recovery workers.
+An unrecoverable completion-evidence gap retains the rejected supplement and
+merges the original findings as incomplete. Repairable supplemental output keeps
+the run open for correction of that same output, without launching discovery again.
+
+The runner emits native worker counts and active purposes to stderr when their
+state changes, with a heartbeat every 30 seconds. These are separate CLI
+processes, not agents in the caller's task-tool list. Terminal process counts do
+not establish complete review coverage; incomplete results and native failures
+remain visible. `inspect` returns observed worker identities, statuses, results
+and elapsed run time without launching or changing work.
+When the host buffers shell output, use `inspect` while the command remains
+active and report that evidence to the user. Do not infer inactivity from an
+empty task-tool list or start replacement workers.
+`review-live-progress` independently disables automatic progress messages, not
+inspection, execution or canonical reporting. Progress is never appended to the
+canonical report or its stdout. An absent, closed or broken stderr suppresses
+progress output without interrupting collection or redirecting it to stdout.
+Snapshot errors report unavailability only when that diagnostic can be written.
+
+## Resume, cancellation and reporting
+
+The controller uses an exclusive lock; per-job supervisors retain their own locks
+and claims. Repeating `run` collects existing work and never blindly relaunches an
+assignment. Completed runs print the same retained canonical report.
+An interrupted controller can resume while its supervisors continue. Under the
+job lock, the runner can record startup failure when a new-format claim has no
+durable launch boundary, or the job has never been claimed. It cannot launch
+that same job again. Existing startup-retry limits still apply.
+A missing supervisor with a launch boundary or legacy claim remains uncertain.
+Use its native session/raw evidence with DISPATCH.md to reconcile it; do not restart
+discovery. Unrecoverable evidence yields an honest incomplete result.
+When coverage recovery is disabled after reservation, the owning runner abandons
+only reservations for which it has not created a native job. Retained jobs and
+uncertain launch boundaries still require collection or native reconciliation.
+
+`cancel` records a request, not proof of stopping. Active supervisors interrupt their
+owned native process groups and escalate after a ten-second shutdown grace period.
+They check the group, not just its leader, and allow two seconds after escalation
+to confirm shutdown. Unconfirmed group shutdown stays explicit and prevents
+terminal acceptance. The native probe also bounds its wait for the supervisor
+and returns the retained job path if shutdown cannot be confirmed.
+Once the group is absent, repeat collection. The runner retains a separate
+shutdown confirmation bound to the original receipt; it does not rewrite the
+receipt, relaunch work or turn the failed result into success.
+The grace period is cleanup, not a deadline on review work. Continue/resume the
+controller to collect terminal evidence and abandon never-launched reservations.
+No process-name killing, other-session cancellation or assumed terminal success.
+
+With `--post-comments`, code checks eligibility before dispatch, builds the existing
+POSTING.md payload, launches one fresh disclosure inspector, then publishes only
+approved unchanged bytes through `review_comments.py`. Refusal or unavailable
+publication leaves the local review intact and records the reason.
+After a crash, a retained posting outcome is checked against its publication
+receipt and reused for logging and closure. Later cancellation cannot turn an
+already posted review into a skipped one or cause another publication.
+Cancellation before publication still records a skip.
+
+Return the generated startup and final report text without rewriting its headings,
+findings or run-details sections. The exact final text is retained at the printed
+absolute report path. CLI stdout and the saved file are deterministic artifacts;
+host chat delivery still depends on the caller displaying that text unchanged.
+`review_report.py report` replays the same retained text; `--format json` returns
+its sealed document, including the runner's limitations and artifact links.
+JSON retrieval does not invoke Markdown rendering.
+Older saved reports retain their original formatting.
+An interrupted report save resumes under the runner's ownership. It checks any
+retained document against finalized run evidence and reuses it unchanged, even
+if display settings changed. Before delivery finishes, the read-only report
+command directs callers to wait for the original controller or resume it,
+instead of regenerating a variant.
+Finalized runs finish delivery without launching workers or requiring runner
+execution to be re-enabled. The canonical-output opt-out still applies.
+
+`review-runner` is independently configurable. Disabled logging, dispatch,
+incremental adjudication, assembly or canonical output requires the existing
+direct protocol before starting workers. Disabling convenience automation never
+authorizes inline review, repeat discovery or weaker evidence checks.
+
+## Bounded native diagnostics
+
+The contributor helper below deliberately invokes a real configured model, not
+the offline self-check suite. Run it only for requested native diagnostics, with
+a new absolute directory outside every repository:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --directory "/private/new-access-probe"
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --helpers --directory "/private/new-helper-probe"
+python3 -B "/absolute/plugin/scripts/review_process_probe.py" --host claude --cancel --directory "/private/new-cancel-probe"
+```
+
+Replace `claude` with `copilot` or `codex` to exercise that adapter. The access
+probe requests one denied source-file write, then an allowed private marker.
+Read its native tool events to confirm the actual denial and recovery: unchanged
+source bytes alone do not prove an attempted write was denied. The helper probe
+executes both scoped record-helper launchers; the cancellation probe interrupts
+after a native session identity is observed. Each probe has a ninety-second
+diagnostic bound plus shutdown grace, never a limit on review assignments.
+
+Offline replay covers varied arrival order, duplicate and late notifications,
+independent assessments, stable finding IDs and report sections, and no relaunch
+after resume. Fake CLI processes cover terminal evidence, executable shims and
+owned-process cancellation. Native probes establish only their observed access
+and lifecycle behavior; neither proves model consistency, full-review quality,
+ambient-context compliance, or arbitrary shell containment.

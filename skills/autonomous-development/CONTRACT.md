@@ -140,9 +140,11 @@ bookkeeping, not the semantic quality of these decisions.
 caps attempts at the same role/task or role/PR. Reservations consume capacity
 before dispatch; missing results do not refund it. `review_dispatches` bounds
 review-owner plus leaf calls per review assignment attempt. The existing review
-ledger retains its own outer and inner allowances. Category replacement rounds
-also remain bounded under review-code `PACKETS.md`; they are not another
-dispatch allowance. Budget for the complete enabled category roster, separate
+ledger retains its own outer and inner allowances. Only positively established
+startup failures before review work qualify for the bounded retry in review-code
+`PACKETS.md`. Partial or completed discovery cannot be restarted. Bounded coverage
+supplements are separate work, not replacement rounds or free retries.
+Budget for the complete enabled category roster, separate
 adjudication and owner calls. Do not combine purposes to fit a smaller limit.
 
 The Python handoff helper saves `review_dispatch` in the active assignment before
@@ -151,19 +153,48 @@ started reservations and handback references across interruption. The controller
 `review-checkpoint` command reads that checkpoint JSON from stdin and rejects
 refunds, replaced reservations and reused slots. This accounting is independent
 of optional progress monitoring; it is not acceptance evidence.
+Pending coverage-assessment, merge and owner-handback capacity remains reserved
+across batches. Checkpoints preserve these script-owned holds; they cannot reset
+them. Matching frozen assessment packets consume the held leaf slots.
 
 For a sizing estimate, let `C` be the enabled full roster, including project
 categories and JSDoc where applicable, `L = review_loops`, and `F = fix_cycles`.
 Read `review_options.py`'s effective `configuration.review_features` and
 `skills/review-code/categories.json`; a prepared phase's `required` roster is
 more precise. When applicability is not yet known, budget the larger roster.
-A clean full round needs `C + 4` calls: reviewers, an adjudicator and three
-owner calls. An independent validator adds two more.
-An initial envelope is `L * ((C + 6) + F * (C + 8))`: budget full rounds,
-one fixer per cycle, focused category review, assessment/validation and owner
-handoffs. With `C=12`, `L=2`, `F=2`, this is 116 dispatches per review attempt.
-Add room for category replacements, additional fix batches and selection
-recovery. This is an estimate, not a guarantee or a silently applied limit.
+A clean unsplit incremental round needs `2C + 5` calls: `C` Category reviewers,
+`C` Report adjudicators, one Merge adjudicator and four Review coordinator
+calls (initial discovery dispatch, assessment dispatch, merge dispatch and final
+handback). Report assembler and Timing renderer are code, not extra agents.
+The aggregate opt-out retains `C + 4`: `C` Category reviewers, one adjudicator
+and three owner calls. A separate Finding validator and its owner handback add
+two calls in either mode. Do not disable independent assessment to fit a budget.
+
+When coverage recovery is enabled, reserve additional capacity explicitly:
+`G` supplements need `2G` leaves plus their owner continuations. A single
+batched recovery stage adds `2G + 2` calls; separately arriving gaps can add
+`4G`. At most one supplement per original report is permitted. Choose and
+disclose the recovery allowance when proposing the dispatch envelope; do not
+present the clean-round formula as covering recovery. Existing approved limits
+never grow automatically. The request and reservation checks require capacity
+for each requested supplement's independent assessment, merge and owner handbacks
+before allocating it. Also account for other unfinished work in the phase.
+If capacity is insufficient, retain the original findings and explicit gap,
+consolidate within remaining capacity, and report incomplete rather than
+launching work whose assessment cannot fit.
+
+For an initial envelope, define `R(C) = 2C + 5` for incremental or `R(C) = C + 4`
+for aggregate. Use `L * ((R(C) + 2) + F * (R(C) + 4))` to budget full rounds,
+one fixer per cycle, focused category review, a separate validation and owner
+handoffs. With `C=12`, `L=2`, `F=2`, this is 194 incremental or 116 aggregate
+dispatches per review attempt. These are estimates, not guarantees.
+Add each extra owner continuation for separately staged discovery, assessment,
+validation or fix batches. Splitting an already reserved independent batch for
+script size adds no owner call while its remaining jobs drain unchanged.
+Immediate startup-failure recovery also needs its actual counted capacity.
+Never rerun a reviewer after substantive work or retry an entire roster;
+all-agent failure is systemic and must be reported.
+No estimate silently increases the approved limit.
 Fixes also require room for subsequent full-scope confirmation in `L`.
 Explain the proposed number before approval. Parallelism reduces latency, not
 the number of counted calls.
@@ -230,7 +261,9 @@ and existing controller evidence, not the workflow's reported outcome.
 Relative candidate paths resolve from the private store; paths outside it and
 symlinks are still refused. `check-report STORE --batch B --job N --candidate FILE`
 checks the same candidate shape and role contract read-only, without accepting
-work or spending corrections. Generated development prompts name exact outcomes
+work or spending corrections. Use `--report FILE` instead for the assigned full
+report before `finish`; owner completion also checks its referenced development
+report. Neither precheck writes report archives. Generated development prompts name exact outcomes
 and required role data from the validator's definitions. The independent
 `autonomous-development-report-contract` opt-out removes that added text only.
 Malformed candidates and controller-rejected report content share two corrections
@@ -244,7 +277,8 @@ Owner receipts bind both the envelope and its referenced development report,
 with matching outcomes. Older unbound owner receipts require explicit `finish`
 validation before collection, not an inferred historical binding.
 Final category acceptance for generated review batches compares active results
-with the archived reviewer bytes identified by the controller's validated receipts.
+and bound assessments with their archived worker outputs, and the final assembly
+with its input-bound collected merge judgment.
 Packet identities alone do not bind result contents. Restore altered handoff
 results from those archives without repeating completed review work.
 After shutdown reconciliation, `finish` can validate a started reviewer's original

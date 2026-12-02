@@ -102,6 +102,22 @@ Append a target or task when needed, for example
 `/ioncache-ai-tools:review-code branch`. Same-name skill conflicts and discovery:
 [docs/workflows.md#skill-discovery](docs/workflows.md#skill-discovery).
 
+Code reviews assess reports as they arrive. A merge adjudicator verifies and reconciles
+findings; code assembles the report without rewriting unchanged evidence. They do
+not install dependencies or routinely rerun suites; targeted checks use isolated
+copies and existing dependencies. Use `/ioncache-ai-tools:review-code --checks source`
+for source-only review. Configure `review:incremental-adjudication` and
+`review:targeted-checks` independently through the plugin's settings skill.
+Reviewers account for each claim's supporting sources before finishing;
+`review:claim-sources` independently controls that structured accounting.
+Every review shows a compact runtime summary. Add `--run-details` for per-agent
+durations, a timeline, and recorded waits; missing measurements stay explicit.
+Reviewers use isolated, file-based handoffs and shared source-only research,
+not agent messages. The category roster is never rerun as recovery; only
+immediate startup failures qualify for a bounded retry. Timing renders last.
+Settled findings can be consolidated despite assessed coverage gaps, but the
+report stays incomplete, names those gaps and cannot be posted.
+
 ### Skills
 
 Invoke a skill with the task or files you want it to work on. Related skills

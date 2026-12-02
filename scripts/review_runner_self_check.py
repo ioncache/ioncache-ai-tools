@@ -1,0 +1,819 @@
+"""Exercise the real controller with offline native outcomes, never a real model."""
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+import review_assignments
+import review_compare
+import review_dispatch
+import review_dispatch_self_check
+import review_options
+import review_process
+import review_publication
+import review_report
+import review_run
+import review_runner
+import review_setup
+import review_work
+from review_dispatch_self_check import Fixture, decision
+from review_setup_self_check import source
+
+
+@pytest.fixture
+def native(monkeypatch):
+    profile = {"host": "claude", "executable": "/offline/claude", "version": "fixture",
+               "allow_tools": []}
+    monkeypatch.setattr(review_process, "profile", lambda host, allow=(): profile)
+    return profile
+
+
+def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False, model="fixture-model",
+                   coverage_gap=False):
+    launches = []
+
+    def launch(runner, action, configuration):
+        launches.append(action["assignment"])
+        review.jobs[action["assignment"]] = action
+        directory = runner.job_directory(action["assignment"])
+        job = review_process.prepare(directory, action, runner.runtime, configuration["profile"])
+        if action["role"] == "category-reviewer":
+            candidate = None if not claims else {
+                "key": action["assignment"] + "-claim" if action["assignment"].startswith("coverage-") else
+                       action["category"] + "-claim", "origin": "specialist", "title": "Reject invalid values",
+                "summary": "Invalid values pass through.", "locations": ["app.txt:1"], "basis": "inferred",
+                "introduced": True, "sensitive": False, "next_step": "Reject invalid values.",
+                "done_when": "Exercise invalid inputs.", "effort": "quick", "public": None}
+            value = review.report(action["assignment"], candidate=candidate)
+        elif action["role"] == "report-adjudicator":
+            packet = review_setup.read(action["packet"])
+            attempt_id = packet["assessment_binding"]["attempt"]
+            valid = action["category"] == "security"
+            judgments = [] if not claims else [decision({
+                "key": attempt_id + "-claim" if attempt_id.startswith("coverage-") else action["category"] + "-claim",
+                "validation": "valid" if valid else "invalid",
+                "severity": "High" if valid else "Low", "material": valid,
+                "disposition": "open" if valid else "refuted",
+                "priority_level": "P1" if valid else None, "report_action": "Act" if valid else "None",
+                "basis": "inferred", "introduced": True, "sensitive": False})]
+            value = {"coverage": "complete", "evidence": ["Offline assessment"], "decisions": judgments}
+            if coverage_gap and attempt_id == "security-initial":
+                value.update(coverage="incomplete", coverage_gaps=review_dispatch_self_check.GAPS)
+        elif action["role"] == "publication-inspector":
+            packet = review_setup.read(action["packet"])
+            bundle = review_setup.read(packet["inputs"][0])
+            value = {"schema": 1, "input_identity": bundle["identity"], "approved": approve,
+                     "evidence": ["Offline disclosure inspection"]}
+        else:
+            packet = review_setup.read(action["packet"])
+            merge = review_setup.read(packet["inputs"][0])
+            value = {"schema": 1, "input_identity": merge["identity"], "worker": None,
+                     "outcome": "complete", "summary": "Offline reconciliation", "evidence": ["Fixture"],
+                     "decisions": [{"record": row["ref"], "reason": "Judgment stands"} for row in merge["records"]]}
+        review_setup.save(Path(action["result_file"]), value)
+        review_setup.retain(directory / "receipt.json", {
+            "job": job["identity"], "worker": "observed-" + action["assignment"], "model": model,
+            "status": "failed" if failure else "completed", "failure_kind": "runtime" if failure else None,
+            "work_started": None, "exit_code": 1 if failure else 0,
+            "started": review_run.now(), "finished": review_run.now(), "error": failure})
+
+    monkeypatch.setattr(review_runner.Runner, "launch", launch)
+    return launches
+
+
+@pytest.fixture
+def pending_report(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    write = review_setup.storage.atomic_write
+    directory = review.private / "runner"
+
+    def interrupt(path, content):
+        if Path(path) == directory / "report.md":
+            raise OSError("Interrupted canonical report delivery")
+        return write(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup.storage, "atomic_write", interrupt)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+        assert "Interrupted canonical report delivery" in capsys.readouterr().err
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert (directory / "report.json").is_file()
+    assert not (directory / "report.md").exists()
+    assert not (directory / "final-report.json").exists()
+    assert len(launches) == 5
+    return review, launches
+
+
+def test_runner_finishes_and_resumes_without_another_control_model_or_launch(source, native, monkeypatch, capsys):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude", "--concurrency", "2"]) == 0
+    first = capsys.readouterr().out
+    assert len(launches) == 5 and len(set(launches)) == 5
+    assert "## Runtime" in first and "### Agents" in first and "handback:" in first
+    assert first.count("| fixture-model | completed |") == 5
+    delivery = review_setup.read(review.private / "runner/final-report.json")
+    report_path = review.private / "runner" / delivery["filename"]
+    report_value = review_setup.read(report_path.with_suffix(".json"))
+    assert report_path.read_text() == review_report.render(report_value)
+    assert report_value["artifacts"]["canonical_report"] == str(report_path)
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == report_path.read_text()
+    assert review_report.main(["report", review.path, "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == report_value
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    comparison_path = review.private / "runner/comparison.json"
+    comparison = review_setup.read(comparison_path)
+    original_comparison = comparison_path.read_bytes()
+    assert comparison["measurements"]["lifecycle"]["complete"]
+    assert len(comparison["measurements"]["native_processes"]) == 5
+    assert all(row["model"] == "fixture-model" for row in comparison["context"]["observed_execution"]["workers"])
+    assert comparison["context"]["observed_execution"]["complete"] is False
+    assert str(comparison_path) in first
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == first
+    assert len(launches) == 5
+    assert comparison_path.read_bytes() == original_comparison
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-timing": False})
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == first
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == report_path.read_text()
+    document_path = report_path.with_suffix(".json")
+    changed = review_setup.read(document_path)
+    changed["limitations"].append("Changed after finalization")
+    review_setup.save(document_path, review_assignments.seal({
+        key: value for key, value in changed.items() if key != "identity"}))
+    assert review_report.main(["report", review.path, "--format", "json"]) == 2
+    assert "canonical document changed" in capsys.readouterr().err
+    review_setup.save(document_path, report_value)
+    runner = review_runner.Runner(review.path)
+    saved = review_setup.read(runner.directory / "final-report.json")
+    (runner.directory / saved["filename"]).write_text("replacement report\n")
+    assert review_runner.main(["run", review.path]) == 2
+    assert "canonical report changed" in capsys.readouterr().err
+    assert review_report.main(["report", review.path]) == 2
+    assert "canonical report changed" in capsys.readouterr().err
+    assert len(launches) == 5
+
+
+@pytest.mark.parametrize("error", [ValueError("Malformed comparison settings"), OSError("Unreadable settings")])
+def test_comparison_settings_failure_cannot_prevent_finalization_or_delivery(
+        source, native, monkeypatch, capsys, error):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+
+    def unavailable(project):
+        raise error
+
+    monkeypatch.setattr(review_compare, "enabled", unavailable)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert "Automatic comparison capture unavailable" in text
+    assert str(error) in text
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert (review.private / "runner/report.md").read_text() in text
+    status = review_setup.read(review.private / "runner/comparison-status.json")
+    assert status["status"] == "unavailable"
+    assert len(launches) == 5
+
+
+def test_receipt_arriving_after_collection_scan_is_collected_before_finalization(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    exists = Path.exists
+    hidden = {}
+
+    def delayed(path):
+        if path.name == "receipt.json" and exists(path) and hidden.get(path, 0) < 2:
+            hidden[path] = hidden.get(path, 0) + 1
+            return False
+        return exists(path)
+
+    monkeypatch.setattr(Path, "exists", delayed)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    assert len(launches) == len(hidden) == 5
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"]["outcome"] == "complete"
+    assert all(row["terminal"] is not None for row in state["assignments"].values())
+
+
+def test_reconstructed_registration_does_not_claim_near_zero_execution_time(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    document = review_run.timing_document(review_run.load(review.manifest["run_log"]))
+    assert document["agents"]
+    assert all(row["started"] is None for row in document["agents"])
+
+
+def test_runner_progress_tracks_native_work_without_changing_canonical_output(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    output = capsys.readouterr()
+    assert "Native CLI workers: 2 active" in output.err
+    assert "category-reviewer:security (launching)" in output.err
+    assert "5/5 terminal" in output.err
+    assert "[review " not in output.out
+    report = (review.private / "runner/report.md").read_text()
+    assert "[review " not in report and report in output.out
+    assert review_runner.main(["inspect", review.path]) == 0
+    snapshot = json.loads(capsys.readouterr().out)
+    assert len(snapshot["workers"]) == 5
+    assert all(row["status"] == "completed" for row in snapshot["workers"])
+    assert snapshot["closed"]["outcome"] == "complete"
+    assert "not proof" in snapshot["evidence_limit"]
+
+
+def test_runner_heartbeats_and_reports_failure_without_claiming_coverage(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    runner = review_runner.Runner(review.path)
+    clock = [0]
+    monkeypatch.setattr(review_runner.time, "monotonic", lambda: clock[0])
+    runner.emit_progress()
+    assert "2 queued" in capsys.readouterr().err
+    clock[0] = 29
+    runner.emit_progress()
+    assert not capsys.readouterr().err
+    clock[0] = 30
+    runner.emit_progress()
+    assert "2 queued" in capsys.readouterr().err
+    review.register("security-initial")
+    runner.emit_progress()
+    assert "security (registered)" in capsys.readouterr().err
+    review.terminal("security-initial", status="failed", failure="runtime", started=True)
+    runner.emit_progress()
+    assert "failed/cancelled: security-initial" in capsys.readouterr().err
+    snapshot = runner.progress_snapshot()
+    assert snapshot["closed"] is None
+    assert next(row for row in snapshot["workers"] if row["category"] == "security")["result"] == "failed"
+
+
+@pytest.mark.parametrize("failure", ["write", "flush", "closed", "absent", "snapshot"])
+def test_advisory_progress_failure_cannot_interrupt_collection_or_canonical_delivery(
+        source, native, monkeypatch, capsys, failure):
+    class BrokenStream(io.StringIO):
+        def write(self, text):
+            if failure == "write":
+                raise BrokenPipeError("Progress receiver closed")
+            return super().write(text)
+
+        def flush(self):
+            if failure == "flush":
+                raise BrokenPipeError("Progress receiver closed during flush")
+            return super().flush()
+
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    stream = BrokenStream()
+    if failure == "closed":
+        stream.close()
+    with monkeypatch.context() as patch:
+        patch.setattr(review_runner.sys, "stderr", None if failure == "absent" else stream)
+        if failure == "snapshot":
+            def unavailable(*args, **kwargs):
+                raise OSError("Progress snapshot unavailable")
+            patch.setattr(review_runner.Runner, "progress_snapshot", unavailable)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    output = capsys.readouterr().out
+    assert "[review " not in output and "Progress unavailable" not in output
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert (review.private / "runner/report.md").read_text() in output
+    if failure == "snapshot":
+        assert "Progress unavailable" in stream.getvalue()
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == output
+    assert len(launches) == 5
+
+
+def test_runner_live_progress_opt_out_preserves_review_and_inspection(source, native, monkeypatch, capsys):
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-live-progress": False})
+    review = Fixture(source)
+    install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    output = capsys.readouterr()
+    assert not output.err
+    assert "# Review report" in output.out
+    assert review_runner.main(["inspect", review.path]) == 0
+    assert len(json.loads(capsys.readouterr().out)["workers"]) == 5
+
+
+def test_native_runner_recovers_coverage_preserves_new_findings_and_resumes_without_relaunch(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    initial = capsys.readouterr().out
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"]["outcome"] == "complete"
+    assert len(launches) == len(set(launches)) == 7
+    handback = review_setup.read(state["verification"]["data"]["assembly_file"])
+    assert len(handback["assessments"]) == 3
+    assert len(handback["ids"]) == 2 and all(value.startswith("SEC") for value in handback["ids"].values())
+    assert handback["merge"]["assembly"]["coverage"]["resolutions"][0]["attempt"] == "security-initial"
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == initial and len(launches) == 7
+
+
+@pytest.mark.parametrize("uncertain_launch", [False, True])
+def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
+        source, native, monkeypatch, capsys, uncertain_launch):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
+    operate = review_dispatch.operate
+    supplements = []
+
+    def interrupt(*args, **kwargs):
+        result = operate(*args, **kwargs)
+        recovery = next((row for row in result.get("actions", [])
+                         if row.get("role") == "category-reviewer"), None)
+        if recovery is not None:
+            supplements.append(recovery)
+            if uncertain_launch:
+                runner = review_runner.Runner(review.path)
+                directory = runner.job_directory(recovery["assignment"])
+                job = review_process.prepare(directory, recovery, runner.runtime, native)
+                review_setup.retain(directory / "launch.json", {"job": job["identity"], "supervisor": 1234})
+            raise SystemExit("interrupted after reservation, before registration")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_dispatch, "operate", interrupt)
+        with pytest.raises(SystemExit, match="after reservation"):
+            review_runner.main(["run", review.path, "--host", "claude"])
+    capsys.readouterr()
+    assert len(supplements) == 1
+    key = supplements[0]["assignment"]
+    before = review_run.load(review.manifest["run_log"])
+    assert before["assignments"][key]["status"] == "reserved"
+    originals = {row["result_file"]: Path(row["result_file"]).read_bytes()
+                 for row in before["assignments"].values() if row["result"] is not None}
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-coverage-recovery": False})
+    assert review_runner.main(["run", review.path]) == 1
+    capsys.readouterr()
+    state = review_run.load(review.manifest["run_log"])
+    assert key not in launches
+    if uncertain_launch:
+        assert state["assignments"][key]["status"] == "reserved" and state["closed"] is None
+    else:
+        assert state["assignments"][key]["status"] == "not-launched"
+        assert state["closed"]["outcome"] == "incomplete"
+        handback = review_setup.read(state["verification"]["files"]["assembly_file"]["path"])
+        assert handback["ids"]["security-claim"] == "SEC1"
+        assert handback["merge"]["assembly"]["coverage"]["gaps"]
+    assert all(Path(path).read_bytes() == content for path, content in originals.items())
+
+
+@pytest.mark.parametrize("retained_progress", [False, True])
+def test_rejected_supplement_preserves_settled_findings_in_canonical_handback(
+        source, native, monkeypatch, capsys, retained_progress):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
+    save = review_setup.save
+    rejected = []
+
+    def missing_evidence(path, value):
+        if isinstance(value, dict) and value.get("assignment", "").startswith("coverage-") and isinstance(
+                value.get("coverage"), dict):
+            value["coverage"]["read_log"] = []
+            rejected.append(value)
+            if retained_progress:
+                packet = review_setup.read(review.jobs[value["assignment"]]["packet"])
+                progress = review_work.checkpoint(packet, {"notes": ["Missing required source work"]})
+                assert progress["pending"] and Path(packet["progress_file"]).exists()
+        return save(path, value)
+
+    monkeypatch.setattr(review_setup, "save", missing_evidence)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    text = capsys.readouterr().out
+    assert "SEC1" in text
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"]["outcome"] == "incomplete" and len(launches) == 6
+    handback = review_setup.read(state["verification"]["files"]["assembly_file"]["path"])
+    assert handback["ids"]["security-claim"] == "SEC1"
+    assert next(row for row in handback["attempts"] if row["id"].startswith("coverage-"))["result"] == rejected[0]
+    assert handback["merge"]["assembly"]["coverage"]["gaps"]
+    assert review_runner.main(["run", review.path]) == 1
+    assert len(launches) == 6
+
+
+@pytest.mark.parametrize("cutoff", ["report.md", "final-report.json"])
+def test_interrupted_report_save_preserves_the_document_without_relaunch(
+        source, native, monkeypatch, capsys, cutoff):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review)
+    write = review_setup.storage.atomic_write
+
+    def interrupt(path, content):
+        if Path(path).name == cutoff:
+            raise OSError("Interrupted canonical report delivery")
+        return write(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup.storage, "atomic_write", interrupt)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+        assert "Interrupted canonical report delivery" in capsys.readouterr().err
+    directory = review.private / "runner"
+    original = (directory / "report.json").read_bytes()
+    value = json.loads(original)
+    expected = review_report.render(value)
+    lifecycle = Path(review.manifest["run_log"]).read_bytes()
+    assert len(launches) == 5
+    assert not (directory / "final-report.json").exists()
+    if cutoff == "final-report.json":
+        changed = json.loads(original)
+        changed["timing"]["finalization"]["identity"] = "different-run-head"
+        review_setup.save(directory / "report.json", review_assignments.seal({
+            key: item for key, item in changed.items() if key != "identity"}))
+        assert review_runner.main(["run", review.path]) == 2
+        assert "different finalized evidence" in capsys.readouterr().err
+        write(directory / "report.json", original)
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-timing": False, "review-known-issues": False,
+                                 "review-runner": False})
+    reading = review_report.main(["report", review.path])
+    read_output = capsys.readouterr()
+    assert review_runner.main(["run", review.path]) == 0
+    resumed = capsys.readouterr().out
+    assert reading == 2 and "resume" in read_output.err.lower()
+    assert not read_output.out
+    assert expected in resumed
+    assert (directory / "report.json").read_bytes() == original
+    assert (directory / "report.md").read_text() == expected
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == expected
+    assert len(launches) == 5
+    assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+
+
+@pytest.mark.parametrize("feature", [
+    "review-dispatch", "review-run-log", "review-report-assembly", "review-canonical-output",
+])
+def test_finalized_report_recovery_respects_independent_opt_outs(
+        pending_report, monkeypatch, capsys, feature):
+    review, launches = pending_report
+    directory = review.private / "runner"
+    original = (directory / "report.json").read_bytes()
+    expected = review_report.render(json.loads(original))
+    lifecycle = Path(review.manifest["run_log"]).read_bytes()
+    defaults = review_options.plugin_config.defaults
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), feature: False})
+        result = review_runner.main(["run", review.path])
+        output = capsys.readouterr()
+        if feature == "review-canonical-output":
+            assert result == 2 and "Canonical output is disabled" in output.err
+            assert not output.out
+            assert not (directory / "report.md").exists()
+            assert not (directory / "final-report.json").exists()
+        else:
+            assert result == 0 and expected in output.out
+            assert (directory / "report.md").read_text() == expected
+            assert (directory / "final-report.json").is_file()
+        assert (directory / "report.json").read_bytes() == original
+        assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+        assert len(launches) == 5
+    assert review_runner.main(["run", review.path]) == 0
+    assert expected in capsys.readouterr().out
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == expected
+    assert (directory / "report.json").read_bytes() == original
+    assert (directory / "report.md").read_text() == expected
+    assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+    assert len(launches) == 5
+
+
+@pytest.mark.parametrize("field,error", [
+    ("handback", "different finalized evidence"),
+    ("posting", "different finalized evidence"),
+    ("canonical_report", "canonical report destination changed"),
+])
+def test_pending_report_rejects_mismatched_contents_before_delivery(
+        pending_report, capsys, field, error):
+    review, launches = pending_report
+    directory = review.private / "runner"
+    original = (directory / "report.json").read_bytes()
+    expected = review_report.render(json.loads(original))
+    lifecycle = Path(review.manifest["run_log"]).read_bytes()
+    changed = json.loads(original)
+    replacement = "Unsupported pending report content"
+    if field == "handback":
+        changed["handback"]["merge"]["assembly"]["judgment"]["summary"] = replacement
+    elif field == "posting":
+        changed["posting"]["source"] = replacement
+    else:
+        replacement = str(directory / "other-report.md")
+        changed["artifacts"]["canonical_report"] = replacement
+    changed = review_assignments.seal({key: value for key, value in changed.items() if key != "identity"})
+    assert replacement in review_report.render(changed)
+    review_setup.save(directory / "report.json", changed)
+    mismatched = (directory / "report.json").read_bytes()
+    assert review_runner.main(["run", review.path]) == 2
+    output = capsys.readouterr()
+    assert error in output.err and "# Review report" not in output.out
+    assert not (directory / "report.md").exists()
+    assert not (directory / "final-report.json").exists()
+    assert (directory / "report.json").read_bytes() == mismatched
+    assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+    assert len(launches) == 5
+    review_setup.storage.atomic_write(directory / "report.json", original)
+    assert review_runner.main(["run", review.path]) == 0
+    assert expected in capsys.readouterr().out
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == expected
+    assert (directory / "report.json").read_bytes() == original
+    assert (directory / "report.md").read_text() == expected
+    assert Path(review.manifest["run_log"]).read_bytes() == lifecycle
+    assert len(launches) == 5
+
+
+def test_report_reader_waits_for_runner_owned_delivery_before_document_persistence(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    write = review_setup.storage.atomic_write
+
+    def interrupt(path, content):
+        if Path(path).name == "report.json":
+            raise OSError("Interrupted before canonical document persistence")
+        return write(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup.storage, "atomic_write", interrupt)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+        assert "before canonical document persistence" in capsys.readouterr().err
+    assert not (review.private / "runner/report.json").exists()
+    assert review_report.main(["report", review.path]) == 2
+    assert "resume" in capsys.readouterr().err.lower()
+    assert review_runner.main(["run", review.path]) == 0
+    capsys.readouterr()
+    assert review_report.main(["report", review.path]) == 0
+    assert capsys.readouterr().out == (review.private / "runner/report.md").read_text()
+    assert len(launches) == 5
+
+
+@pytest.mark.parametrize("model", ["native-observed-model", None])
+def test_runtime_models_use_observations_not_requested_choices(source, native, monkeypatch, capsys, model):
+    original = review_dispatch_self_check.decisions_for
+
+    def selected(result):
+        value = original(result)
+        value["selection"]["roles"] = {
+            role: {key: choice[key] for key in ("model", "effort")}
+            for role, choice in result["review_options"]["roles"].items()}
+        return value
+
+    monkeypatch.setattr(review_dispatch_self_check, "decisions_for", selected)
+    review = Fixture(source, ["--run-details", "--model-selection", "configured",
+                             "--reviewer-model", "requested-only", "--lead-model", "requested-only"])
+    install_launch(monkeypatch, review, model=model)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    output = capsys.readouterr().out
+    assert output.count(f"| {model or 'unknown'} | completed |") == 5
+    assert "| requested-only | completed |" not in output
+    timing = review_run.timing_document(review_run.load(review.manifest["run_log"]))
+    for row in timing["agents"]:
+        assert row["started"] is None
+        assert row["finished"]["kind"] == "observation"
+        if model is None:
+            assert row["model"] is None
+        else:
+            assert row["model"]["name"] == model
+            assert row["model"]["source"].endswith("/stdout.jsonl")
+
+
+@pytest.mark.parametrize("disabled", [True, False])
+def test_comparison_opt_out_or_failure_never_changes_completed_review(
+        source, native, monkeypatch, capsys, disabled):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    if disabled:
+        monkeypatch.setattr(review_compare, "enabled", lambda project: False)
+    else:
+        def unavailable(args):
+            raise OSError("Offline capture storage failure")
+        monkeypatch.setattr(review_compare, "capture", unavailable)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert len(launches) == 5
+    assert not (review.private / "runner/comparison.json").exists()
+    assert ("Automatic comparison capture unavailable" in text) is not disabled
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+
+
+def test_failure_finishes_incomplete_and_preserves_original_reports(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, failure="Native process failed")
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    assert "Outcome: systemic" in capsys.readouterr().out
+    assert len(launches) == 2
+    assert all(Path(row["result_file"]).exists() for row in review.manifest["launches"])
+
+
+def test_cancel_before_dispatch_abandons_only_never_started_work(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["cancel", review.path]) == 0
+    assert '"terminal_confirmed": false' in capsys.readouterr().out
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    assert not launches
+    assert "Outcome: incomplete" in capsys.readouterr().out
+    assert all(row["status"] == "not-launched"
+               for row in review_run.load(review.manifest["run_log"])["assignments"].values())
+
+
+@pytest.mark.parametrize("evidence", ["legacy-claim", "launch"])
+def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch, evidence):
+    review = Fixture(source)
+    runner = review_runner.Runner(review.path)
+    runner.directory.mkdir()
+    configuration = runner.configuration("claude")
+    action = review.manifest["launches"][0]
+    directory = runner.job_directory(action["assignment"])
+    job = review_process.prepare(directory, action, runner.runtime, native)
+    review_setup.retain(directory / ("claim.json" if evidence == "legacy-claim" else "launch.json"),
+                        {"job": job["identity"], "supervisor": 1234})
+    launches = install_launch(monkeypatch, review)
+    result = runner.execute(configuration)
+    assert result["outcome"] == "unavailable"
+    assert not launches and review_run.load(review.manifest["run_log"])["closed"] is None
+
+
+def test_opt_out_does_not_launch_and_leaves_existing_native_protocol_available(source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    original = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**original(), "review-runner": False})
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert '"enabled": false' in capsys.readouterr().out
+    assert not launches
+    assert review_options.read_configuration("review-code", source)["dispatch_enabled"]
+
+
+@pytest.mark.parametrize("host", review_process.HOSTS)
+def test_native_commands_keep_prompt_as_one_argument_without_bypassing_permissions(native, host):
+    job = {"profile": {**native, "host": host}, "selection": {"model": None, "effort": None},
+           "session": "fresh-session", "root": "/source", "private": "/private/review space",
+           "prompt": "Do not execute $(touch bad)"}
+    args = review_process.command(job)
+    assert job["prompt"] in args
+    assert not {"--yolo", "--allow-all-tools", "--dangerously-skip-permissions",
+                "--dangerously-bypass-approvals-and-sandbox"}.intersection(args)
+    if host == "codex":
+        assert args[args.index("--cd") + 1] == job["private"]
+        assert "--add-dir" not in args and args[args.index("--sandbox") + 1] == "workspace-write"
+    if host == "claude":
+        assert "Edit(//source/**)" in args[args.index("--disallowedTools") + 1]
+        assert "Edit(//private/review space/**)" in args
+
+
+def test_missing_terminal_event_is_not_native_success(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps({"type": "system", "subtype": "init", "session_id": "observed"}))
+    assert review_process.observations(path, "claude") == {
+        "worker": "observed", "model": None, "finished": False}
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_publication_requires_separate_identity_bound_judgment_and_never_repeats(
+        source, native, monkeypatch, capsys, approve):
+    review = Fixture(source, ["--post-comments"])
+    commit = review_publication.comments.git(source, "rev-parse", "HEAD").strip()
+    facts = {"eligible": True, "base": commit, "head": commit, "reviewed_commit": commit,
+             "merge_base": commit, "prior_threads": [], "visibility": "PUBLIC",
+             "repository": "fixture/repo", "number": 1, "url": "https://github.com/fixture/repo/pull/1"}
+    monkeypatch.setattr(review_publication, "context", lambda *args: facts)
+    monkeypatch.setattr(review_publication.comments, "context", lambda *args: facts)
+    posted = []
+
+    def post(current, bundle, approved):
+        assert current == facts
+        assert approved == review_publication.comments.bundle_identity(bundle)
+        posted.append(approved)
+        return {"outcome": "posted", "url": facts["url"] + "#pullrequestreview-1"}
+
+    monkeypatch.setattr(review_publication.comments, "post", post)
+    launches = install_launch(monkeypatch, review, approve=approve)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    state = review_run.load(review.manifest["run_log"])
+    assert len(launches) == 6 and len(posted) == int(approve)
+    assert state["posting"]["data"]["outcome"] == ("complete" if approve else "skipped")
+    assert review_runner.main(["run", review.path]) == 0
+    assert len(launches) == 6 and len(posted) == int(approve)
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_cancel_after_publication_interruption_preserves_retained_outcome(
+        source, native, monkeypatch, capsys, published):
+    review = Fixture(source, ["--post-comments"])
+    commit = review_publication.comments.git(source, "rev-parse", "HEAD").strip()
+    facts = {"eligible": True, "base": commit, "head": commit, "reviewed_commit": commit,
+             "merge_base": commit, "prior_threads": [], "visibility": "PUBLIC",
+             "repository": "fixture/repo", "number": 1, "url": "https://github.com/fixture/repo/pull/1"}
+    monkeypatch.setattr(review_publication, "context", lambda *args: facts)
+    monkeypatch.setattr(review_publication.comments, "context", lambda *args: facts)
+    posted = []
+
+    def post(*args):
+        posted.append(args)
+        return {"outcome": "posted", "url": facts["url"] + "#pullrequestreview-1"}
+
+    monkeypatch.setattr(review_publication.comments, "post", post)
+    launches = install_launch(monkeypatch, review)
+    retain = review_setup.retain
+
+    def interrupt(path, value):
+        retain(path, value)
+        if Path(path).name == "posting-outcome.json":
+            raise SystemExit("interrupted after retaining posting")
+
+    with monkeypatch.context() as patch:
+        if published:
+            patch.setattr(review_setup, "retain", interrupt)
+        else:
+            def before_publication(*args):
+                raise SystemExit("interrupted before publication")
+            patch.setattr(review_publication, "publish", before_publication)
+        with pytest.raises(SystemExit, match="interrupted"):
+            review_runner.main(["run", review.path, "--host", "claude"])
+    capsys.readouterr()
+    receipt = review.private / "runner/posting-outcome.json"
+    original = receipt.read_bytes() if receipt.exists() else None
+    assert len(posted) == int(published)
+    assert review_runner.main(["cancel", review.path]) == 0
+    assert review_runner.main(["run", review.path]) == 0
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"]["outcome"] == "complete"
+    assert state["posting"]["data"]["outcome"] == ("complete" if published else "skipped")
+    assert len(posted) == int(published) and len(launches) == 6
+    if original is not None:
+        assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("order,delivery", [
+    ("forward", "normal"), ("reverse", "normal"), ("reverse", "duplicate"), ("forward", "late"),
+])
+def test_arrival_and_duplicate_delivery_preserve_classifications_and_report_shape(
+        source, native, monkeypatch, capsys, order, delivery):
+    review = Fixture(source, ["--run-details"])
+    launches = install_launch(monkeypatch, review, claims=True)
+    jobs = review_runner.Runner.jobs
+    collect = review_runner.Runner.collect
+    finish = review_runner.Runner.finish
+    late = []
+    monkeypatch.setattr(review_runner.Runner, "jobs",
+                        lambda self: sorted(jobs(self), reverse=order == "reverse"))
+
+    def replay(runner, path):
+        result = collect(runner, path)
+        key = review_setup.read(path / "job.json")["assignment"]
+        data = review_run.load(runner.runtime.log)["assignments"][key]["terminal"]["data"]
+        event = {"id": "runner-terminal-" + key, "type": "terminal", "data": data}
+        if delivery == "duplicate":
+            before = Path(runner.runtime.log).read_bytes()
+            review_dispatch.operate(review.path, event)
+            assert Path(runner.runtime.log).read_bytes() == before
+        elif delivery == "late":
+            late.append(event)
+        return result
+
+    def close(runner, result, **kwargs):
+        for event in reversed(late):
+            before = Path(runner.runtime.log).read_bytes()
+            review_dispatch.operate(review.path, event)
+            assert Path(runner.runtime.log).read_bytes() == before
+        return finish(runner, result, **kwargs)
+
+    monkeypatch.setattr(review_runner.Runner, "collect", replay)
+    monkeypatch.setattr(review_runner.Runner, "finish", close)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert [line for line in text.splitlines() if line.startswith("## ")] == [
+        "## Scope", "## Findings", "## Known issues not fixed here",
+        "## Execution and limitations", "## Publication", "## Runtime", "## Artifacts"]
+    state = review_run.load(review.manifest["run_log"])
+    handback = review_setup.read(state["verification"]["data"]["assembly_file"])
+    assert handback["ids"] == {"security-claim": "SEC1"}
+    assert sorted((row["key"], row["validation"], row["severity"], row["report_action"])
+                  for row in handback["assessments"]) == [
+                      ("correctness-claim", "invalid", "Low", "None"),
+                      ("security-claim", "valid", "High", "Act")]
+    assert len(launches) == len(set(launches)) == 5

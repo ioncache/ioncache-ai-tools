@@ -5,8 +5,10 @@ description: Guides non-trivial planning, implementation, refactoring, and unass
 
 # Engineering judgment
 
-Use [../review-code/categories/design-coherence.md](../review-code/categories/design-coherence.md)
-for the shared design standard, then apply this general planning/implementation
+Use [../review-code/PRINCIPLES.md](../review-code/PRINCIPLES.md) for the shared
+engineering principles and
+[../review-code/categories/design-coherence.md](../review-code/categories/design-coherence.md)
+for the design standard, then apply this general planning/implementation
 workflow and relevant enabled specialist guidance.
 
 Prefer the simplest coherent solution, not the fewest changed lines or files.

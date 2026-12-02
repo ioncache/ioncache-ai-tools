@@ -220,6 +220,26 @@ remain after synchronization finishes.
 | `plugin-settings-ui` | Native Claude settings pane; the CLI helper and settings skill remain independent |
 | `response-validation` | Opt-in Claude-only pre-delivery response validation and rewriting, including supported agent-message payloads; adds small-model usage and latency |
 | `review-auto-model-selection` | Automatic model choice for unspecified review roles; explicit choices still obey host restrictions |
+| `review-incremental-adjudication` | Assess reports as they arrive, then merge; disabling it retains aggregate adjudication without reducing coverage |
+| `review-report-assembly` | Assemble incremental review reports from explicit judge decisions; disabling retains full-assessment merge output without changing review coverage |
+| `review-canonical-output` | Render complete standalone startup and final reports from frozen records; disabling retains direct reporting without changing findings, timing collection or review coverage |
+| `review-partial-consolidation` | Consolidate settled findings despite assessed coverage gaps, retaining an incomplete, non-postable outcome; disabling requires complete assessed coverage before assembly |
+| `review-targeted-checks` | Permit bounded claim-directed checks in isolated copies; disabling it selects source-only review, not automatic dependency setup |
+| `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
+| `review-run-log` | Keep code-owned private lifecycle records and finalized timing evidence; disabling optional logging does not permit rediscovery or premature timing |
+| `review-setup` | Compose standalone source inventory, private storage, packet preparation and reservations in code; disabling it retains the direct helper protocols without adding a setup agent |
+| `review-input-reuse` | Reuse immutable inputs for matching ordinary review invocations when durable records are enabled; disabling prepares separate input definitions without changing review coverage or execution routing |
+| `review-dispatch` | Compose native-event collection, report checks, independent-assessment packets, binding and assembly in code; disabling it retains direct handoffs and never changes native dispatch authority |
+| `review-runner` | Execute a frozen standalone manifest through fresh native CLI sessions with code-owned scheduling, terminal collection and reporting; disabling retains direct native dispatch |
+| `review-live-progress` | Emit native worker state changes and 30-second heartbeats to stderr; disabling retains read-only inspection and canonical reporting |
+| `review-coverage-recovery` | In new incremental assembly phases, complete bounded named coverage gaps once with a same-category supplement and independent assessment; requires partial consolidation and preserves approved dispatch limits |
+| `review-comparison` | Retain private discovery and classification snapshots and compare explicitly matched issues without changing review decisions or launching models |
+| `review-assessment-decisions` | Let report adjudicators supply explicit judgments and corrections while code carries unchanged candidate data; disabling retains full assessment output, not weaker assessment |
+| `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
+| `review-source-batches` | Batch bounded source reads and checkpoint updates, including private pages for separate parallel native reads; requires work progress. Disabling retains native reads and the same coverage requirements, not automatic read credit |
+| `review-claim-sources` | Require source accounting for candidates and rejected hypotheses before reviewer completion; disabling it removes the structured accounting requirement, not necessary supporting reads or independent assessment |
+| `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
+| `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |
 | `review-post-comments` | Publishing review-code findings to the PR with `--post-comments`; when disabled the review still runs and reports that posting was off |
 | `review-known-issues` | Named unresolved-finding sections in review reports, development final reports and PR drafts; disabling display retains the inventory and does not disable separately authorized tickets |
 | `review-records` | Shared durable review reports and observed harness/model metadata; disabling it retains private scratch handoff and does not disable reviews, ledgers or posting |

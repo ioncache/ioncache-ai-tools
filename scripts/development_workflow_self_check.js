@@ -193,6 +193,15 @@ async function persistedScenario(fixture) {
       }
       report = options.label === 'review-owner' ? { outcome, requests: [], report: development } : development
       candidate = submit[submit.indexOf('--candidate') + 1]
+      if (fixture.scenario === 'full-reports') {
+        const complete = { ...development, assignment: assignment.id, worker: null,
+          artifacts: Object.fromEntries(assignment.artifacts.map(item => [item.id, item.sha256])) }
+        if (options.label === 'review-owner') {
+          fs.writeFileSync(assignment.result_file, JSON.stringify(complete))
+          report = { outcome, requests: [], result_file: assignment.result_file }
+        } else report = complete
+        candidate = undefined
+      }
     }
     fs.writeFileSync(candidate || resultFile, JSON.stringify(report))
     if (options.label === 'reviewer' && fixture.scenario === 'review-throw') {
@@ -200,6 +209,11 @@ async function persistedScenario(fixture) {
     }
     const finish = JSON.parse(prompt.match(/^Finish arguments: (.+)$/m)[1])
     try {
+      const precheck = JSON.parse(prompt.match(candidate
+        ? /^Candidate check arguments: (.+)$/m
+        : /^Check arguments: (.+)$/m)[1])
+      assert.equal(precheck[precheck.indexOf(candidate ? '--candidate' : '--report') + 1], candidate || resultFile)
+      python(precheck.slice(1), { input: '', stdio: 'pipe', timeout: 30000 })
       python((candidate ? submit : finish).slice(1), { input: '', stdio: 'pipe', timeout: 30000 })
     } catch (error) {
       throw new Error(String(error.stdout || error.stderr || error))
@@ -247,6 +261,16 @@ async function persistedScenario(fixture) {
  * await main()
  */
 async function main() {
+  if (process.argv[2] === '--capture-prompts') {
+    const prompts = []
+    const result = await execute(fs.readFileSync(0, 'utf8'), async prompt => {
+      prompts.push(prompt)
+      return null
+    })
+    assert(result.observations.every(item => !item.error))
+    process.stdout.write(JSON.stringify(prompts))
+    return
+  }
   if (process.argv[2] === '--writer-prompts') {
     const jobs = JSON.parse(fs.readFileSync(0, 'utf8'))
     for (const job of jobs) {

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Shared docs lookup cache, one per machine across every harness.
+"""Global documentation facts and authorized run-scoped source capture.
 
-A pre-fetch hook serves a recent distilled fact instead of fetching the
+A global pre-fetch hook serves a recent distilled fact instead of fetching the
 same page again. A post-fetch hook hands the fetched text to a detached
 worker, which asks a small model for the page's key facts and stores
 those, never the page itself.
+
+Authorized review children prefer private native source evidence instead,
+without sending their questions or source text to the global distiller.
 
 Every hook path fails open: an error or doubt lets the fetch go ahead,
 because a blocking gate on docs lookups once bricked a session.
@@ -313,19 +316,49 @@ def native_session(harness, data):
     return f'{harness}-{session}'
 
 
-def claude_fetch_args(data):
+def claude_fetch_args(data, *, run_scope=False):
     args = data.get('tool_input')
     if data.get('tool_name') != 'WebFetch' or not isinstance(args, dict):
         return None
     url, prompt = args.get('url'), args.get('prompt')
     if not isinstance(url, str) or not isinstance(prompt, str) or not prompt.strip():
         return None
-    if urlsplit(url).scheme not in ('http', 'https') or is_volatile(url):
+    if urlsplit(url).scheme not in ('http', 'https') or (not run_scope and is_volatile(url)):
         return None
     return args
 
 
-def claude_pre(data):
+def review_cache_hook(harness, event, data):
+    if os.environ.get(DISTILLER_ENV):
+        return False, None
+    tool = data.get('toolName' if harness == 'copilot' else 'tool_name')
+    if tool != {'claude': 'WebFetch', 'codex': 'webrun', 'copilot': 'web_fetch'}[harness]:
+        return False, None
+    try:
+        if not enabled('review-research-cache', {**data, '_ioncache_harness': harness}):
+            return False, None
+        try:
+            from review_context import resolve
+        except ImportError:
+            raise RuntimeError('review context module unavailable') from None
+        context = resolve(data, harness=harness)
+        if context is None:
+            return False, None
+        from review_research import hook
+        return True, hook(context, event, data, harness)
+    except Exception as error:
+        message = f'review-research-cache unavailable ({type(error).__name__}); normal tool permissions remain unchanged.'
+        print(message, file=sys.stderr)
+        return True, {'userNotice' if harness == 'copilot' else 'systemMessage': message}
+
+
+def claude_pre(data, *, _global_only=False):
+    if not _global_only:
+        handled, output = review_cache_hook('claude', 'PreToolUse', data)
+        if handled:
+            return output
+    if not enabled('docs-cache', {**data, '_ioncache_harness': 'claude'}):
+        return None
     args = claude_fetch_args(data)
     if args is None or live_fetch(args['url'], 'claude', args['prompt']):
         return None
@@ -352,6 +385,11 @@ def queue_distillation(job):
 
 
 def claude_post(data):
+    handled, output = review_cache_hook('claude', 'PostToolUse', data)
+    if handled:
+        return output
+    if not enabled('docs-cache', {**data, '_ioncache_harness': 'claude'}):
+        return None
     args = claude_fetch_args(data)
     result = data.get('tool_response') or {}
     if args is not None and isinstance(result, dict):
@@ -378,20 +416,18 @@ def native_hook(harness, event, data):
     if os.environ.get(DISTILLER_ENV):
         return None
     try:
-        if not enabled('docs-cache', {**data, '_ioncache_harness': harness}):
-            return None
         if event == 'PreToolUse':
             return {'claude': claude_pre, 'codex': codex_pre}[harness](data)
         if event == 'PostToolUse':
             return {'claude': claude_post, 'codex': codex_post}[harness](data)
-        if event == 'Stop':
+        if event == 'Stop' and enabled('docs-cache', {**data, '_ioncache_harness': harness}):
             return stop_notice(native_session(harness, data), data.get('last_assistant_message', ''))
     except Exception as err:
         print(f'docs-cache: {err}', file=sys.stderr)
     return None
 
 
-def codex_fetch_args(data):
+def codex_fetch_args(data, *, run_scope=False):
     args = data.get('tool_input')
     if data.get('tool_name') != 'webrun' or not isinstance(args, dict):
         return None
@@ -401,15 +437,26 @@ def codex_fetch_args(data):
     if not isinstance(opens, list) or len(opens) != 1 or not isinstance(opens[0], dict):
         return None
     target = opens[0]
-    if set(target) - {'ref_id', 'lineno'} or target.get('lineno') not in (None, 0):
+    if set(target) - {'ref_id', 'lineno'}:
+        return None
+    start = target.get('lineno')
+    if (start is not None and (type(start) is not int or start < 0)
+            or (not run_scope and start not in (None, 0))):
         return None
     url = target.get('ref_id')
-    if not isinstance(url, str) or urlsplit(url).scheme not in ('http', 'https') or is_volatile(url):
+    if (not isinstance(url, str) or urlsplit(url).scheme not in ('http', 'https')
+            or (not run_scope and is_volatile(url))):
         return None
     return args
 
 
-def codex_pre(data):
+def codex_pre(data, *, _global_only=False):
+    if not _global_only:
+        handled, output = review_cache_hook('codex', 'PreToolUse', data)
+        if handled:
+            return output
+    if not enabled('docs-cache', {**data, '_ioncache_harness': 'codex'}):
+        return None
     args = codex_fetch_args(data)
     if args is None or live_fetch(args['open'][0]['ref_id'], 'codex'):
         return None
@@ -438,6 +485,11 @@ def codex_page_text(result, url):
 
 
 def codex_post(data):
+    handled, output = review_cache_hook('codex', 'PostToolUse', data)
+    if handled:
+        return output
+    if not enabled('docs-cache', {**data, '_ioncache_harness': 'codex'}):
+        return None
     args = codex_fetch_args(data)
     if args is not None:
         url = args['open'][0]['ref_id']
@@ -450,7 +502,7 @@ def codex_post(data):
     return native_notice('codex', data)
 
 
-def copilot_fetch_args(data):
+def copilot_fetch_args(data, *, run_scope=False):
     if data.get('toolName') != 'web_fetch':
         return None
     args = data.get('toolArgs')
@@ -458,13 +510,24 @@ def copilot_fetch_args(data):
         args = json.loads(args)
     if not isinstance(args, dict) or not isinstance(args.get('url'), str):
         return None
+    if run_scope:
+        if urlsplit(args['url']).scheme not in ('http', 'https'):
+            return None
+        for key in ('max_length', 'start_index'):
+            if key in args and (type(args[key]) is not int or args[key] < (1 if key == 'max_length' else 0)):
+                return None
+        return args
     if type(args.get('max_length')) is not int or args['max_length'] <= 0:
         return None
     # A raw HTML request wants something distilled facts don't hold.
     return None if args.get('raw') else args
 
 
-def copilot_pre(data):
+def copilot_pre(data, *, _global_only=False):
+    if not _global_only:
+        handled, output = review_cache_hook('copilot', 'PreToolUse', data)
+        if handled:
+            return output
     if not enabled('docs-cache', {**data, '_ioncache_harness': 'copilot'}):
         return None
     args = copilot_fetch_args(data)
@@ -536,6 +599,9 @@ def stop_notice(session_id, response):
 
 
 def copilot_post(data):
+    handled, output = review_cache_hook('copilot', 'PostToolUse', data)
+    if handled:
+        return output
     if not enabled('docs-cache', {**data, '_ioncache_harness': 'copilot'}):
         return None
     args = copilot_fetch_args(data)
@@ -553,6 +619,13 @@ def copilot_post(data):
     }
     queue_distillation(job)
     return copilot_notice(data)
+
+
+def copilot_failure(data):
+    _, output = review_cache_hook('copilot', 'PostToolUse', {
+        **data, 'toolResult': {'resultType': 'failure'},
+    })
+    return output
 
 
 def copilot_notice(data):

@@ -5,9 +5,11 @@ import argparse
 import copy
 from contextlib import contextmanager
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 from types import SimpleNamespace
 import sys
 import time
@@ -61,14 +63,15 @@ def read_json(path):
     return jobs.decode_json(read_bytes(path))
 
 
-def read_document(path, record, number, expected=None, *, recover=False):
+def read_document(path, record, number, expected=None, *, recover=False, retain=True):
     content = read_bytes(path)
     identity = plan.digest(content)
-    archive = review.safe_path(Path(record["spec"]["store"]),
-                               f"handoffs/{record['id']}/{number}-{identity}.json")
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    if not archive.exists() or plan.digest(read_bytes(archive)) != identity:
-        review.atomic_write(archive, content)
+    if retain:
+        archive = review.safe_path(Path(record["spec"]["store"]),
+                                   f"handoffs/{record['id']}/{number}-{identity}.json")
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        if not archive.exists() or plan.digest(read_bytes(archive)) != identity:
+            review.atomic_write(archive, content)
     if expected is not None and identity != expected:
         raise HandoffError("changed_report", "Submitted report changed; restore its retained bytes before retrying")
     saved = record.get("report_json_repairs", {}).get(str(number), {}).get(identity)
@@ -124,7 +127,11 @@ def script_text(folder, spec):
     template = (folder / "executor/workflows/autonomous-development.js").read_text()
     marker = "const handoff = null"
     plan.require(template.count(marker) == 1, "Pinned dispatch template is unavailable")
-    launch = {**spec, "jobs": [{key: item[key] for key in LAUNCH_FIELDS} for item in spec["jobs"]]}
+    launch = {**spec, "jobs": [{
+        **{key: item[key] for key in LAUNCH_FIELDS},
+        "review_descriptor": (jobs.assignments.launch_descriptor(
+            item["result_file"] + ".packet.json", "category-reviewer") if item["role"] == "reviewer" else ""),
+    } for item in spec["jobs"]]}
     return template.replace(marker, "const handoff = " + json.dumps(launch, ensure_ascii=True, sort_keys=True))
 
 
@@ -159,6 +166,17 @@ def require_launchable(folder, record, assignment, requests):
 
 
 def render(folder, record):
+    for job in record["spec"]["jobs"]:
+        if job["role"] == "reviewer" or job.get("packet", {}).get("progress_file"):
+            packet_path = review.safe_path(folder, str(
+                Path(job["result_file"] + ".packet.json").relative_to(folder)))
+            content = plan.encode(job["packet"])
+            if packet_path.exists():
+                plan.require(packet_path.is_file() and not packet_path.is_symlink() and
+                             packet_path.read_bytes() == content,
+                             "Private packet changed; use repair-script for this unclaimed batch")
+            else:
+                review.atomic_write(packet_path, content)
     script = script_text(folder, record["spec"])
     path = script_path(folder, record["id"])
     path.parent.mkdir(mode=0o700, exist_ok=True)
@@ -220,10 +238,11 @@ def request_identity(request):
 def reserve_requests(state, assignment, requests):
     requests = jobs.review_requests(assignment, requests)
     saved = assignment["review_dispatch"]
-    fresh = [item for item in requests if item["result_file"] not in saved["reservations"]]
-    plan.require(saved["calls"] + len(fresh) < assignment["limits"]["review_dispatches"],
-                 "Review dispatch allowance cannot cover the requested leaves and owner handback")
+    capacity = jobs.check_dispatch_budget(assignment, requests, saved["calls"])
+    if not jobs.capacity_slots(capacity) and "recovery_capacity" not in saved:
+        capacity = None
     checkpoint = copy.deepcopy(saved)
+    checkpoint.pop("recovery_capacity", None)
     for request in requests:
         path = request["result_file"]
         identity = request_identity(request)
@@ -235,7 +254,7 @@ def reserve_requests(state, assignment, requests):
         checkpoint["calls"] += 1
         checkpoint["reservations"][path] = {
             "identity": identity, "dispatch": checkpoint["calls"], "started": False, "role": request["role"]}
-    dispatches.checkpoint(state, {"assignment": assignment["id"], **checkpoint})
+    dispatches.checkpoint(state, {"assignment": assignment["id"], **checkpoint}, capacity=capacity)
     state["active"]["pending_requests"] = requests
 
 
@@ -249,8 +268,14 @@ def review_jobs(state, assignment):
         return [{**item, "dispatch": assignment["review_dispatch"]["reservations"][item["result_file"]]["dispatch"]}
                 for item in pending[:count]]
     saved = state["active"]["review_dispatch"]
-    plan.require(saved["calls"] < assignment["limits"]["review_dispatches"],
+    capacity = copy.deepcopy(saved.get("recovery_capacity"))
+    if capacity is not None:
+        capacity["owners"] = max(0, capacity["owners"] - 1)
+    plan.require(saved["calls"] + 1 + (jobs.capacity_slots(capacity) if capacity else 0) <=
+                 assignment["limits"]["review_dispatches"],
                  "Review dispatch allowance exhausted; preserve the ledger and incomplete outcome")
+    if capacity is not None:
+        saved["recovery_capacity"] = capacity
     saved["calls"] += 1
     directory = review.safe_path(Path(assignment["store"]), f"reports/owners/{assignment['id']}")
     path = directory / f"owner-{saved['calls']}.json"
@@ -453,13 +478,13 @@ def start(folder, args):
         return {"result_file": job["result_file"], "assignment": assignment["id"]}
 
 
-def report_for(assignment, record, number, *, expected=None, bind_reference=False):
+def report_for(assignment, record, number, *, expected=None, bind_reference=False, retain=True):
     job = selected_job(record, number)
     folder = Path(assignment["store"])
     path = review.safe_path(folder, str(Path(job["result_file"]).relative_to(folder)))
     recover = assignment.get("report_json_recovery_enabled", False)
     report, identity = read_document(path, record, number, expected.get("sha256") if expected else None,
-                                     recover=recover)
+                                     recover=recover, retain=retain)
     jobs.validate(assignment, job, report)
     if job["role"] == "review-owner" and report["outcome"] == "dispatch":
         require_launchable(folder, record, assignment, report["requests"])
@@ -472,7 +497,7 @@ def report_for(assignment, record, number, *, expected=None, bind_reference=Fals
         reference = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
         development, identity = read_document(
             reference, record, number, expected.get("development_sha256") if expected else None,
-            recover=recover)
+            recover=recover, retain=retain)
         jobs.development_report(assignment, development)
         plan.require(report["outcome"] == development["outcome"], "Owner report outcomes differ")
         receipt["development_sha256"] = identity
@@ -534,6 +559,14 @@ def check_report(folder, args):
     record = batch_record(state, args.batch)
     assignment = assignment_for(state, record, settings)
     job = selected_job(record, args.job)
+    if getattr(args, "report", None) is not None:
+        plan.require(candidate_path(folder, args.report) == Path(job["result_file"]),
+                     "Full-report precheck must use this job's assigned result file")
+        snapshot = report_for(assignment, record, args.job,
+                              expected=record["submitted"].get(str(args.job)), bind_reference=True, retain=False)
+        repair = record.get("report_json_repairs", {}).get(str(args.job), {}).get(snapshot["receipt"]["sha256"])
+        return {"valid": True, "accepted": False, "json_repairs": repair,
+                "next": "Finish, then collect for the unchanged acceptance checks"}
     candidate, repair = report_json.decode(
         read_bytes(candidate_path(folder, args.candidate)),
         recover=assignment.get("report_json_recovery_enabled", False))
@@ -674,6 +707,7 @@ def collect_review(state, record, assignment, reports):
             return None
         return reports[0]["development"]
     checkpoint = copy.deepcopy(state["active"]["review_dispatch"])
+    checkpoint.pop("recovery_capacity", None)
     for job, report in zip(record["spec"]["jobs"], reports):
         checkpoint["reports"].append({
             "role": job["role"], "result_file": job["result_file"],
@@ -744,6 +778,31 @@ def restore_executor(folder, args):
         return result
 
 
+def regular_file_digest(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as stream:
+        plan.require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "Generated packet must be a regular file")
+        identity = hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            identity.update(chunk)
+    return identity.hexdigest()
+
+
+def restore_packet(path, packet):
+    expected = plan.encode(packet)
+    identity = regular_file_digest(path)
+    if identity == plan.digest(expected):
+        return
+    archive = path.with_name(path.stem + "-changed-" + identity + ".json")
+    if archive.exists() or archive.is_symlink():
+        plan.require(regular_file_digest(archive) == identity, "Packet recovery archive differs")
+    else:
+        path.rename(archive)
+        review.sync_directory(path.parent)
+        plan.require(regular_file_digest(archive) == identity, "Packet changed during recovery; retain its archive")
+    review.atomic_write(path, expected)
+
+
 def repair_script(folder, args):
     with locked(folder):
         state = run.load(folder)
@@ -751,6 +810,12 @@ def repair_script(folder, args):
         record = batch_record(state, args.batch)
         plan.require(record["status"] == "prepared",
                      "Only an unclaimed script may be repaired; collect or reconcile a claimed batch")
+        for job in record["spec"]["jobs"]:
+            if job["role"] == "reviewer" or job.get("packet", {}).get("progress_file"):
+                packet_path = review.safe_path(folder, str(
+                    Path(job["result_file"] + ".packet.json").relative_to(folder)))
+                if packet_path.exists() or packet_path.is_symlink():
+                    restore_packet(packet_path, job["packet"])
         path = script_path(folder, args.batch)
         if path.exists():
             plan.require(path.is_file() and not path.is_symlink(), "Generated script must be a regular file")
@@ -805,7 +870,11 @@ def parser():
             command.add_argument("--batch", required=True)
         if name in ("start", "finish", "submit", "check-report", "recover-report"):
             command.add_argument("--job", type=int, required=True)
-        if name in ("submit", "check-report", "recover-report"):
+        if name == "check-report":
+            source = command.add_mutually_exclusive_group(required=True)
+            source.add_argument("--candidate")
+            source.add_argument("--report", help="Precheck the assigned full report and any owner reference")
+        if name in ("submit", "recover-report"):
             command.add_argument("--candidate", required=True)
         if name == "recover-report":
             command.add_argument("--evidence", required=True)

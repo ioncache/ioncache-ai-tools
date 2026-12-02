@@ -165,17 +165,31 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   and audit archives from live acceptance. File hints are not edit allowlists;
   review the actual correction delta while preserving HEAD/index ownership.
 - `review_assignments.py` freezes source-language evidence and all policy
-  resources in schema-3 phase plans with unique report namespaces, separately
+  resources in schema-4 phase plans with unique report namespaces, separately
   from review switches and user exclusions. JSDoc requires
   JavaScript; general categories adapt to the actual stack. Unknown language
   facts leave coverage unresolved, not a permission fence. Retain old evidence
   and consumed work when a corrected contract requires a new phase.
+  `review_progress.py` checks per-report assessment readiness and the final merge,
+  without launching workers. `review_premises.py` seals scoped evidence, not truth.
+  `review_findings.py` owns public category IDs and structured relationships.
+  `review_timing.py` projects caller-owned lifecycle evidence into a compact
+  summary or `--run-details` output without creating review state or gates.
+  Keep whole-file read records and the original discovery provenance through
+  report repair, independent assessment and publication.
 - `review_records.py` owns cross-harness report storage under shared external
   XDG state, separately from loop ledgers and development acceptance. Keep
   controller-pinned report paths unchanged and archive byte-identical copies.
   Run IDs propagate through new phase packets; old phases remain readable.
   Preserve originals and rejected candidates, record only observed native
   identities, and keep the `review-records` opt-out independent of review coverage.
+- `review_entry.py` owns ordinary standalone entry and native routing. Matching
+  source, options, original user intent, host and plugin content share immutable
+  input definitions, never workers or findings. Serialize first-writer preparation,
+  preserve both proposed and selected decisions, and expose the definition identity.
+  Check CLI availability/flags in code; actual worker receipts establish access
+  and lifecycle behavior. Unknown readiness alone is not a direct-dispatch reason.
+  Keep real native invocation checks distinct from offline runner fixtures.
 - `scripts/review_comments.py` publishes review-code findings for the
   `--post-comments` caller step in `skills/review-code/POSTING.md`. It checks
   eligibility, anchors comments to the merge-base diff, applies the sensitive

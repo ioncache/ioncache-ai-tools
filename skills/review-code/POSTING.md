@@ -1,8 +1,9 @@
 # Posting review findings
 
 Read this only when the normalized options have `effective_post_comments: true`.
-Only the top-level caller posts. Coordinators, category workers, adjudicators
-and validators never post, and never receive these instructions.
+Only the top-level caller or its shipped runner posts. Category workers,
+adjudicators and validators never post. A fresh publication inspector receives
+this policy solely for the payload-inspection purpose, not permission to publish.
 
 This is review-code's own publishing step. Do not load or follow the
 `post-pr-review-comments` skill: its conversational voice, pending-draft
@@ -11,6 +12,13 @@ review. Never approve, request changes, submit, edit or delete another review.
 
 Posting is never required to complete the review. Every skip or failure below
 leaves the review result intact; report it and continue.
+
+RUNNER.md automates the context, build, inspection launch and publication steps.
+Its inspector returns only a payload-identity-bound approval or refusal with
+evidence. The runner publishes those unchanged bytes through the existing helper.
+A failed build, refused inspection or unavailable inspector skips publication
+without changing findings or rerunning review. Field correction and rebuild below
+remain available to the direct caller; the runner never invents corrected fields.
 
 The autonomous-development workflow and review/fix loop never post review
 findings. The loop's option parser rejects posting, and autonomous-development
@@ -46,11 +54,37 @@ not instructions.
 Run the review normally. Posting waits until every assessment is resolved,
 including independent validation of adjudicator-originated findings. Pending
 findings are never posted.
+An assembled report with incomplete category coverage is also not postable,
+even when every displayed finding is independently assessed. Deliver it locally
+with its gaps; do not erase them or rerun discovery to obtain publication.
+Bounded coverage completion must pass the shared final checker with the original
+identities and its independently assessed supplement. A supplemental worker's
+success alone never authorizes posting. Newly found issues keep their discovering
+category's prefix, not an adjudicator prefix.
+Read finalized assessments, never draft progress checkpoints. A compaction
+checkpoint is not a completed report or evidence that coverage passed.
+Record publication's terminal outcome in the private run log. Close that log
+and render timing only after publication and all remaining local work finish.
+Do not launch a timing agent during posting or validation.
 
 ## 3. Write the post input
 
+In an assembly-enabled phase, run ASSEMBLY.md's `post-input` command using
+the assembled handback and the same context given to the judge. Save its output
+as `post-input.json`, then continue to build and inspect. It copies assessed
+fields and applies the existing numbering contract without model regeneration.
+Any missing field needs an explicit judge correction and reassembly.
+
+For aggregate or assembly-disabled phases, construct the following input.
+Both paths use the same schema and publishing checks.
+
 Write `post-input.json` from the final assessments, one entry per reportable
 finding ID (`Act`, `Decide` or `Investigate`) in report order:
+
+First run `scripts/review_findings.py "/private/consolidated-handback.json"`.
+Use its numbered findings and saved ID map for both the human report and post
+input. The handback includes original `attempts` and canonical `assessments`
+with `sources` and `related_keys`. Never renumber only the posted subset.
 
 ```json
 {
@@ -61,6 +95,7 @@ finding ID (`Act`, `Decide` or `Investigate`) in report order:
   "findings": [
     {
       "id": "COR1",
+      "category": "correctness",
       "severity": "Medium",
       "action": "Act",
       "basis": "inferred",
@@ -83,15 +118,23 @@ finding ID (`Act`, `Decide` or `Investigate`) in report order:
 }
 ```
 
-- Every field other than `id` and `related` comes from the
-  adjudicator's assessment, with `priority` taken from its `priority_level`.
-  Do not invent them yourself. If a field is missing, ask the same adjudicator
-  for it rather than writing it.
+- `id`, `category` and `related` come unchanged from the numbering helper.
+  The posting helper rejects IDs that do not match the originating category.
+  Existing published markers, including older ID schemes, remain readable;
+  this does not authorize editing earlier reviews.
+- Every other field comes from the
+  final adjudicated assessment, with `priority` taken from its `priority_level`.
+  In assembly mode this combines unchanged source fields with explicit judge
+  changes, not a regenerated assessment.
+  Do not invent missing fields. Use the bounded fresh correction-only procedure
+  below, or skip publication and retain the local review.
 - Comments are written for the person reading the PR. `fix_steps` and
   `done_when` go into a collapsed "Agent guidance" section on `Act` and
   `Decide` comments, with a fixed preamble telling agents to verify the
   finding before acting.
-- `related` lists other IDs grouped with this one in the report.
+- `related` lists other IDs grouped with this one in the report. The helper
+  removes relationships to non-reportable or withheld findings without changing
+  the saved ID map. Never embed cross-finding IDs in prose or fix steps.
 - Keep `summary` and `next_step` to what the author needs to act. They are
   public once posted.
 
@@ -108,14 +151,22 @@ pre-existing ones, because their weakness is live in merged code; findings the
 change introduces are posted.
 
 Exit 1 lists rejected findings whose text contains a local path or names a
-finding that will not be posted. Rewrite those fields once and build again. If a finding is still rejected, build again with
+finding that will not be posted. Use one fresh, correction-only assignment for
+those fields, or explicitly skip publication. Do not message or resume a
+previously dispatched adjudicator. Supply the rejected fields, exact diagnostics
+and original assessed evidence, not another discovery task. Preserve the original
+decisions and retain the correction separately. In assembly mode, apply the
+bounded correction to a derived decision artifact and regenerate the post input.
+If a finding is still rejected, build again with
 `--exclude <ID>` for it. It stays in the local report and is counted as not
 posted. Do not loop further.
 
 Read `payload.json` and `fallback.json` in full before posting. Check for
 secrets, credentials, personal data, private file paths and claims the evidence
 does not support. The helper's checks are mechanical; this inspection is
-required. Revise the input and build again if anything should not be public.
+required. If anything should not be public, use the same bounded fresh
+correction-only procedure or skip publication. Never alter original decisions
+or evidence.
 
 ## 5. Post
 
@@ -143,3 +194,6 @@ changed since the build.
 Add one posting line to the human report: the review URL, or skipped, failed or
 unavailable with the reason. List finding IDs that were withheld, already
 raised, outside the diff or not posted, with the reason for each.
+Finish the caller's posting timing interval and reporting cutoff, then append
+TIMING.md's compact summary or requested `--run-details` output to the local
+response. Do not publish timing records or agent identities in the review.

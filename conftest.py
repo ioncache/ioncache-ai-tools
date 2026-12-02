@@ -41,7 +41,7 @@ def repository_seeds(tmp_path_factory):
         root.mkdir()
         subprocess.run(["git", "init", "-q", "-b", "main", str(root)], env=env, check=True)
         for key, value in (("user.name", "Test fixture"), ("user.email", "fixture@example.invalid"),
-                           ("commit.gpgsign", "false")):
+                           ("commit.gpgsign", "false"), ("maintenance.auto", "false"), ("gc.auto", "0")):
             subprocess.run(["git", "-C", str(root), "config", key, value], env=env, check=True)
         if kind == "DevelopmentRunTests":
             subprocess.run(["git", "-C", str(root), "remote", "add", "origin",

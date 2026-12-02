@@ -6,6 +6,10 @@ does not add a review purpose, launch agents, or change ledger allowances.
 
 ## Start or resume
 
+SETUP.md performs initialization for ordinary standalone reviews and retains
+this directory reference. Do not initialize a second run after using it.
+Continue to use this protocol for native provenance and complete report archival.
+
 Resolve `../../scripts/review_records.py` relative to this installed skill.
 After discovering the target, initialize one record run from the host's project
 directory, before allocating requests or reports. This directory controls

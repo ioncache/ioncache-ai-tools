@@ -60,7 +60,7 @@ the assigned worker's responsibility, never a predicted-usefulness shortcut.
 
 Use [PACKETS.md](PACKETS.md) and the shared preparation/check helper.
 Each packet contains one canonical category standard, approved same-purpose
-project requirements, [PROTOCOL.md](PROTOCOL.md), and only its applicable
+project requirements, [PRINCIPLES.md](PRINCIPLES.md), [PROTOCOL.md](PROTOCOL.md), and only its applicable
 assessment modules. Never pass the full inventory, generic composers, another
 category checklist, sibling findings or implementation conversation to discovery.
 
@@ -74,8 +74,8 @@ the scope; it does not depend on a directory-owner map.
 Freeze source contents and packet identities in the phase plan. Missing
 instructions or evidence leave coverage incomplete, not an exemption.
 Known extra category/generic review guidance invalidates that assignment;
-replace it under permitted bounds with corrected instructions, or report the
-limitation and continue other authorized work. Unknown hidden context is
+report the precise coverage limitation without repeating discovery, and continue
+other authorized work. Unknown hidden context is
 disclosed separately, never described as verified pristine context.
 
 ## Actionability

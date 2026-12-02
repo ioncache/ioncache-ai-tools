@@ -1,7 +1,9 @@
 # Review request and handback
 
-These are host-neutral records carried in prompts and reports, not new ledger
-events. [RECORDS.md](RECORDS.md) owns their durable storage. Structured Markdown or JSON may carry them;
+These are host-neutral records carried in assigned files and the private
+[run log](RUN.md), not reviewer-to-reviewer messages or review/fix ledger events.
+[RECORDS.md](RECORDS.md) owns their durable storage.
+Structured Markdown or JSON may carry them;
 use the field names below so the caller can check completeness. Preserve all
 candidate evidence needed by a calling loop, even when the human report is
 short. Never silently truncate a record to fit that report.
@@ -17,6 +19,7 @@ The caller supplies:
 | `standards`, `constraints` | The CRITERIA.md standards inventory, authoritative requirements/design references, source identities, read/access evidence, essential versus supporting roles, and exceptions; execution constraints, user-supplied exclusions with provenance, read-only authority, allowed checks, and limits. |
 | `phase_plan` | PACKETS.md's phase identity, frozen effective registry, source-language inventory/evidence, technical-applicability decisions, complete policy-resource snapshot, category packets and replacement bounds. Shipped review controls are independent of writing-skill activation. |
 | `settled_decisions` | Decisions already made and their rationale, or an explicit empty list. Do not reopen them without new contradictory evidence. |
+| `premises` | Immutable, identity-bound source facts under the shared evidence contract below; an explicit empty list when none exist. |
 | `history` | Relevant previous findings and evidence-backed dispositions, or an explicit empty history. |
 | `mode`, `capabilities` | `nested` or `flat`, plus current host lifecycle and selection observations and their sources. Include actual collection/cancellation controls, possible synchronous-to-background transitions, and disclosed stopping limitations. No inline execution. |
 | `strategy`, `main_min_severity` | The options helper's `effective_strategy`, `specialists` or `sweep-first`; ordering cannot change required assignments or isolation. Main-table floor `High`, `Medium`, or `Low` (default), applied after actionability assessment. |
@@ -56,8 +59,38 @@ assessments. Shared availability or suitability citations can identify the same
 source; they cannot establish another launch's actual model. Preserve referenced
 material with the handback and check its identity before reuse and completion.
 Missing, changed, or unreadable references leave affected coverage incomplete.
-This adds no ledger fields, cross-run cache, or reviewer permission to write
-shared records.
+Reviewers may not write arbitrary shared records. The tool-owned run cache
+retains retrieved source evidence, not reviewer-authored analysis. Private
+project evidence must not be promoted into the machine-wide documentation cache.
+
+### Reusable third-party premises
+
+Each record has `key`, `claim`, `scope`, `version`, `source`, `content`,
+`status` (`supported`, `unresolved`, `contradicted`), `limitations` (string list)
+and `identity`. `scope` identifies the precise operation and conditions;
+`version` identifies the applicable API/package contract or explicit unversioned
+source. Retain the authoritative citation and the source text supporting only
+the stated claim. A copied summary is not the whole document or evidence for
+an unstated detail. Never include credentials or personal data.
+
+The caller seals records with `scripts/review_premises.py seal` and retains
+them in private scratch. `lookup` matches key, scope and version exactly and
+returns uncertainty unchanged. Hashes check identity, not truth or authority.
+Report adjudication independently checks support and applicability, without
+refetching an already adequate source. Final merge reuses that checked evidence.
+Do not impose a fresh-fetch-per-pass rule unless the user actually requires it.
+
+For a supported native documentation lookup, the run cache claims one in-flight
+operation and retains its source response before optional global summarization.
+Other reviewers continue unrelated checks or retain the precise gap, without
+messages or duplicate fetches. Claims are bounded and stale completions cannot
+overwrite a newer owner. Source, request parameters, snapshot, coverage and
+limitations remain bound to each entry. See
+[the cache contract](../../docs/documentation-cache.md).
+Uncached research remains within native permissions; the cache does not cover
+arbitrary investigation or certify the truth of its contents.
+Do not edit frozen packets to distribute new evidence. No premise status changes
+tool permissions or hides an unresolved material risk.
 
 ## Assignment and pass result
 
@@ -66,6 +99,25 @@ Allocate assignments before launch. Each has an `assignment` identifier,
 `scope`, applicable `standards`, `snapshot`, `selection`, explicit
 non-goals, all caller read/tool `constraints`, and a `completion` criterion.
 Each specialist also has an absolute `result_file` under `scratch_directory`.
+New category packets also name an assignment-private `progress_file`, or null
+when `review-work-progress` is disabled. It contains that worker's own read
+receipts and draft evidence, not messages or shared conclusions. It is never
+another worker's input and never establishes native completion. Keep the packet
+and progress path available through native compaction; the assignment continues
+without redispatch. Completed results remain immutable after collection.
+With source batches enabled, the helper may also write bounded source pages
+under that assignment's `<progress_file>.sources/` directory. They are read-only
+delivery artifacts for their owner, never shared drafts or automatic read credit.
+New `coverage_contract: 1` phases may add one coverage supplement per original
+otherwise-complete report. Its packet keeps the same category and frozen rules,
+and binds `coverage_recovery` to the original attempt, packet, result, assessment
+and named source gaps. It owns no replacement shard. Keep both attempts active
+and retain both independent assessments; unavailable supplements retain their
+history and leave the original gap open. A supplement cannot recursively request
+another. Its candidates retain the discovering category's public ID prefix.
+All new leaf packets freeze IO.md, including report adjudicators, finding
+validators and merge adjudicators. Another worker's packet grants no access to
+its progress, drafts or transcript.
 Include the whole candidate-file inventory for each category and any
 capacity-only owned subset. A language-specific assignment also carries its
 frozen technical-applicability decision and matching paths; the full plan retains
@@ -91,6 +143,31 @@ Each result includes:
 | `outcome` | `complete`, `partial`, or `failed`; an empty findings list alone never establishes completion. |
 | `candidates` | All observations, including uncertain candidates and recurrence evidence. |
 
+For packets with `boundary_traces_required`, coverage also carries the structured
+`boundary_traces` and `boundary_coverage` from their category contract. These name actual
+producer, intermediate and consumer files, their source evidence, and linked
+candidate keys. Every declared path needs a whole-file read, not only the changed
+inventory. The worker closes this worklist and uses its supplied record precheck
+before submission. Mechanical success cannot prove that an undiscovered caller
+was unnecessary; independent assessment still checks the real boundaries.
+The flag controls only integration's structured trace records. Necessary
+supporting-caller reads apply to every category within its own purpose.
+`coverage.caller_files` lists identified supporting paths; each listed file
+needs a whole-file receipt for a complete result. The progress helper retains
+this worklist separately from completed reads and adds it to the final report.
+Recorded `caller_exclusions` retain reasons for correcting mistaken planned
+callers; they do not remove owned-file or boundary-trace read requirements.
+Registration never certifies that all relevant callers were discovered.
+Packets with `claim_sources_required` also require a `coverage.claim_sources`
+entry for every candidate and every `coverage.rejected_hypotheses` key.
+Each entry records `key`, `paths`, `status` (`open` or `complete`) and a `reason`
+connecting the requirement and actual behavior to the chosen source boundary.
+All declared paths require whole-file reads; complete reports cannot contain
+open or unaccounted claims. Rejected hypotheses outside `candidates` retain
+their key and reason, including through progress checkpoints. This adds source
+accounting within the original category assignment, not another audit or worker.
+It does not prove that no necessary source was missed.
+
 Diagnose and repair format-only errors under PACKETS.md before declaring an
 assignment incomplete. Preserve the original and an auditable corrected copy;
 reformatting existing analysis neither repeats a review nor consumes a
@@ -99,8 +176,8 @@ contract violations remain incomplete, with the precise cause reported.
 Compare returned IDs, purposes, instruction sets, worker identities, and
 snapshots with the assignment map, not just the number of reports.
 Separate reports from a reused context do not establish independent coverage.
-A bundled or contaminated assignment remains incomplete; replace it with
-fresh single-purpose assignments within existing authority and limits.
+A bundled or contaminated assignment remains incomplete; preserve and assess
+its existing observations without launching replacement category reviewers.
 A known conflicting review assignment or unrelated review-skill load is
 contamination, not a harmless unknown. PROTOCOL.md's ambient project instructions
 must be ignored, not applied as additional standards. Every reviewer uses that
@@ -108,30 +185,33 @@ same distinction, records `coverage.ambient_sources`, `reference_sources` and `c
 and discloses visibility limits without making coverage partial solely for
 ambient instructions. Only its explicitly supplied ruleset governs the review.
 Reading project standards as evidence, including references to another
-category's source, does not import their instructions. Before replacing an
-isolation-only partial report, have the existing adjudicator assess that claim.
+category's source, does not import their instructions. Include an isolation-only
+partial report in its report adjudicator's original file inputs.
 A verified source-read-only misclassification can use PACKETS.md's separate,
 identity-bound assessment without changing the original report or frozen packet.
 Otherwise-complete coverage remains required; empty findings never waive it.
-Do not repeat a known blocking assignment condition unchanged;
-require evidence that its cause was removed before a counted replacement.
+Only an immediate native startup failure before work can qualify for a retry,
+under RUN.md; a completed or partial investigation never does.
 Context the host loads into every agent (project instruction files, user memory,
 hook notes) is a visibility limitation, not contamination; do not replace a pass
 for it alone.
 Hidden host instructions are a separate visibility limitation; do not claim
 their absence was verified. Use PACKETS.md's chronological attempts, active map
-and shared category replacement allowance. Keep failed records unchanged.
+and invocation-wide startup retry accounting. Keep failed records unchanged.
 A report for the wrong snapshot is not a completed pass.
 The report file contains this entire record; its returned path is only a
 handoff pointer. Reading a path or a short completion message is not reading
 the result. File handoff does not relax the review's read-only target boundary.
 When delegating validation, send the assignment-to-file map, not retyped
-findings. The adjudicator reads the complete original reports, any format-repair records,
+findings. Report and aggregate adjudicators read the complete original reports, any format-repair records,
 and their frozen assignment packets
 within the caller's constraints, assessing actual purpose and applicability
 under ASSESSMENT.md as well as finding validity. Hook approval checks authority,
 not the truth of report contents;
 it never substitutes for adjudication.
+In assembly-enabled phases, the merge adjudicator reads all prepared assessments
+and consults originals for specific reconciliation gaps under ASSEMBLY.md,
+without repeating completed report-level coverage audits.
 Include caller-observed native worker identities in that map; do not infer
 missing launches from a child's unobservable identity. Unknown native visibility
 is a disclosed limitation, not proof of reuse. Source-supported inferred
@@ -147,6 +227,7 @@ present. Match identity by trigger, incorrect behavior, and consequence, not a
 changing line number or a shared symbol. Record consequential premises and their
 source, including whether PR text was corroborated. A test-gap candidate that
 describes production misbehavior must include its reachability investigation.
+Reference reused premise identities in `evidence`, retaining each claim's limits.
 
 `basis` is required: `observed` means the claimed behavior was executed or
 directly seen in an artifact; `inferred` means it was reasoned from source.
@@ -171,6 +252,24 @@ consequential uncertainty, or `false` for a style-only or genuinely immaterial
 observation, with its reason. Record `duplicate_of` only for a true duplicate,
 using its canonical key. Disposition and publication do not change materiality.
 
+Final canonical assessments also retain `sources`, a nonempty list of
+`{attempt, key}` references to original discovery candidates, and `related_keys`,
+a list of other canonical issue keys sharing a correction. Deduplication is
+the adjudicator's semantic decision; the helper assigns IDs from that provenance.
+Do not write `ADJ1`, `COR1` or other public finding IDs into assessment prose,
+`fix_steps` or suggestions. Keep instructions self-contained and relationships
+structured. The caller numbers once before display/disclosure filtering and
+uses the same map for the human report and posting.
+
+For genuinely new adjudicator discoveries, retain the coordinator origin on
+the original candidate and obtain a fresh, single-category validation report.
+Keep that validator's own specialist observations, purpose-specific packet and
+original-candidate reference as a separate provenance attempt in the consolidated
+numbering input. It is not an extra category-coverage attempt or permission to
+reset coverage limits. Never relabel the adjudicator's original report as
+specialist work. Only independently supported category observations can supply
+the public prefix; pending validation is not a numbered finding.
+
 Each reportable assessment (`Act`, `Decide`, or `Investigate`), and each valid
 or uncertain material assessment even with `report_action: None`, also has:
 
@@ -186,7 +285,11 @@ or uncertain material assessment even with `report_action: None`, also has:
 - `introduced`: `false` when the issue predates the reviewed change.
 - `done_when`: the test or check that shows the correction worked, or `null`
   when none is identified.
-- `locations`: every affected `path:line`, plus affected callers or documentation.
+- `locations`: every affected `path:line` or `path:start-end`, plus affected
+  callers or documentation. Structured records use `path`, optional `start_line`
+  and `end_line`; the renderer also preserves observed `file`, `start`, `end`
+  and `line` aliases. Conflicting aliases, missing paths and invalid ranges need
+  correction, not an `unknown` placeholder. Original records remain unchanged.
 - `sensitive`: whether public disclosure could expose an exploitable weakness
   or personal data. Missing disclosure assessment is not clearance to publish.
 - `public`: a separately disclosure-reviewed presentation with nonempty `title`,
@@ -201,7 +304,18 @@ Use [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for unresolved reporting independently
 of fix scope. Retain these fields for pre-existing, ignored and out-of-scope
 issues too, not just findings selected for correction.
 
-When the request's `posting` is not `null`, each reportable assessment also has:
+Incremental report adjudicators explicitly judge these assessment fields.
+With `decision_contract: 1`, they return ASSESSMENT.md's judgments and necessary
+corrections; code carries unchanged candidate payload into the full assessment.
+Legacy or opted-out packets return the full assessment fields once.
+With code assembly enabled, the final judge uses ASSEMBLY.md's reference-based
+decisions instead of repeating them. Unchanged fields are copied, including
+private evidence and extension fields. The judge still verifies and owns the
+final decisions; code does not infer validity, duplicates or priority.
+
+When the request's `posting` is not `null`, each final reportable assessment
+also has the fields below. In incremental mode, only the final judge receives
+posting context and supplies these fields; earlier report assessments omit them.
 
 - `anchor`: `{path, side, start_line, line}` on the diff from `merge_base` to
   `reviewed_commit`, where the change introduces the issue, or `null` when no
@@ -241,6 +355,10 @@ was independent. Pending is a handback state, not a ledger decision value;
 the caller schedules validation before recording a decision. Adjudicator
 discoveries use the `coordinator` origin for ledger compatibility. Do not
 spawn a verifier per finding by default.
+For a genuinely new adjudicator discovery, obtain an independent single-category
+validation pass with a registered discovery category and specialist-origin
+candidate record. Retain its original adjudicator discovery too. Do not invent
+specialist provenance merely to obtain a public ID.
 
 ## Consolidated handback
 
@@ -250,6 +368,20 @@ Return the human report from [ASSESSMENT.md](ASSESSMENT.md), the original reques
 identity, the assignment map and pass results, all candidates and assessments,
 check evidence, selection limitations, and the final snapshot comparison.
 Give an overall `complete`, `incomplete`, or `blocked` outcome and explain it.
+Include original `attempts`, final `assessments`, the public ID map and the
+incremental adjudication file when enabled. The final mechanical check consumes
+that file under PACKETS.md; an earlier category-only check is insufficient.
+For an assembly-enabled phase, generate the finding records and ID map with
+ASSEMBLY.md's helper. Retain the immutable merge inputs, original decisions,
+original report assessments and generated receipt. Append caller-owned request,
+coverage, snapshot comparison and execution metadata without editing findings.
+Assembly completion alone does not establish the final snapshot or semantic
+coverage; the caller still reports those checks.
+Also retain `timing_file`, the caller-owned sidecar under [TIMING.md](TIMING.md),
+or an explicit unavailability reason. This belongs to the consolidated handback,
+not the exact-keyed coverage handoff or schema-1 ledger events. The display flag
+does not discard observations; the caller's final response always includes the
+compact total and breakdown. Timing availability is not an acceptance condition.
 Keep the complete evidence in private result files or the calling loop's
 ledger, separate from the human report. A short report must not erase rejected
 candidates, and a complete handback must not dump them into the human report.
@@ -295,5 +427,5 @@ not by adding fields to exact-keyed events. Workers never write that ledger.
 | A shared request record changes or disappears | Each affected recipient reports the identity or access failure. | Preserve available evidence and incomplete coverage; never infer missing constraints or substitute a summary. |
 | A caller receives a pending adjudicator-originated assessment | Caller schedules bounded independent validation using original reports and the pinned snapshot. | Keep the assessment pending until evidence-backed validation returns; failed validation cannot authorize a fix or completion. |
 | A tiny change needs security and documentation checks | Caller allocates separate fresh workers and purpose-specific instruction sets, even if one worker could read all the code. | No inline shortcut or bundling; each reviewer reports its own applicability and evidence. |
-| One worker returns eight differently named standards reports | Caller compares actual worker identities and instruction sets with the assignment map. | Reject the coverage claim and dispatch fresh single-purpose replacements; report incomplete if existing limits prevent recovery. |
+| One worker returns eight differently named standards reports | Caller compares actual worker identities and instruction sets with the assignment map. | Reject the coverage claim, preserve its observations, and report the affected gaps; never restart the category roster. |
 | The host limits simultaneous launches | Caller queues distinct assignments using the observed host limit. | Never invent an agent budget, combine purposes, or reduce required coverage to fit concurrency. |

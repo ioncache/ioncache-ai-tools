@@ -1,7 +1,7 @@
 ---
 name: review-code
 description: Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Reports findings without applying fixes.
-argument-hint: "[target] [--help] [--post-comments] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL]"
+argument-hint: "[target] [--help] [--checks targeted|source] [--run-details] [--post-comments] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL]"
 ---
 
 # Read-only code review
@@ -9,15 +9,26 @@ argument-hint: "[target] [--help] [--post-comments] [--lead-model MODEL] [--revi
 Do not edit code, apply fixes, commit, push, or post review comments. Return
 findings to the caller. A coordinating review-and-fix workflow may act on
 them separately; this skill remains read-only toward the reviewed tree.
-The caller/coordinator may write private request, option, instruction, and
-lossless report-repair records; leaf workers may write only assigned result files.
+The review coordinator may write private request, option, instruction, lifecycle, timing, and
+lossless report-repair records; leaf workers may write assigned result and private progress files and
+disposable artifacts of permitted isolated checks.
 Allocate them through [RECORDS.md](RECORDS.md) in shared private storage outside
 every repository, with explicit opt-out and storage-failure recovery.
 They never authorize code or ledger edits.
+Use the canonical roles in ORCHESTRATION.md. Every worker writes its exact
+assigned record and finishes; native completion is the notification. No agent
+messages, sibling broadcasts or shared chat files. The run cache shares
+retrieved source evidence only, never another reviewer's findings.
 
 The one exception to not posting is `--post-comments`. After the review
 completes, the top-level caller alone publishes reportable findings by
 following [POSTING.md](POSTING.md). Review workers never post.
+
+Reviewing is not a routine test-suite run. The default permits only bounded,
+claim-directed checks in isolated disposable copies with suitable existing
+dependencies. Never install dependencies automatically or write the reviewed
+tree, including ignored files. `--checks source` disables execution.
+Explicit caller constraints and native permissions still apply.
 
 ## Assigned roles
 
@@ -30,8 +41,19 @@ The remaining sections are for an unassigned invocation.
 
 ## Invocation
 
-Follow [OPTIONS.md](OPTIONS.md) before target discovery. Bare invocation runs
-with defaults; `--help` displays options without a review. Explicit role model
+Use [SETUP.md](SETUP.md)'s `review_entry.py` for every new standalone Git review.
+Execute its returned `next_command`; do not choose between the runner and native
+task dispatch yourself. Code checks installed CLI capabilities, selects the route,
+reuses the same frozen inputs for matching requests, and owns execution and reporting.
+An unverified prerequisite is not an observed failure. Do not invent a separate
+diagnostic-model approval requirement or skip the entry because no probe was run.
+Use [DISPATCH.md](DISPATCH.md) only for the entry's explicit `mode: direct`
+fallback, a native denial of the entry command, or the setup opt-out.
+Never generate a controller or inspect helper implementations to discover interfaces.
+Read detailed contracts only for the current stage or an exceptional case.
+Pinned loop/development requests retain their owning controller's setup.
+Bare invocation runs with defaults; `--help` uses OPTIONS.md without a review.
+Explicit role model
 and effort flags override defaults within host restrictions. Automatic model
 selection is the default for unspecified roles, with configured-model recovery
 and an independent `review-auto-model-selection` opt-out.
@@ -57,12 +79,31 @@ to the change. Out-of-scope does not mean invalid.
 
 ## Before dispatch
 
-Follow [RECORDS.md](RECORDS.md) to initialize or reuse the shared run directory
-and record observed harness and per-role model metadata. Record every role's
-complete report there, not just the findings shown to the user.
+SETUP.md initializes storage, fingerprints the source, freezes purpose-specific
+packets and reserves the initial roster. Reuse its manifest after compaction.
+Do not repeat those operations manually. RECORDS.md describes archive collection
+and recovery; preserve every role's complete report, not only displayed findings.
 
-Follow [ORCHESTRATION.md#pre-launch-readiness](ORCHESTRATION.md#pre-launch-readiness)
-before allocating dependent passes or launching a coordinator. Identify and
+After valid option normalization, begin caller-owned timing capture under
+[RUN.md](RUN.md) and [TIMING.md](TIMING.md). Reserve attempts before dispatch.
+Never rerun the category roster. Only an immediate startup failure before work,
+with another successful initial reviewer, permits one same-scope retry.
+All-initial failure is systemic: stop reviewer dispatch and retain diagnostics.
+Always end the review with the compact elapsed-time
+summary. `--run-details` adds the per-agent breakdown, timeline and recorded
+waits; it does not control whether measurements are retained or launch more work.
+Unavailable timing never prevents returning the review's findings.
+Render timing only after every worker, validation, assembly, check and optional
+publication finishes and the run log is closed. No timing agent.
+Import available native lifecycle evidence once after terminal cleanup, before
+closing the log; do not scan transcripts or render timing while workers run.
+Compaction continues the same assignment. Category reviewers persist their own
+read ranges, candidates and next steps through PACKETS.md's progress helper,
+then finish remaining work. Never append coordinator-invented capacity limits
+or instructions to return early to a generated launch prompt.
+
+Complete SETUP.md's readiness and selection fields
+before dependent dispatch or launching a coordinator. Identify and
 read the authoritative requirements and design, resolve essential reference
 access, and establish the actual collection and cancellation mechanisms.
 An inaccessible supporting copy does not displace an accessible authoritative
@@ -82,10 +123,12 @@ that purpose's review instructions. There is no inline or small-check exception.
 Do not combine standards, reuse a worker for another purpose, or treat separate
 pass records as separate contexts. This applies to full and focused reviews.
 
-Read [CRITERIA.md](CRITERIA.md), [CONTRACTS.md](CONTRACTS.md), and
-[PACKETS.md](PACKETS.md). They define the category inventory, bounded packet
-preparation and evidence handback. Use [ASSESSMENT.md](ASSESSMENT.md) for
-assessment and the human report. Establish the standards inventory
+The helper freezes the category inventory and purpose-specific policy
+into packets; the coordinator need not read the full catalog
+to reproduce them. Load [PACKETS.md](PACKETS.md) for exceptional scopes, direct
+handoffs and recovery, not to hand-build routine setup or collection.
+The assessment workers receive frozen assessment policy; use
+[ASSESSMENT.md](ASSESSMENT.md) for human-report questions. Establish the standards inventory
 before allocating passes. Apply the actionability policy to recommendations
 as well as presentation.
 
@@ -128,7 +171,8 @@ evidence-backed selection, otherwise preserve configured defaults and explain
 the evidenced limitation before launch. An omitted model flag alone does not
 justify fallback. Never ship or invent a model ranking.
 
-Reuse the caller's snapshot. For a standalone Git review, resolve
+Reuse the caller's snapshot. SETUP.md already captures the standalone identity;
+do not fingerprint it again during initial preparation. For other Git reviews, resolve
 `../../scripts/review_ledger.py` relative to this installed skill and run:
 
 ```sh
@@ -149,7 +193,25 @@ text rather than target content, and reject submodules and special files.
 Non-Git or required excluded inputs need an explicit alternative identity
 and coverage limitation; never present them as protected by this fingerprint.
 
-Check worker reports promptly. Diagnose and repair formatting errors through
+DISPATCH.md calls `check-report` for each returned report immediately. In the default
+incremental mode, launch its independent adjudicator while other category
+workers continue; only cross-report merging waits. The helper composes PACKETS.md's
+incremental record and final-check protocol; direct callers use it unchanged.
+Do not add a full validator pass
+after successful independent adjudication.
+With the default report-assembly setting, follow [ASSEMBLY.md](ASSEMBLY.md):
+the merge adjudicator returns decisions and necessary corrections; the helper copies
+unchanged records, applies those decisions, and renders the findings. Do not
+have a model regenerate complete assessments or rewrite the rendered report.
+When an adjudicator identifies bounded missing source work in an otherwise
+complete report, use PACKETS.md's coverage supplement before merge. One fresh
+same-category worker completes only the named gaps; another independently
+assesses that supplement. Preserve both originals and all new candidates.
+This is not a replacement review or permission to repeat completed discovery.
+Disabled, unavailable or exhausted recovery leaves explicit incomplete coverage.
+With partial consolidation enabled, merge settled findings with those remaining
+gaps; that result cannot be posted or establish development acceptance.
+Diagnose and repair formatting errors through
 PACKETS.md without discarding completed analysis, rerunning discovery or spending
 a replacement round. Preserve originals and report any unrecoverable failure's
 exact cause and attempted recovery.
@@ -157,7 +219,8 @@ exact cause and attempted recovery.
 Run the packet helper's structural check, then check the returned handback
 against the request, required assignments, worker
 identities, instruction-set identities, and final snapshot. Schedule fresh
-validation for adjudicator-originated findings, gaps, or contradictions.
+validation for adjudicator-originated findings or disputed claim evidence.
+Record missing original coverage without treating validation as replacement discovery.
 Preserve rejected candidates for a calling loop. Mechanical checks are not
 semantic validation. Do not repeat completed specialist investigations merely
 because their adjudicated results returned to the caller.
