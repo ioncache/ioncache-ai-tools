@@ -110,7 +110,7 @@ https://code.claude.com/docs/en/sub-agents#frontmatter-reference.
 The workflow does not promise an instruction-free host or change its settings;
 it defines which explicit ruleset the review is allowed to use.
 When audit publication is approved and enabled, also record
-`audit_publication` with at least read-only evidence: authenticated Git and `gh`
+`audit_publication` as `verified` from read-only probes: authenticated Git and `gh`
 access to the same GitHub repository and its initialized wiki. Show write access
 to the wiki remote with a dry-run push using the Git credentials for that remote,
 not with repository permissions. Read the wiki's advertised
@@ -119,6 +119,10 @@ Check signing requirements without publishing a probe. No PR exists yet, so
 PR-body editing is established by `audit-initial`; say so in the evidence.
 Do not infer wiki access from repository access or from the wiki setting alone.
 The helper does not provision access or initialize GitHub wikis.
+An unavailable or denied wiki probe is not `available`. Preserve the denial,
+try an authorized executable alternative, or return `blocked` with `missing`.
+Only a successful initialized-wiki and authenticated dry-run check establishes
+this capability; PR-body editing remains deferred to `audit-initial`.
 
 `prepare` checks prerequisite PRs are actually merged. If not, return `waiting`
 before creating anything. Resolve the approved target base and preserve the
@@ -181,6 +185,14 @@ For an existing legacy ledger, stop its workers and use `migrate` before
 continuing; never initialize a replacement to relocate history.
 Use the supplied `comparison_base`: the original
 pre-implementation HEAD for a task or the prepared base for a full PR.
+The post-commit PR review is a distinct assignment, not a continuation of the
+task review. Initialize its own ledger and full phase against the committed
+snapshot. Identical file contents do not preserve snapshot identity when
+HEAD/index change. Retain task evidence without relabeling it as PR coverage.
+The controller rejects a ledger already completed by another assignment.
+Check and submit completion before exiting: enabled review prechecking returns
+acceptance errors while this owner can still correct the report or dispatch
+remaining work. Do not launch a replacement owner merely to repair its report.
 Reconciliation does not adopt a newer comparison base. HEAD/index stay fixed
 throughout each review/fix cycle. Normalize review options from the consuming
 worktree, using saved choices on resume. Preserve requested selection, effective
@@ -388,6 +400,19 @@ to the approved controller; disclose batch-delivery limits instead of promising
 overlap the native host cannot provide. A pre-adjudication check is not the final check.
 Unknown native identities remain null and disclosed, not invented or treated as
 proven context reuse. Structural success does not prove semantic completeness.
+
+Before completion, run every approved task or PR check and preserve its exact
+`name`, including syntax and build checks. Command text is not a substitute for
+the declared name. Record all required results before advancing the ledger.
+If its completed history has missing or misnamed checks, keep that history
+unchanged and supply `data.acceptance_checks` in the final development report:
+`{"snapshot": "<full reviewed snapshot digest>", "checks": [...]}`.
+Each check carries the approved `name`, `command`, and `cwd`, plus `result` set
+to `passed` and execution `evidence`. Include every required check, without
+duplicates, against that same unchanged snapshot. Existing evidence may be
+reused; run missing verification when authorized. Never turn a failed,
+unavailable or unexecuted check into a pass. This report correction does not
+repeat category reviews, reopen the ledger or refund any allowance.
 
 When complete, the owner writes the development report with `data.ledger`,
 `data.plan`, and `data.handoff`: paths to the ledger and the final full phase's

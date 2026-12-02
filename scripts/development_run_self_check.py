@@ -231,7 +231,7 @@ class DevelopmentRunTests(unittest.TestCase):
         # A restart cannot be told apart from a second launch, so these never run twice.
         for role in development.REVIEW_DEPENDENT_ROLES:
             with self.subTest(role=role), self.assertRaisesRegex(ValueError, "has external effects"):
-                handoffs.restart(None, None, None, {"role": role}, "1", None)
+                handoffs.restart(None, None, {"spec": {}}, {"role": role}, "1", None)
         self.assertEqual(set(development.REVIEW_DEPENDENT_ROLES),
                          {"commit", "draft", "ready", "evidence", "audit-initial", "audit-final"})
 
@@ -318,10 +318,33 @@ class DevelopmentRunTests(unittest.TestCase):
             "missing", "Wiki is not initialized")))
         self.finish(records, ok=False)
         records.update(self.capability_records(audit_publication=(
-            "available", "Wiki reachable, dry-run push authenticated; PR-body editing deferred to audit-initial")))
+            "verified", "Wiki reachable, dry-run push authenticated; PR-body editing deferred to audit-initial")))
         self.finish(records)
         self.assertEqual(self.state["outcome"], "running")
         self.assertEqual(self.next()["role"], "prepare")
+
+    def test_audit_preflight_rejects_unverified_write_access_and_recovers(self):
+        self.plan["repository"]["url"] = "https://github.com/fixture/project.git"
+        self.plan["permissions"]["publish_audit"] = True
+        self.git("remote", "set-url", "origin", self.plan["repository"]["url"])
+        self.init()
+        batch = self.handoff("prepare")
+        self.claim_handoff(batch)
+        records = self.capability_records(audit_publication=(
+            "available", "Wiki ls-remote succeeded, but native permissions denied clone and dry-run push"))
+        self.report(records)
+        error = self.handoff("finish", "--batch", batch["batch"], "--job", 1, ok=False)
+        self.assertIn("Verify audit_publication", error["error"])
+        before = development.load(self.store)
+        records["audit_publication"] = {
+            "status": "verified", "evidence": "An authorized alternative clone and authenticated dry-run push succeeded"}
+        self.report(records)
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        after = development.load(self.store)
+        self.assertTrue(after["preflight"])
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(len(after["history"]), len(before["history"]))
 
     def test_launch_copy_is_verified_private_and_outside_planned_worktrees(self):
         self.init()
@@ -3229,7 +3252,8 @@ class DevelopmentRunTests(unittest.TestCase):
 
     def workflow(self, scenario, expected_models=None):
         fixture = {"python": sys.executable, "store": str(self.store), "scenario": scenario,
-                   "invocation": f"offline-{self.state['revision']}", "expected_models": expected_models}
+                   "invocation": f"offline-{self.state['revision']}", "expected_models": expected_models,
+                   "provider": self.plan["configuration"]["execution"]["provider"]}
         command = ["node", str(SCRIPTS / "development_workflow_self_check.js")]
         if uses_process(self):
             result = subprocess.run(
@@ -3278,6 +3302,152 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if ok else 2, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def copilot_handoff(self, command, *args, evidence=None, ok=True):
+        if command == "prepare":
+            args = (*args, "--provider", "copilot-workflows", "--configured-models")
+        if command in ("prepare", "claim"):
+            args = (*args, "--native-capabilities")
+        evidence = evidence or {
+            "protocol": 1, "provider": "copilot-workflows",
+            "session": "offline-session", "run": "offline-native-run",
+            "models": [{"id": "fixture-native", "supportedReasoningEfforts": ["minimal", "high"]}],
+        }
+        result = run_main(handoffs, [command, str(self.store), *args],
+                          env=self.env, input=json.dumps(evidence))
+        self.assertEqual(result.returncode, 0 if ok else 2, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_copilot_checks_native_capabilities_and_options_before_consuming_work(self):
+        self.plan["configuration"]["execution"].update(
+            provider="copilot-workflows",
+            models={"preflight": {"model": "fixture-native", "effort": "minimal", "fallback": "fail"}})
+        self.init()
+        before = (self.store / "RUN.json").read_bytes()
+        missing = self.handoff("prepare", "--provider", "copilot-workflows", ok=False)
+        self.assertIn("native", missing["error"])
+        self.assertFalse((self.store / "EXECUTOR.json").exists())
+        for catalog in ([], [{"id": "another-model"}],
+                        [{"id": "fixture-native", "supportedReasoningEfforts": ["high"]}]):
+            with self.subTest(catalog=catalog):
+                evidence = {"protocol": 1, "provider": "copilot-workflows",
+                            "session": "offline-session", "run": "offline-native-run", "models": catalog}
+                self.copilot_handoff("prepare", evidence=evidence, ok=False)
+                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        batch = self.copilot_handoff("prepare")
+        frozen = json.loads(Path(batch["script"]).read_bytes())
+        self.assertEqual(frozen["jobs"][0]["native_options"],
+                         {"model": "fixture-native", "reasoningEffort": "minimal"})
+        self.assertEqual(frozen["jobs"][0]["options"], {"model": "fixture-native", "effort": "minimal"})
+        self.assertEqual(self.cli("status", self.store)["consumed_assignments"], 1)
+        inventory = json.loads((self.store / "EXECUTOR.json").read_bytes())["files"]
+        self.assertIn("extensions/autonomous-development/extension.mjs", inventory)
+        self.assertIn("workflows/copilot-development.mjs", inventory)
+        self.assertIn(".github/plugin/plugin.json", inventory)
+
+    def test_copilot_claim_replay_keeps_one_native_owner_and_collects_once(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        self.assertEqual(self.copilot_handoff("prepare"), batch)
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        self.assertEqual(monitoring.handoff_progress(development.load(self.store),
+                         development.load(self.store)["active"])["native"],
+                         {"session": "offline-session", "run": "offline-native-run"})
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertEqual(self.copilot_handoff("claim", *boundary)["action"], "resume_owned")
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        other = {"protocol": 1, "provider": "copilot-workflows", "session": "offline-session",
+                 "run": "different-native-run", "models": [{"id": "fixture-native"}]}
+        rejected = self.copilot_handoff("claim", *boundary, evidence=other, ok=False)
+        self.assertIn("already claimed", rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.assertIn("durable native owner",
+                      self.handoff("release", *boundary, "--evidence", "No start observed", ok=False)["error"])
+        self.handoff("start", *boundary, "--job", 1)
+        self.assertIn("already started", self.handoff("start", *boundary, "--job", 1, ok=False)["error"])
+        self.state = self.cli("status", self.store)
+        self.report(self.capability_records())
+        self.handoff("finish", *boundary, "--job", 1)
+        receipt = self.handoff("collect", *boundary)
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertEqual(self.handoff("collect", *boundary), receipt)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.assertEqual(self.cli("status", self.store)["consumed_assignments"], 1)
+
+    def test_copilot_optout_stops_new_dispatch_but_keeps_retained_reports_usable(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        self.handoff("start", *boundary, "--job", 1)
+        self.state = self.cli("status", self.store)
+        self.report(self.capability_records())
+        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+        config.write_text('{"features": {"autonomous-development-copilot": false}}')
+        self.assertIn("disabled", self.copilot_handoff("claim", *boundary, ok=False)["error"])
+        self.assertIn("disabled", self.handoff("start", *boundary, "--job", 1, ok=False)["error"])
+        self.assertEqual(self.copilot_handoff("native-batch", *boundary)["status"], "claimed")
+        self.handoff("finish", *boundary, "--job", 1)
+        self.handoff("collect", *boundary)
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertIn("disabled", self.copilot_handoff("prepare", ok=False)["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        config.write_text('{"features": {}}')
+        self.assertEqual(self.copilot_handoff("prepare")["action"], "launch")
+
+    def test_copilot_optout_does_not_disable_claude(self):
+        self.init()
+        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+        config.write_text('{"features": {"autonomous-development-copilot": false}}')
+        self.assertEqual(self.handoff("prepare")["action"], "launch")
+
+    @pytest.mark.stable_storage
+    def test_copilot_workflow_recovers_partial_readers_without_refunding_work(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.assert_workflow_review_recovers("review-throw", "Fixture review native call failed")
+
+    @pytest.mark.stable_storage
+    def test_copilot_workflow_collects_after_losing_native_acknowledgement(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.init()
+        self.preflight()
+        self.prepare()
+        roles = self.workflow("lost-finished-reply")
+        self.assertEqual(roles.count("implement"), 1)
+        self.assertEqual(self.state["prs"]["first"]["position"], 2)
+        self.assertEqual(self.state["consumed_assignments"], 4)
+
+    def test_copilot_native_observations_keep_requested_and_observed_identity_separate(self):
+        self.plan["configuration"]["execution"].update(
+            provider="copilot-workflows",
+            models={"preflight": {"model": "fixture-native", "effort": "high", "fallback": "fail"}})
+        self.init()
+        batch = self.copilot_handoff("prepare")
+        boundary = ("--batch", batch["batch"])
+        self.copilot_handoff("claim", *boundary)
+        evidence = {"runId": "offline-native-run", "status": "running", "agents": [{
+            "agentId": "observed-worker", "runId": "offline-native-run",
+            "label": f"{batch['batch']}:1:preflight", "status": "completed",
+            "model": {"requested": "fixture-native", "resolved": "observed-model"},
+            "reasoningEffort": {"requested": "high"}, "consumedNanoAiu": 7,
+        }]}
+        self.copilot_handoff("observe-native", *boundary, "--native-session", "offline-session",
+                             evidence=evidence)
+        record = development.load(self.store)["handoffs"][batch["batch"]]
+        observed = models.read(Path(record["native_model_reports"]["observed-worker"]))
+        self.assertEqual(observed["selected_model"], "fixture-native")
+        self.assertEqual(observed["actual_model"], "observed-model")
+        self.assertEqual(observed["selected_effort"], "high")
+        self.assertIsNone(observed["actual_effort"])
+        self.assertEqual(observed["source"], "native-workflow")
+        before = (self.store / "RUN.json").read_bytes()
+        evidence["runId"] = "another-run"
+        self.copilot_handoff("observe-native", *boundary, "--native-session", "offline-session",
+                             evidence=evidence, ok=False)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+
     @pytest.mark.stable_storage
     def test_handoff_lost_prepare_reply_reuses_unlaunched_reservation(self):
         self.init()
@@ -3311,44 +3481,60 @@ class DevelopmentRunTests(unittest.TestCase):
         job = self.claim_handoff(batch)[0]
         return root, batch, Path(job["result_file"])
 
-    def submit_fixture(self, batch, number, candidate):
+    def submit_fixture(self, batch, number, candidate, *, ok=True):
         path = self.store / f"candidate-{batch['batch']}-{number}.json"
         path.write_bytes(manifest.encode(candidate))
-        self.handoff("submit", "--batch", batch["batch"], "--job", number, "--candidate", path)
+        return self.handoff("submit", "--batch", batch["batch"], "--job", number, "--candidate", path, ok=ok)
 
     def collect_review_stage(self, owner, requests, results, *, check_envelope=False):
         self.submit_fixture(owner, 1, {"outcome": "dispatch", "requests": requests, "result_file": ""})
         self.handoff("collect", "--batch", owner["batch"])
-        batch = self.handoff("prepare")
-        jobs = self.claim_handoff(batch)
-        self.assertEqual(len(jobs), len(requests))
-        for number, job in enumerate(jobs, 1):
-            candidate = results[job["result_file"]]
-            if check_envelope and number == 1:
-                self.assertIn("meaningful nonempty text", job["prompt"])
-                self.assertIn("owner binds them with bind-assessment", job["prompt"])
-                self.assertIn("assessments is []", job["prompt"])
-                path = self.store / "invalid-adjudicator.json"
-                before = (self.store / "RUN.json").read_bytes()
-                for field, value, error in (
-                    ("outcome", None, "Leaf report requires"),
-                    ("summary", None, "Adjudicator summary"),
-                    ("summary", " \n", "Adjudicator summary"),
-                ):
-                    malformed = {**candidate, field: value}
-                    path.write_bytes(manifest.encode(malformed))
-                    rejected = self.handoff("check-report", "--batch", batch["batch"], "--job", number,
-                                            "--candidate", path, ok=False)
-                    self.assertIn(error, rejected["error"])
-                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
-            self.submit_fixture(batch, number, candidate)
-        self.handoff("collect", "--batch", batch["batch"])
-        saved = development.load(self.store)["handoffs"][batch["batch"]]
-        retained = [handoffs.jobs.retained_report(saved, number) for number in range(1, len(jobs) + 1)]
-        self.assertEqual(retained, [results[job["result_file"]] for job in jobs])
+        retained = self.collect_pending_review_results(results, check_envelope=check_envelope)
+        self.assertEqual(retained, [results[job["result_file"]] for job in requests])
         owner = self.handoff("prepare")
         self.assertEqual(self.claim_handoff(owner)[0]["role"], "review-owner")
         return owner, retained
+
+    def collect_pending_review_results(self, results, *, check_envelope=False):
+        retained, observed = [], set()
+        while development.load(self.store)["active"].get("pending_requests"):
+            batch = self.handoff("prepare")
+            jobs = self.claim_handoff(batch)
+            self.assertTrue(jobs)
+            for number, job in enumerate(jobs, 1):
+                path = job["result_file"]
+                self.assertNotIn(path, observed)
+                observed.add(path)
+                candidate = results[path]
+                if check_envelope and number == 1:
+                    self.check_adjudicator_envelope(batch, job, candidate)
+                if isinstance(candidate, bytes):
+                    Path(path).write_bytes(candidate)
+                    self.handoff("finish", "--batch", batch["batch"], "--job", number)
+                else:
+                    self.submit_fixture(batch, number, candidate)
+            self.handoff("collect", "--batch", batch["batch"])
+            saved = development.load(self.store)["handoffs"][batch["batch"]]
+            retained.extend(handoffs.jobs.retained_report(saved, number)
+                            for number in range(1, len(jobs) + 1))
+        return retained
+
+    def check_adjudicator_envelope(self, batch, job, candidate):
+        self.assertIn("meaningful nonempty text", job["prompt"])
+        self.assertIn("owner binds them with bind-assessment", job["prompt"])
+        self.assertIn("assessments is []", job["prompt"])
+        path = self.store / "invalid-adjudicator.json"
+        before = (self.store / "RUN.json").read_bytes()
+        for field, value, error in (
+            ("outcome", None, "Leaf report requires"),
+            ("summary", None, "Adjudicator summary"),
+            ("summary", " \n", "Adjudicator summary"),
+        ):
+            path.write_bytes(manifest.encode({**candidate, field: value}))
+            rejected = self.handoff("check-report", "--batch", batch["batch"], "--job", 1,
+                                    "--candidate", path, ok=False)
+            self.assertIn(error, rejected["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
 
     def recover_generated_gap(self, owner, phase, handoff, adjudication, scratch):
         parent = handoff["attempts"][0]
@@ -3549,10 +3735,10 @@ class DevelopmentRunTests(unittest.TestCase):
         forged["merge"] = review_assembly.assemble(inputs, judgment)["merge"]
         self.assertTrue(assignments.check(phase, handoff, forged)["structurally_complete"])
         Path(data["adjudication"]).write_bytes(manifest.encode(forged))
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("collected merge judgment", rejected["error"])
         Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
         self.handoff("collect", "--batch", owner["batch"])
         saved = development.load(self.store)
         coverage = saved["prs"]["first"]["review"]["coverage"]
@@ -3570,8 +3756,7 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_final_acceptance_rejects_amended_clean_assessment_even_when_merge_is_collected(self):
         owner, data, _, adjudication = self.generated_review_fixture(amend_assessment=True)
         self.assertEqual(adjudication["reports"][0]["assessments"], [])
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("collected report assessment", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
 
@@ -3699,18 +3884,17 @@ class DevelopmentRunTests(unittest.TestCase):
         owner, data, phase, adjudication = self.generated_review_fixture()
         before = development.load(self.store)
         missing = {key: value for key, value in data.items() if key != "adjudication"}
-        self.submit_fixture(owner, 1, self.owner_completion(missing))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(missing), ok=False)
         self.assertIn("Incremental adjudication is unfinished", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
         stale = copy.deepcopy(adjudication)
         stale["reports"][0]["result_identity"] = "stale-original-report"
         Path(data["adjudication"]).write_bytes(manifest.encode(stale))
-        self.submit_fixture(owner, 1, self.owner_completion(data))
-        rejected = self.handoff("collect", "--batch", owner["batch"], ok=False)
+        rejected = self.submit_fixture(owner, 1, self.owner_completion(data), ok=False)
         self.assertIn("Stale report assessment", rejected["error"])
         self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
         Path(data["adjudication"]).write_bytes(manifest.encode(adjudication))
+        self.submit_fixture(owner, 1, self.owner_completion(data))
         self.handoff("collect", "--batch", owner["batch"])
         saved = development.load(self.store)
         self.assertEqual(saved["attempts"], before["attempts"])
@@ -3765,11 +3949,7 @@ class DevelopmentRunTests(unittest.TestCase):
         owner_path.write_bytes(manifest.encode({"outcome": "dispatch", "result_file": "", "requests": requests}))
         self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         self.handoff("collect", "--batch", batch["batch"])
-        leaves = self.handoff("prepare")
-        for number, job in enumerate(self.claim_handoff(leaves), 1):
-            Path(job["result_file"]).write_bytes(results[job["result_file"]])
-            self.handoff("finish", "--batch", leaves["batch"], "--job", number)
-        self.handoff("collect", "--batch", leaves["batch"])
+        self.collect_pending_review_results(results)
         owner = self.handoff("prepare")
         path = Path(self.claim_handoff(owner)[0]["result_file"])
         path.write_bytes(manifest.encode({
@@ -3839,12 +4019,163 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_generated_workflow_reviewers_bind_when_checkpoints_are_disabled(self):
         self.assert_generated_review_context(False)
 
+    def test_review_envelope_preserves_evidence_and_uses_frozen_identity(self):
+        batch, _, results = self.dispatched_reviewers_fixture()
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        leaves = self.handoff("prepare")
+        jobs = self.claim_handoff(leaves)
+        before = development.load(self.store)
+        for number, job in enumerate(jobs, 1):
+            original = json.loads(results[job["result_file"]])
+            if number == 1:
+                original["outcome"] = "partial"
+                original["limitations"].append("Approved reference unavailable")
+            body = {**original, "assignment": before["active"]["id"]}
+            body.pop("outcome")
+            body.pop("worker")
+            body.pop("origin")
+            candidate = Path(job["result_file"] + ".candidate.json")
+            wrapper = {"outcome": original["outcome"], "summary": "Retained reviewer summary",
+                       "evidence": ["Retained wrapper evidence"], "data": body}
+            candidate.write_bytes(manifest.encode(wrapper))
+            preserved = candidate.read_bytes()
+            arguments = ("--batch", leaves["batch"], "--job", number, "--candidate", candidate)
+            state_bytes = (self.store / "RUN.json").read_bytes()
+            self.assertTrue(self.handoff("check-report", *arguments)["valid"])
+            self.assertEqual((self.store / "RUN.json").read_bytes(), state_bytes)
+            if number == 1:
+                Path(job["result_file"]).write_bytes(preserved)
+                self.handoff("finish", "--batch", leaves["batch"], "--job", number)
+            else:
+                self.handoff("submit", *arguments)
+            actual = json.loads(Path(job["result_file"]).read_bytes())
+            self.assertEqual(actual["assignment"], job["packet"]["assignment"])
+            for field in ("candidates", "coverage", "selection", "limitations", "outcome", "worker", "origin"):
+                self.assertEqual(actual[field], original[field])
+            self.assertEqual(actual["report_envelope"],
+                             {key: wrapper[key] for key in ("summary", "evidence")})
+            self.assertEqual(candidate.read_bytes(), preserved)
+            record = development.load(self.store)["handoffs"][leaves["batch"]]
+            self.assertEqual(handoffs.jobs.retained_report(record, number), actual)
+            archive = self.store / "handoffs" / leaves["batch"] / f"{number}-{manifest.digest(preserved)}.json"
+            self.assertEqual(archive.read_bytes(), preserved)
+            self.handoff("finish", "--batch", leaves["batch"], "--job", number)
+        receipt = self.handoff("collect", "--batch", leaves["batch"])
+        self.assertEqual(self.handoff("collect", "--batch", leaves["batch"]), receipt)
+        after = development.load(self.store)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["handoffs"][leaves["batch"]]["failures"], {})
+        self.assertEqual(after["handoffs"][leaves["batch"]]["started"],
+                         before["handoffs"][leaves["batch"]]["started"])
+        self.assertEqual(after["active"]["review_dispatch"]["calls"],
+                         before["active"]["review_dispatch"]["calls"])
+
+    def test_review_envelope_rejects_conflicts_and_respects_optout(self):
+        batch, _, results = self.dispatched_reviewers_fixture()
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        leaves = self.handoff("prepare")
+        jobs = self.claim_handoff(leaves)
+        job = jobs[0]
+        original = json.loads(results[job["result_file"]])
+        candidate = Path(job["result_file"] + ".candidate.json")
+        arguments = ("--batch", leaves["batch"], "--job", 1, "--candidate", candidate)
+        invalid = [{**original, field: value} for field, value in (
+            ("assignment", "another-review"), ("packet_identity", "other"),
+            ("snapshot", "0" * 64), ("review_type", "another-category"),
+            ("instruction_set", "other"), ("run_id", "another-run"), ("origin", "generic"))]
+        invalid.extend([
+            {"outcome": "failed", "data": original},
+            {"outcome": "complete", "data": original, "candidates": [{"summary": "Ambiguous evidence"}]},
+            {**{key: value for key, value in original.items() if key != "packet_identity"},
+             "assignment": development.load(self.store)["active"]["id"]},
+        ])
+        for value in invalid:
+            with self.subTest(value=value):
+                candidate.write_bytes(manifest.encode(value))
+                before = (self.store / "RUN.json").read_bytes()
+                self.handoff("check-report", *arguments, ok=False)
+                self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        missing = {key: value for key, value in original.items()
+                   if key not in ("assignment", "review_type", "instruction_set", "packet_identity", "snapshot")}
+        candidate.write_bytes(manifest.encode(missing))
+        self.assertTrue(self.handoff("check-report", *arguments)["valid"])
+        config = self.root / ".claude/ioncache-ai-tools.local.json"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('{"features": {"autonomous-development-review-report-envelope": false}}')
+        self.handoff("check-report", *arguments, ok=False)
+        for number, leaf in enumerate(jobs, 1):
+            Path(leaf["result_file"]).write_bytes(results[leaf["result_file"]])
+            self.handoff("finish", "--batch", leaves["batch"], "--job", number)
+        self.handoff("collect", "--batch", leaves["batch"])
+        self.assertEqual(development.load(self.store)["handoffs"][leaves["batch"]]["failures"], {})
+
+    def assert_owner_rejection_returns_before_exit(self):
+        root, batch, _, task_data = self.completed_review_handoff_fixture()
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        self.state = self.cli("status", self.store)
+        self.assertEqual(self.next()["role"], "commit")
+        self.git("add", "app.txt", root=root)
+        self.git("commit", "-qm", "Accepted task change", root=root)
+        head = self.git("rev-parse", "HEAD", root=root)
+        self.finish({"commit": head})
+        self.assertEqual(self.next()["role"], "draft")
+        self.finish({"commit": head, "url": "https://example.invalid/pull/1",
+                     "state": "draft", "evidence": "Existing fixture PR"})
+        batch = self.handoff("prepare")
+        path = Path(self.claim_handoff(batch)[0]["result_file"])
+        before = development.load(self.store)
+        self.assertIsNone(before["active"]["task"])
+        ledger_bytes = Path(task_data["ledger"]).read_bytes()
+        candidate = path.with_suffix(".candidate.json")
+        candidate.write_bytes(manifest.encode({
+            "outcome": "complete", "requests": [],
+            "report": {"outcome": "complete", "summary": "Incorrectly reused task review",
+                       "evidence": ["File contents match, but the commit changed the snapshot"],
+                       "data": task_data},
+        }))
+        arguments = ("--batch", batch["batch"], "--job", 1, "--candidate", candidate)
+        state_bytes = (self.store / "RUN.json").read_bytes()
+        error = self.handoff("check-report", *arguments, ok=False)
+        self.assertIn("belongs to", error["error"])
+        self.assertEqual((self.store / "RUN.json").read_bytes(), state_bytes)
+        error = self.handoff("submit", *arguments, ok=False)
+        self.assertIn("belongs to", error["error"])
+        rejected = development.load(self.store)
+        self.assertEqual(rejected["active"], before["active"])
+        self.assertEqual(rejected["prs"], before["prs"])
+        self.assertEqual(rejected["handoffs"][batch["batch"]]["failures"], {"1": 1})
+        self.assertEqual(rejected["handoffs"][batch["batch"]]["submitted"], {})
+        data = self.review(root, record=False)
+        owner, _ = self.dispatch_review_fixture(batch, path, data)
+        self.handoff("finish", "--batch", owner["batch"], "--job", 1)
+        self.handoff("collect", "--batch", owner["batch"])
+        after = development.load(self.store)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["history"][-1]["id"], before["active"]["id"])
+        self.assertEqual(Path(task_data["ledger"]).read_bytes(), ledger_bytes)
+        self.assertEqual(after["prs"]["first"]["review"]["ledger"], data["ledger"])
+        self.assertEqual(self.git("rev-parse", "HEAD", root=root), head)
+
+    @pytest.mark.stable_storage
+    def test_owner_rejection_returns_before_exit(self):
+        self.assert_owner_rejection_returns_before_exit()
+
+    @pytest.mark.stable_storage
+    def test_copilot_owner_rejection_returns_before_exit(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        with patch.object(self, "handoff", self.copilot_handoff):
+            self.assert_owner_rejection_returns_before_exit()
+
     def pending_reviewers_script(self):
         state = development.load(self.store)
         assignment = development.request(state, development.feature(Path(state["root"])))
         pinned = self.store / "executor"
         reservations = state["active"]["review_dispatch"]["reservations"]
         spec = {"batch": "B000000", "assignment": assignment["id"], "store": str(self.store),
+                "execution": state["handoffs"][state["active"]["handoff"]]["spec"]["execution"],
                 "pluginRoot": str(pinned), "jobs": [handoffs.jobs.job(assignment, {
                     **item, "dispatch": reservations[item["result_file"]]["dispatch"]}, pinned)
                     for item in state["active"]["pending_requests"]]}
@@ -3904,6 +4235,8 @@ class DevelopmentRunTests(unittest.TestCase):
         archive = self.store / "handoffs" / leaves["batch"] / f"{number}-{receipt['sha256']}.json"
         self.assertEqual(archive.read_bytes(), completed.read_bytes())
         self.assertNotEqual(archive.read_bytes(), original.read_bytes())
+        self.collect_pending_review_results(results)
+        saved = development.load(self.store)
         folder = Path(job["result_file"]).parent
         data = {"plan": str(folder / "phase.json"), "handoff": str(folder / "handoff.json")}
         handoff = json.loads(Path(data["handoff"]).read_bytes())
@@ -3987,23 +4320,64 @@ class DevelopmentRunTests(unittest.TestCase):
         leaves = self.handoff("prepare")
         self.assertNotEqual(leaves["batch"], first["batch"])
         jobs = self.claim_handoff(leaves)
-        self.assertEqual(len(jobs), len(requests))
+        self.assertEqual([job["result_file"] for job in jobs],
+                         [job["result_file"] for job in requests[:len(jobs)]])
         denied = self.handoff("release", "--batch", leaves["batch"], "--evidence", "Started", ok=False)
         self.assertIn("A worker started this batch", denied["error"])
         for number, job in enumerate(jobs, 1):
             Path(job["result_file"]).write_bytes(results[job["result_file"]])
             self.handoff("finish", "--batch", leaves["batch"], "--job", number)
         self.handoff("collect", "--batch", leaves["batch"])
+        self.collect_pending_review_results(results)
         owner = self.handoff("prepare")
         self.assertEqual(development.load(self.store)["handoffs"][owner["batch"]]["spec"]["jobs"][0]["role"],
                          "review-owner")
         self.assertEqual(self.cli("status", self.store)["consumed_assignments"], consumed)
 
-    def completed_review_handoff_fixture(self):
+    def completed_review_handoff_fixture(self, *, checks=None):
         root, batch, path = self.review_handoff_fixture()
-        data = self.review(root, record=False)
+        data = self.review(root, record=False, checks=checks)
         batch, path = self.dispatch_review_fixture(batch, path, data)
         return root, batch, path, data
+
+    def assert_terminal_review_check_recovery(self):
+        root, batch, path, data = self.completed_review_handoff_fixture(
+            checks=[{"name": CHECK["command"], "result": "passed", "evidence": "The fixture command ran"}])
+        ledger = Path(data["ledger"])
+        original_ledger = ledger.read_bytes()
+        reference = self.report(data)
+        path.write_bytes(manifest.encode({"outcome": "complete", "result_file": str(reference), "requests": []}))
+        error = self.handoff("finish", "--batch", batch["batch"], "--job", 1, ok=False)
+        self.assertIn("acceptance_checks", error["error"])
+        before = development.load(self.store)
+        snapshot = self.review_cli(root, ["status", ledger])["snapshot"]
+        data["acceptance_checks"] = {
+            "snapshot": snapshot,
+            "checks": [{key: CHECK[key] for key in ("name", "command", "cwd")} |
+                       {"result": "passed", "evidence": "Existing fixture command execution; same snapshot"}],
+        }
+        self.report(data)
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        collected = self.handoff("collect", "--batch", batch["batch"])
+        self.assertEqual(self.handoff("collect", "--batch", batch["batch"]), collected)
+        after = development.load(self.store)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(len(after["history"]), len(before["history"]))
+        self.assertEqual(after["history"][-1]["review_dispatch"], before["active"]["review_dispatch"])
+        self.assertEqual(ledger.read_bytes(), original_ledger)
+        self.assertEqual(after["prs"]["first"]["review"]["acceptance_checks"], data["acceptance_checks"])
+        self.assertEqual(self.handoff("prepare")["action"], "launch")
+        self.assertEqual(development.load(self.store)["active"]["role"], "commit")
+
+    @pytest.mark.stable_storage
+    def test_terminal_review_check_recovery_preserves_completed_history(self):
+        self.assert_terminal_review_check_recovery()
+
+    @pytest.mark.stable_storage
+    def test_copilot_terminal_review_check_recovery_preserves_completed_history(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        with patch.object(self, "handoff", self.copilot_handoff):
+            self.assert_terminal_review_check_recovery()
 
     @pytest.mark.stable_storage
     def test_handoff_final_acceptance_binds_collected_category_contents(self):
@@ -4036,13 +4410,46 @@ class DevelopmentRunTests(unittest.TestCase):
         data = self.review(root, record=False)
         path.write_bytes(manifest.encode({
             "outcome": "complete", "result_file": str(self.report(data)), "requests": []}))
-        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
-        error = self.handoff("collect", "--batch", batch["batch"], ok=False)
+        error = self.handoff("finish", "--batch", batch["batch"], "--job", 1, ok=False)
         self.assertIn("collected reviewer report", error["error"])
         batch, _ = self.dispatch_review_fixture(batch, path, data)
         self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         self.handoff("collect", "--batch", batch["batch"])
         self.assertTrue(development.load(self.store)["prs"]["first"]["review"]["coverage"]["structurally_complete"])
+
+    def test_review_precheck_optout_keeps_final_acceptance_and_report_recovery(self):
+        _, batch, _, data = self.completed_review_handoff_fixture(
+            checks=[{"name": "misnamed", "result": "passed", "evidence": "Retained fixture execution"}])
+        config = self.root / ".claude/ioncache-ai-tools.local.json"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('{"features": {"autonomous-development-review-precheck": false}}')
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        error = self.handoff("collect", "--batch", batch["batch"], ok=False)
+        self.assertIn("acceptance_checks", error["error"])
+        before = development.load(self.store)
+        data["acceptance_checks"] = {
+            "snapshot": self.review_cli(Path(before["active"]["root"]), ["status", data["ledger"]])["snapshot"],
+            "checks": [{key: CHECK[key] for key in ("name", "command", "cwd")} |
+                       {"result": "passed", "evidence": "Retained fixture execution"}],
+        }
+        self.report(data)
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        self.assertEqual(development.load(self.store)["attempts"], before["attempts"])
+
+    def test_review_precheck_unavailability_does_not_spend_corrections(self):
+        _, batch, _, data = self.completed_review_handoff_fixture()
+        path = Path(data["ledger"])
+        retained = path.with_suffix(".unavailable")
+        path.rename(retained)
+        before = (self.store / "RUN.json").read_bytes()
+        error = self.handoff("finish", "--batch", batch["batch"], "--job", 1, ok=False)
+        self.assertEqual(error["kind"], "state_unavailable")
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        retained.rename(path)
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        self.assertEqual(development.load(self.store)["handoffs"][batch["batch"]]["failures"], {})
 
     def test_handoff_unavailable_ledger_does_not_spend_report_correction(self):
         _, batch, _, data = self.completed_review_handoff_fixture()
@@ -4695,6 +5102,8 @@ class DevelopmentRunTests(unittest.TestCase):
         disabled = {**assignment, "report_contract_enabled": False}
         self.assertNotIn("Development report contract", handoffs.jobs.instructions(
             disabled, {"role": "draft"}, SCRIPTS.parent))
+        self.assertNotIn("data.acceptance_checks", handoffs.jobs.instructions(
+            disabled, {"role": "review-owner"}, SCRIPTS.parent))
         self.assertEqual(handoffs.jobs.data_contract(disabled, "draft"),
                          handoffs.jobs.data_contract(assignment, "draft"))
 
@@ -5184,6 +5593,8 @@ class DevelopmentRunTests(unittest.TestCase):
         self.workflow("review-throw")
         before = development.load(self.store)
         spent = before["active"]["review_dispatch"]
+        unstarted = {path for path, reservation in spent["reservations"].items()
+                     if not reservation["started"]}
         self.assertGreater(spent["calls"], 1)
         original = Path(json.loads((self.store / "reports/workflow-review.json").read_bytes())["ledger"])
         evidence = development.review.stored_files(original.parent)
@@ -5200,14 +5611,16 @@ class DevelopmentRunTests(unittest.TestCase):
                      "--candidate", previous["spec"]["jobs"][0]["result_file"], ok=False)
         roles = self.workflow("review-recovered")
         self.assertIn("review-owner", roles)
-        self.assertNotIn("reviewer", roles)
+        self.assertEqual(roles.count("reviewer"), len(unstarted))
         self.assertIn("commit", roles)
         saved = development.load(self.store)
         reviewed = next(item for item in saved["history"] if item["id"] == before["active"]["id"])
         self.assertEqual(reviewed["outcome"], "complete")
         self.assertEqual(reviewed["attempt"], before["active"]["attempt"])
-        self.assertEqual(reviewed["review_dispatch"]["calls"], spent["calls"] + 1)
-        self.assertEqual(reviewed["review_dispatch"]["reservations"], spent["reservations"])
+        self.assertEqual(reviewed["review_dispatch"]["calls"], spent["calls"] + 1 + bool(unstarted))
+        self.assertEqual(reviewed["review_dispatch"]["reservations"], {
+            path: {**reservation, "started": True} if path in unstarted else reservation
+            for path, reservation in spent["reservations"].items()})
         self.assertFalse(reviewed["review_resume_ready"])
         self.assertEqual(reviewed["report"]["data"]["ledger"], str(recovered))
         self.assertEqual(saved["attempts"][reviewed["key"]], before["attempts"][reviewed["key"]])
@@ -7332,6 +7745,30 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.assertIsNone(self.state["assignment"]["task"])
         self.assertEqual(self.next()["role"], "ready")
 
+    def test_supplemental_review_checks_require_exact_commands_and_current_snapshot(self):
+        root = self.start_review_fixture()
+        data = self.review(root, record=False)
+        snapshot = self.review_cli(root, ["status", data["ledger"]])["snapshot"]
+        receipt = {"snapshot": snapshot, "checks": [
+            {key: CHECK[key] for key in ("name", "command", "cwd")} |
+            {"result": "passed", "evidence": "Fixture command exited zero"}]}
+        invalid = [
+            {**receipt, "snapshot": "0" * 64},
+            {**receipt, "checks": []},
+            {**receipt, "checks": receipt["checks"] * 2},
+        ]
+        invalid.extend({**receipt, "checks": [{**receipt["checks"][0], key: value}]}
+                       for key, value in (("name", "other"), ("command", "true"), ("cwd", "elsewhere"),
+                                          ("result", "failed"), ("result", "not_applicable"),
+                                          ("evidence", "")))
+        original = (self.store / "RUN.json").read_bytes()
+        for candidate in invalid:
+            with self.subTest(candidate=candidate):
+                self.finish({**data, "acceptance_checks": candidate}, ok=False)
+                self.assertEqual((self.store / "RUN.json").read_bytes(), original)
+        self.finish({**data, "acceptance_checks": receipt})
+        self.assertEqual(self.next()["role"], "commit")
+
     def test_legacy_coverage_without_file_inventory_requires_counted_review(self):
         self.init()
         self.preflight()
@@ -7929,6 +8366,15 @@ def workflow_review_fixture(fixture):
                 if job["role"] == "reviewer":
                     worker.handoff("finish", "--batch", batch["id"], "--job", number)
     handoff = json.loads(Path(data["handoff"]).read_bytes())
+    missing = [attempt["packet"] for attempt in handoff["attempts"]
+               if not Path(attempt["packet"]["result_file"]).exists()]
+    if missing:
+        reservations = development.load(worker.store)["active"]["review_dispatch"]["reservations"]
+        for packet in missing:
+            worker.assertFalse(reservations[packet["result_file"]]["started"])
+        return {"outcome": "dispatch", "result_file": "", "requests": [
+            {"role": "reviewer", "prompt": "", "result_file": packet["result_file"], "packet": packet}
+            for packet in missing]}
     for attempt in handoff["attempts"]:
         attempt["result"] = json.loads(Path(attempt["packet"]["result_file"]).read_bytes())
     Path(data["handoff"]).write_bytes(manifest.encode(handoff))

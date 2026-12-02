@@ -71,8 +71,8 @@ repaired, retry the lookup before applying the default intake.
    with private snapshots of requirements, design, and plan content. Present the
    normalized interpretation and content identity for approval, or record an
    approval the human has already given for this content (step 6). For the packaged
-   Claude adapter, set `configuration.execution.provider` to exactly
-   `claude-workflows`. This identifier is not the workflow's display name.
+   Claude adapter, set `configuration.execution.provider` to `claude-workflows`;
+   for Copilot use `copilot-workflows`. These identifiers are not workflow names.
    Run provider-specific validation before presenting the identity.
 6. Resolve permissions and finite limits explicitly; never infer publication or
    model budgets. Approval of document content is not native host permission.
@@ -130,8 +130,10 @@ installed skill directory:
 
 ```sh
 python3 "/absolute/plugin/scripts/development_run.py" validate "/private/bundle/manifest.json" \
-  --provider claude-workflows
+  --provider PROVIDER
 ```
+
+Replace `PROVIDER` with the selected packaged provider above.
 
 ### Incremental planning setting
 
@@ -177,8 +179,14 @@ input bundle and raw evidence private.
 ```sh
 python3 "/absolute/plugin/scripts/development_run.py" init "/private/bundle/manifest.json" \
   --approved "<approved-identity>" --root "/project" --store "/private/development-run" \
-  --provider claude-workflows
+  --provider PROVIDER
 ```
+
+For Copilot execution, follow [COPILOT.md](COPILOT.md), not the Claude
+script-launch instructions below. It uses the same Python-owned reports,
+collection, monitoring and recovery. Codex has no packaged execution adapter.
+
+### Claude dispatch
 
 The launching agent owns a script-driven dispatch loop. Resolve
 `../../scripts/development_handoff.py` relative to this skill. Save the resolved
@@ -261,9 +269,9 @@ denied, report that operation, its evidence and the available recovery options,
 preserving state and consumed limits. Do not fabricate capability evidence, claim
 that allow-all grants unavailable capabilities, or bypass a host restriction.
 Ask only for a genuinely missing decision, permission or increased allowance.
-Copilot and Codex can prepare manifests and inspect state; they do not yet have
-packaged execution adapters. Do not imply cloud hosting or shared controls have
-been provisioned.
+Codex can prepare manifests and inspect state but has no packaged execution
+adapter. Copilot uses its separate native protocol above. Do not imply cloud
+hosting or shared controls have been provisioned.
 
 ## Watch from launch
 

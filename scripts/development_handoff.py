@@ -16,6 +16,7 @@ import time
 
 import development_dispatch as dispatches
 import development_executor as executor
+import development_execution as execution
 import development_jobs as jobs
 from development_jobs import MAX_JSON_BYTES, read_bytes
 import development_manifest as plan
@@ -28,7 +29,6 @@ import report_json
 
 # Claude's Workflow tool refuses scripts over 524,288 bytes; keep a margin below it.
 SCRIPT_BYTES = 480_000
-LAUNCH_FIELDS = ("role", "options", "result_file", "prompt")
 # Claude restarts a stalled workflow agent at most five times:
 # https://code.claude.com/docs/en/workflows
 MAX_RESTARTS = 5
@@ -90,14 +90,14 @@ def persist(folder, state):
     run.save(folder, state)
 
 
-def choices(args, settings):
+def choices(args, settings, provider=execution.CLAUDE):
     configured = "autonomous-development-model-selection" in settings.disabled
     plan.require(args.models_file or args.configured_models or configured,
                  "Supply --models-file with resolved choices, or explicitly select --configured-models")
     values = read_json(Path(args.models_file)) if args.models_file else {
         role: {"model": None, "effort": None, "fallback": "configured"} for role in models.ROLES}
     values.setdefault("development-control", {"model": None, "effort": None, "fallback": "configured"})
-    models.configuration({"models": values})
+    models.configuration({"provider": provider, "models": values})
     plan.require(set(values) == set(models.ROLES), "Provide launch choices for every active worker role")
     return values
 
@@ -114,8 +114,9 @@ def assignment_for(state, record, settings):
     return run.request(state, settings)
 
 
-def script_path(folder, batch_id):
-    return review.safe_path(folder, f"handoffs/{batch_id}.js")
+def script_path(folder, batch_id, provider=execution.CLAUDE):
+    suffix = "json" if provider == execution.COPILOT else "js"
+    return review.safe_path(folder, f"handoffs/{batch_id}.{suffix}")
 
 
 def script_text(folder, spec):
@@ -124,14 +125,12 @@ def script_text(folder, spec):
     Reviewer packets are already embedded in their prompts; RUN.json keeps the full
     spec, so repeating them would only bring the script closer to the host size limit.
     """
+    launch = {**spec, "jobs": execution.launch_jobs(spec)}
+    if execution.provider(spec) == execution.COPILOT:
+        return plan.encode(launch).decode()
     template = (folder / "executor/workflows/autonomous-development.js").read_text()
     marker = "const handoff = null"
     plan.require(template.count(marker) == 1, "Pinned dispatch template is unavailable")
-    launch = {**spec, "jobs": [{
-        **{key: item[key] for key in LAUNCH_FIELDS},
-        "review_descriptor": (jobs.assignments.launch_descriptor(
-            item["result_file"] + ".packet.json", "category-reviewer") if item["role"] == "reviewer" else ""),
-    } for item in spec["jobs"]]}
     return template.replace(marker, "const handoff = " + json.dumps(launch, ensure_ascii=True, sort_keys=True))
 
 
@@ -141,7 +140,8 @@ def launchable_jobs(folder, spec):
     The remaining reviewer requests stay pending and run in later batches.
     """
     count = len(spec["jobs"])
-    while len(script_text(folder, {**spec, "jobs": spec["jobs"][:count]}).encode()) > SCRIPT_BYTES:
+    limit = MAX_JSON_BYTES if execution.provider(spec) == execution.COPILOT else SCRIPT_BYTES
+    while len(script_text(folder, {**spec, "jobs": spec["jobs"][:count]}).encode()) > limit:
         plan.require(count > 1, f"The launch script for {spec['jobs'][0]['result_file']} alone exceeds the "
                      "Workflow tool's size limit, so no batch was created. Run interrupt, then "
                      "resume-review with native shutdown evidence, then prepare, so the review owner "
@@ -159,7 +159,8 @@ def require_launchable(folder, record, assignment, requests):
     executor_root = Path(record["spec"]["pluginRoot"])
     for request in requests:
         spec = {**record["spec"], "jobs": [jobs.job(assignment, request, executor_root)]}
-        plan.require(len(script_text(folder, spec).encode()) <= SCRIPT_BYTES,
+        limit = MAX_JSON_BYTES if execution.provider(spec) == execution.COPILOT else SCRIPT_BYTES
+        plan.require(len(script_text(folder, spec).encode()) <= limit,
                      f"Request for {request['result_file']} is too large to launch in one Workflow "
                      "script; shorten its prompt, or report the review blocked if a frozen "
                      "reviewer packet cannot fit")
@@ -178,7 +179,7 @@ def render(folder, record):
             else:
                 review.atomic_write(packet_path, content)
     script = script_text(folder, record["spec"])
-    path = script_path(folder, record["id"])
+    path = script_path(folder, record["id"], execution.provider(record["spec"]))
     path.parent.mkdir(mode=0o700, exist_ok=True)
     if path.exists():
         plan.require(path.is_file() and not path.is_symlink() and path.read_text() == script,
@@ -210,14 +211,14 @@ def launch_copy(folder, state, record, launch_dir):
     plan.require(not any(directory.is_relative_to(path) for path in protected),
                  "Launch directory must be outside the launch repository and planned worktrees")
     content = source.read_bytes()
-    path = review.safe_path(directory, f"ioncache-{state['id']}-{record['id']}.js")
+    path = review.safe_path(directory, f"ioncache-{state['id']}-{record['id']}{source.suffix}")
     if path.exists() or path.is_symlink():
         plan.require(path.is_file() and not path.is_symlink(), "Launch copy must be a regular file")
         current = path.read_bytes()
         if current == content:
             path.chmod(0o600)
             return path
-        path.rename(path.with_name(f"{path.stem}-changed-{plan.digest(current)}.js"))
+        path.rename(path.with_name(f"{path.stem}-changed-{plan.digest(current)}{path.suffix}"))
     review.atomic_write(path, content)
     plan.require(path.read_bytes() == content, "Launch copy differs from the generated script")
     return path
@@ -228,7 +229,23 @@ def descriptor(folder, state, record, launch_dir=None):
     script = launch_copy(folder, state, record, launch_dir)
     return {"action": action, "batch": record["id"], "assignment": record["assignment"],
             "script": str(script), "script_sha256": plan.digest(script.read_bytes()),
-            "helper": str(folder / "executor/scripts/development_handoff.py")}
+            "helper": str(folder / "executor/scripts/development_handoff.py"),
+            **({"execution": record["spec"]["execution"], "native": record.get("native")}
+               if execution.provider(record["spec"]) == execution.COPILOT else {})}
+
+
+def native_input():
+    content = sys.stdin.buffer.read(MAX_JSON_BYTES + 1) if hasattr(sys.stdin, "buffer") else sys.stdin.read(MAX_JSON_BYTES + 1)
+    plan.require(len(content) <= MAX_JSON_BYTES, "Native capability evidence exceeds the bounded input size")
+    return jobs.decode_json(content)
+
+
+def native_capabilities(args):
+    plan.require(getattr(args, "native_capabilities", False),
+                 f"Use the native {execution.COPILOT_WORKFLOW} workflow to check host capabilities "
+                 "before preparation or claim. Status and report collection do not require it.")
+    value = native_input()
+    return value, execution.capabilities(value)
 
 
 def request_identity(request):
@@ -294,7 +311,10 @@ def prepare(folder, args):
         active = state["active"]
         if state["outcome"] != "running" and not (active and active.get("review_resume_ready")):
             return {"action": "inspect", "state": run.summary(state, settings)}
-        plan.require_provider(state["manifest"], "claude-workflows")
+        selected = getattr(args, "provider", execution.CLAUDE)
+        plan.require_provider(state["manifest"], selected)
+        execution.require_enabled(state["manifest"], settings)
+        catalog = native_capabilities(args)[1] if selected == execution.COPILOT else None
         plan.validate(state["manifest"], folder / "inputs")
         pinned = executor.pin(folder)
         executor.require_current(folder)
@@ -316,7 +336,7 @@ def prepare(folder, args):
                                "An assignment is outstanding without a generated batch. Collect its report or "
                                "reconcile native shutdown; do not infer that it never launched.")
         if state["active"] is None:
-            run.reserve(state, settings, choices(args, settings))
+            run.reserve(state, settings, choices(args, settings, selected))
             if state["active"] is None:
                 persist(folder, state)
                 return {"action": "inspect", "state": run.summary(state, settings)}
@@ -328,6 +348,11 @@ def prepare(folder, args):
         spec = {"batch": batch_id, "assignment": assignment["id"], "store": str(folder),
                 "pluginRoot": str(pinned),
                 "jobs": [jobs.job(assignment, item, pinned) for item in requests]}
+        if selected == execution.COPILOT:
+            execution.validate_choices({str(index): job["options"]
+                                        for index, job in enumerate(spec["jobs"])}, catalog)
+        spec["execution"] = {"protocol": 1, "provider": selected, "run": state["id"],
+                             "executor": executor.verify(folder)[1]["identity"]}
         spec["jobs"] = launchable_jobs(folder, spec)
         for item in spec["jobs"]:
             Path(item["result_file"]).parent.mkdir(parents=True, exist_ok=True)
@@ -344,10 +369,21 @@ def claim(folder, args):
     with locked(folder):
         state = run.load(folder)
         settings = run.feature(Path(state["root"]))
+        execution.require_enabled(state["manifest"], settings)
         executor.require_current(folder)
         record = batch_record(state, args.batch)
         assignment = assignment_for(state, record, settings)
         plan.require(state["outcome"] == "running", "Run is stopped; inspect and reconcile it before dispatch")
+        native = None
+        if execution.provider(record["spec"]) == execution.COPILOT:
+            evidence, catalog = native_capabilities(args)
+            execution.validate_choices({str(index): job["options"]
+                                        for index, job in enumerate(record["spec"]["jobs"])}, catalog)
+            native = {name: evidence[name] for name in ("session", "run")}
+            if record["status"] == "claimed" and record.get("native") == native:
+                script = launch_copy(folder, state, record, args.launch_dir)
+                return {"action": "resume_owned", "batch": record["id"], "script": str(script),
+                        "script_sha256": plan.digest(script.read_bytes()), "native": native}
         plan.require(record["status"] == "prepared",
                      "Batch already claimed; inspect native activity and collect reports, never launch it twice")
         if record["before"] is not None:
@@ -362,6 +398,8 @@ def claim(folder, args):
                    if assignment["requires_dispatch_claim"] else run.ExitStack())
         with context:
             record["status"] = "claimed"
+            if native is not None:
+                record["native"] = native
             if assignment["role"] == "review":
                 for item in record["spec"]["jobs"]:
                     if item["role"] in jobs.LEAVES:
@@ -384,6 +422,10 @@ def release(folder, args):
         executor.require_current(folder)
         record = batch_record(state, args.batch)
         assignment = assignment_for(state, record, settings)
+        plan.require(execution.provider(record["spec"]) != execution.COPILOT,
+                     "A claimed Copilot batch has a durable native owner. Resume that workflow, "
+                     "or observe/cancel it and reconcile with shutdown evidence before a counted retry. "
+                     "Missing start receipts do not establish that a native launch never occurred.")
         plan.require(state["outcome"] == "running" and record["status"] == "claimed",
                      "Only a claimed batch of the running assignment can be released")
         plan.require(not record["started"] and not record["submitted"],
@@ -427,6 +469,10 @@ def restart(folder, state, record, job, key, assignment):
     reconcile partial effects rather than repeat them. Collection still checks
     drift and report bindings, so the restart skips the fresh-start drift check.
     """
+    plan.require(execution.provider(record["spec"]) == execution.CLAUDE,
+                 "This Copilot worker already started. Inspect its existing report and native owner; "
+                 "do not repeat effects. Finish/collect retained evidence, or interrupt scheduling, "
+                 "observe native shutdown, and retire/reconcile for a counted retry.")
     # The helper cannot tell a restart from an accidental second launch, which
     # would leave two workers running. Roles with external effects keep the
     # strict refusal, so a commit, push, PR or publication is never repeated.
@@ -459,6 +505,7 @@ def start(folder, args):
     with locked(folder):
         state = run.load(folder)
         settings = run.feature(Path(state["root"]))
+        execution.require_enabled(state["manifest"], settings)
         executor.require_current(folder)
         record = batch_record(state, args.batch)
         assignment = assignment_for(state, record, settings)
@@ -549,6 +596,15 @@ def candidate_reports(assignment, job, candidate):
     return report, development
 
 
+def preview_review(state, development, settings):
+    feature = "autonomous-development-review-precheck"
+    if (development is None or development["outcome"] != "complete" or
+            feature not in settings.catalog or feature in settings.disabled):
+        return
+    with run.complete(copy.deepcopy(state), development, settings):
+        pass
+
+
 def check_report(folder, args):
     state = run.load(folder)
     catalog = plugin_config.defaults()
@@ -570,9 +626,17 @@ def check_report(folder, args):
     candidate, repair = report_json.decode(
         read_bytes(candidate_path(folder, args.candidate)),
         recover=assignment.get("report_json_recovery_enabled", False))
-    report, _ = candidate_reports(assignment, job, candidate)
+    report, development = candidate_reports(assignment, job, candidate)
     if job["role"] == "review-owner" and report["outcome"] == "dispatch":
         require_launchable(folder, record, assignment, report["requests"])
+    if job["role"] == "review-owner" and report["outcome"] == "complete":
+        if development is None:
+            path = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
+            development, _ = report_json.decode(
+                read_bytes(path), recover=assignment.get("report_json_recovery_enabled", False))
+            jobs.development_report(assignment, development)
+            plan.require(development["outcome"] == report["outcome"], "Owner report outcomes differ")
+        preview_review(state, development, settings)
     return {"valid": True, "accepted": False, "json_repairs": repair,
             "next": "Submit or recover-report, then collect for the unchanged acceptance checks"}
 
@@ -580,14 +644,19 @@ def check_report(folder, args):
 def write_candidate(assignment, record, args):
     folder = Path(assignment["store"])
     job = selected_job(record, args.job)
-    candidate, identity = read_document(candidate_path(folder, args.candidate), record, args.job,
+    source = candidate_path(folder, args.candidate)
+    candidate, identity = read_document(source, record, args.job,
                                         recover=assignment.get("report_json_recovery_enabled", False))
     report, development = candidate_reports(assignment, job, candidate)
     if development is not None:
         reference = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
         review.atomic_write(reference, plan.encode(development))
     path = review.safe_path(folder, str(Path(job["result_file"]).relative_to(folder)))
-    review.atomic_write(path, plan.encode(report))
+    if source != path or report != candidate:
+        review.atomic_write(path, plan.encode(report))
+    if job["role"] == "reviewer" and report != candidate:
+        record.setdefault("report_envelopes", {}).setdefault(str(args.job), {})[identity] = {
+            "normalized_sha256": plan.digest(plan.encode(report))}
     return identity
 
 
@@ -625,10 +694,13 @@ def submit(folder, args):
         if previous and not rejected:
             try:
                 snapshot = report_for(assignment, record, args.job, expected=previous, bind_reference=True)
+                preview_review(state, snapshot["development"], settings)
             except HandoffError:
                 raise
+            except review.EvidenceUnavailable as error:
+                raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error
             except (ValueError, KeyError, TypeError) as error:
-                if job["role"] != "review-owner" or "development_sha256" in previous:
+                if job["role"] != "review-owner":
                     raise
                 failure = report_failure(record, args.job, error, settings, receipt=previous)
                 persist(folder, state)
@@ -654,7 +726,12 @@ def submit(folder, args):
                 identity = write_candidate(assignment, record, args)
                 if recovery:
                     record["report_recoveries"][key]["candidate_sha256"] = identity
+            elif job["role"] == "reviewer" and assignment.get("review_report_envelope_enabled", False):
+                write_candidate(assignment, record, SimpleNamespace(job=args.job, candidate=job["result_file"]))
             snapshot = report_for(assignment, record, args.job)
+            preview_review(state, snapshot["development"], settings)
+        except review.EvidenceUnavailable as error:
+            raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error
         except FileNotFoundError as error:
             if recovery:
                 record["report_recoveries"][key].update(outcome="failed", error=str(error))
@@ -816,10 +893,10 @@ def repair_script(folder, args):
                     Path(job["result_file"] + ".packet.json").relative_to(folder)))
                 if packet_path.exists() or packet_path.is_symlink():
                     restore_packet(packet_path, job["packet"])
-        path = script_path(folder, args.batch)
+        path = script_path(folder, args.batch, execution.provider(record["spec"]))
         if path.exists():
             plan.require(path.is_file() and not path.is_symlink(), "Generated script must be a regular file")
-            retained = path.with_name(path.stem + "-changed-" + plan.digest(path.read_bytes()) + ".js")
+            retained = path.with_name(path.stem + "-changed-" + plan.digest(path.read_bytes()) + path.suffix)
             if retained.exists():
                 plan.require(retained.is_file() and not retained.is_symlink() and
                              retained.read_bytes() == path.read_bytes(), "Script recovery archive differs")
@@ -849,25 +926,97 @@ def resume_prepared(folder, args):
         return result
 
 
+def locate(folder, args):
+    state = run.load(folder)
+    plan.require_provider(state["manifest"], execution.COPILOT)
+    root = executor.verify(folder)[0] if (folder / "EXECUTOR.json").exists() else executor.ROOT
+    module = root / "workflows/copilot-development.mjs"
+    plan.require(module.is_file(), "The pinned executor does not include a Copilot adapter")
+    return {"helper": str(root / "scripts/development_handoff.py"), "module": str(module)}
+
+
+def native_batch(folder, args):
+    with locked(folder):
+        state = run.load(folder)
+        executor.require_current(folder)
+        plan.require_provider(state["manifest"], execution.COPILOT)
+        plan.validate(state["manifest"], folder / "inputs")
+        record = batch_record(state, args.batch)
+        text = script_text(folder, record["spec"])
+        path = script_path(folder, args.batch, execution.COPILOT)
+        plan.require(path.is_file() and not path.is_symlink() and path.read_text() == text,
+                     "Frozen batch changed; inspect or repair an unclaimed batch, never launch changed input")
+        return {"status": record["status"], "native": record.get("native"),
+                "launch": json.loads(text)}
+
+
+def observe_native(folder, args):
+    value = native_input()
+    plan.require(isinstance(value, dict), "Native observation must be an object")
+    with locked(folder):
+        state = run.load(folder)
+        executor.require_current(folder)
+        record = batch_record(state, args.batch)
+        plan.require(execution.provider(record["spec"]) == execution.COPILOT and record.get("native") and
+                     value.get("runId") == record["native"]["run"] and
+                     args.native_session == record["native"]["session"],
+                     "Native observation does not belong to this batch's recorded owner")
+        execution.native_id(value.get("status"))
+        plan.require(isinstance(value.get("agents"), list) and len(value["agents"]) <= 10000,
+                     "Native observation needs a bounded agent list")
+        labels = {f"{record['id']}:{number}:{job['role']}": (number, job)
+                  for number, job in enumerate(record["spec"]["jobs"], 1)}
+        reports, observed = {}, []
+        for agent in value["agents"]:
+            plan.require(isinstance(agent, dict) and agent.get("label") in labels and
+                         agent.get("runId") == record["native"]["run"],
+                         "Native agent does not match a frozen batch job")
+            identity = execution.native_id(agent.get("agentId"))
+            number, job = labels[agent["label"]]
+            model = agent.get("model") or {}
+            effort = agent.get("reasoningEffort") or {}
+            plan.require(isinstance(model, dict) and isinstance(effort, dict), "Malformed native model observation")
+            report = SimpleNamespace(
+                assignment=record["assignment"], role=job["role"], call=number,
+                invocation=f"{record['id']}:{record['native']['run']}:{identity}",
+                source="native-workflow", selected_model=job["options"].get("model"),
+                selected_effort=job["options"].get("effort"), actual_model=model.get("resolved"),
+                actual_effort=effort.get("resolved"))
+            reports[identity] = str(models.write(state, report))
+            observed.append({key: agent[key] for key in
+                             ("agentId", "label", "runId", "status", "model", "reasoningEffort",
+                              "startedAt", "completedAt", "consumedNanoAiu") if key in agent})
+        record["native_observation"] = {"status": value["status"], "agents": observed}
+        record.setdefault("native_model_reports", {}).update(reports)
+        persist(folder, state)
+        return {"batch": record["id"], "native": record["native"], "agents": len(observed)}
+
+
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     for name in ("prepare", "claim", "start", "finish", "submit", "check-report", "recover-report",
                  "collect", "restore-executor",
-                 "repair-script", "resume-prepared", "release"):
+                 "repair-script", "resume-prepared", "release", "locate", "native-batch", "observe-native"):
         command = commands.add_parser(name)
         command.add_argument("store")
         if name in ("prepare", "claim"):
             command.add_argument("--launch-dir", help="Host-readable private directory for a verified "
                                  "launch copy of the generated script")
+            command.add_argument("--native-capabilities", action="store_true",
+                                 help="Read current Copilot workflow capability evidence from stdin")
         if name == "prepare":
+            command.add_argument("--provider", default=execution.CLAUDE,
+                                 choices=tuple(plan.EXECUTION_ADAPTERS))
             command.add_argument("--models-file")
             command.add_argument("--configured-models", action="store_true")
         elif name == "restore-executor":
             command.add_argument("--source", required=True)
             command.add_argument("--shutdown-evidence", required=True)
-        else:
+        elif name != "locate":
             command.add_argument("--batch", required=True)
+        if name == "observe-native":
+            command.add_argument("--native-session", required=True)
         if name in ("start", "finish", "submit", "check-report", "recover-report"):
             command.add_argument("--job", type=int, required=True)
         if name == "check-report":
@@ -894,7 +1043,8 @@ def main():
                       "submit": submit, "finish": submit, "collect": collect,
                       "check-report": check_report, "recover-report": submit,
                       "restore-executor": restore_executor, "repair-script": repair_script,
-                      "resume-prepared": resume_prepared, "release": release}
+                      "resume-prepared": resume_prepared, "release": release, "locate": locate,
+                      "native-batch": native_batch, "observe-native": observe_native}
         result = operations[args.command](Path(args.store).resolve(), args)
         print(json.dumps(result, indent=2))
         return 0

@@ -4,6 +4,8 @@ The launching agent runs the deterministic helpers and invokes native batches.
 Python owns reservations, dispatch accounting, file validation and transitions.
 Workers own only their assigned work and reports. Native workflow output is an
 activity observation, never the authoritative state or completion receipt.
+Claude-specific script accessibility and restart rules below do not apply to
+Copilot. Use [COPILOT.md](COPILOT.md) for its durable native owner and resume rules.
 
 Use the returned pinned `development_handoff.py` for handoffs and its sibling
 `development_run.py` for status and lifecycle commands. Keep the same run,
@@ -19,6 +21,8 @@ tree under review.
 | `claim` reply lost | Read `status`, inspect native activity and existing files. A claim is a reservation for launch, not proof of a native start or of no start. Never blindly launch again. |
 | `collect` reply lost | Repeat `collect` for that batch. Its saved receipt prevents duplicate advancement. |
 | JSON malformed or required field missing | Read the validator's exact error. Correct only the report from existing evidence within its remaining allowance, then resubmit. |
+| Task ledger submitted for a later PR review | Preserve the completed task ledger. Initialize this distinct PR assignment's own ledger/full phase and return dispatch requests within its remaining allowance. Enabled review prechecking returns this error before the owner exits; never relabel old reports or restart completed task passes. |
+| Completed review ledger has missing or misnamed acceptance checks | Preserve the ledger and collected categories. Supply `data.acceptance_checks` with the completed review's full snapshot digest and every approved check's exact name, command, cwd, passed result and execution evidence. Run missing verification when authorized, then resubmit the report and collect. Failed checks and changed snapshots remain incomplete. |
 | Report allowance exhausted, preserved candidate is correctable | Stop the original worker, inspect its effects, run `check-report`, then use the job's one `recover-report` submission with evidence and shutdown evidence. Run `collect` afterward; no worker or external effect is repeated. |
 | Required capability or evidence absent | Record a capability only a later step can establish as `deferred`, naming that step. Report `blocked` only for an observed absence (`missing`). Do not upgrade an unexercised capability to `verified` to satisfy validation. After the environment is fixed, `resume` and let `prepare` reserve a counted preflight retry. |
 | Workflow tool refuses the store's `scriptPath` | The tool rejected the call before starting a run. For an unclaimed batch, `claim` with `--launch-dir` set to a private directory the host can read. For an already claimed batch, confirm the refusal returned no run ID and `status` shows no start receipt, then run `prepare --launch-dir DIR` to get the same batch's verified copy and launch it once. Never paste the script inline. |
@@ -71,8 +75,23 @@ candidate or full report and invoke their supplied `submit` or `finish` command.
 
 For development candidates, the script supplies assignment and approved artifact
 identities. The model supplies only outcome, summary, evidence and role-specific
-data, with optional worker/model observations. Review leaves retain their full
-purpose-specific JSON contract. An owner can submit `outcome`, empty `requests`,
+data, with optional worker/model observations. Review leaves retain their
+purpose-specific analysis contract. With
+`autonomous-development-review-report-envelope` enabled, reviewer candidates
+can omit routing metadata. The helper supplies the frozen packet's assignment,
+category, snapshot, instruction/packet/run identities, unknown worker identity
+and specialist origin when absent. It never supplies outcomes, coverage,
+selection observations, limitations or findings.
+
+A supported `outcome`/`data` wrapper is flattened; its summary/evidence remain
+in `report_envelope`. Conflicting outcomes, unexpected wrapper fields and
+cross-packet identities remain errors. A development assignment ID is corrected
+only when the supplied packet, snapshot, category and instruction identities
+match. Raw candidates and normalization digests remain private. Accepted
+normalized reports retain their usual byte binding. Disabling normalization
+leaves full purpose-specific and previously accepted reports usable.
+
+An owner can submit `outcome`, empty `requests`,
 and a `report` development candidate to generate its final report and pointer.
 Dispatch requests must carry the real frozen packets and distinct private paths.
 
@@ -87,6 +106,16 @@ Use the supplied `check-report` command before submitting. It checks candidate
 shape and role requirements without writing files, accepting work or spending
 corrections. A relative candidate path is resolved against the private run store,
 not the worker's working directory. Escapes and symlinks remain rejected.
+
+With `autonomous-development-review-precheck` enabled, owner completion also
+runs the existing review acceptance checks at `check-report`, `submit` and
+`finish`, before the owner exits. The preview changes no acceptance, ledger or
+assignment state. Its errors return to that same worker: correct the report or
+return permitted dispatch requests within the existing bounds. Submission
+failures share the usual correction allowance; missing evidence spends none.
+Collection still repeats acceptance, including freshness and archived evidence.
+Disabling the preview leaves final acceptance mandatory. Later drift or a worker
+that exits despite rejection still requires the existing reconciliation path.
 
 Validation checks structure, identities, available referenced files and reserved
 roles. Acceptance still checks real worktree/ledger/publication evidence through

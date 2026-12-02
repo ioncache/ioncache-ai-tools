@@ -51,6 +51,7 @@ function execute(script, agent) {
  * const observed = await persistedScenario(fixture)
  */
 async function persistedScenario(fixture) {
+  const { runBatch } = await import('../workflows/copilot-development.mjs')
   const roles = []
   let review = null
   const modelFile = path.join(fixture.store, 'fixture-models.json')
@@ -161,7 +162,8 @@ async function persistedScenario(fixture) {
       }
       report.requests ||= []
     } else if (options.label === 'reviewer') {
-      const handoff = JSON.parse(fs.readFileSync(review.handoff, 'utf8'))
+      const retained = review || JSON.parse(fs.readFileSync(path.join(fixture.store, 'reports/workflow-review.json'), 'utf8'))
+      const handoff = JSON.parse(fs.readFileSync(retained.handoff, 'utf8'))
       const packet = JSON.parse(prompt.slice(prompt.indexOf('\nFrozen packet: ') + '\nFrozen packet: '.length))
       const attempt = handoff.attempts.find(item => item.packet.identity === packet.identity)
       assert.deepEqual(packet, attempt.packet)
@@ -225,6 +227,53 @@ async function persistedScenario(fixture) {
   }
   for (let step = 0; step < 100; step += 1) {
     try {
+      if (fixture.provider === 'copilot-workflows') {
+        const agents = []
+        const ctx = {
+          args: { store: fixture.store, models_file: modelFile },
+          runId: `${fixture.invocation}-${step}`,
+          signal: new AbortController().signal,
+          step: async (key, producer) => producer(),
+          phase: () => {}, log: () => {},
+          session: {
+            sessionId: 'offline-session',
+            rpc: { model: { list: async () => ({ list: modelRoles.map(role => ({
+              id: `fixture-${role}`, supportedReasoningEfforts: ['low', 'high']
+            })) }) } },
+            workflow: {
+              getRunDetail: async () => ({ status: 'running', agents }),
+              getRunProgress: async () => ({}), pause: async () => {}, cancel: async () => {}
+            }
+          },
+          agent: async (prompt, options) => {
+            assert.equal(options.effort, undefined)
+            const role = options.label.split(':').at(-1)
+            agents.push({ agentId: `worker-${agents.length}`, runId: ctx.runId,
+              label: options.label, status: 'completed', model: { resolved: `observed-${role}` } })
+            return agent(prompt, { ...options, label: role, effort: options.reasoningEffort })
+          }
+        }
+        const invoke = async (helper, args, options = {}) => call('development_handoff.py', args, options.input)
+        let observed
+        try {
+          observed = await runBatch(ctx, { store: fixture.store,
+            helper: path.join(__dirname, 'development_handoff.py'), invoke })
+        } catch (error) {
+          const saved = JSON.parse(fs.readFileSync(path.join(fixture.store, 'RUN.json'), 'utf8'))
+          const batch = saved.active?.handoff
+          if (!batch) throw error
+          try {
+            call('development_handoff.py', ['collect', fixture.store, '--batch', batch])
+          } catch {
+            throw error
+          }
+          continue
+        }
+        if (observed.action === 'inspect') break
+        if (observed.action !== 'collect') throw new Error('Outstanding native owner needs reconciliation')
+        call('development_handoff.py', ['collect', fixture.store, '--batch', observed.batch])
+        continue
+      }
       const batch = call('development_handoff.py', ['prepare', fixture.store, '--models-file', modelFile])
       if (batch.action === 'inspect') break
       if (batch.action === 'collect') {
@@ -254,6 +303,91 @@ async function persistedScenario(fixture) {
   return { result: status(), roles }
 }
 
+async function copilotBoundary() {
+  const { runBatch, argumentsFor } = await import('../workflows/copilot-development.mjs')
+  assert.throws(() => argumentsFor({ store: 'relative' }), /absolute private store/)
+  assert.throws(() => argumentsFor({ store: '/private/run', jobs: [] }), /never pass job JSON/)
+  const launch = { batch: 'B000001', store: '/private/run', execution: { provider: 'copilot-workflows' },
+    jobs: ['reviewer', 'reviewer'].map(role => ({
+      role, prompt: 'The same single-purpose packet', native_options: { model: 'fixture', reasoningEffort: 'high' }
+    })) }
+  const abort = new AbortController()
+  const native = { session: 'session', run: 'native-run' }
+  let batch = { status: 'prepared', launch }
+  let active = 0
+  let maximum = 0
+  let finished = 0
+  let claims = 0
+  let observations = 0
+  const memoized = new Map()
+  const ctx = {
+    args: { store: launch.store }, runId: native.run, signal: abort.signal,
+    session: {
+      sessionId: native.session,
+      rpc: { model: { list: async () => ({ list: [{ id: 'fixture' }] }) } },
+      workflow: {
+        getRunDetail: async () => ({ status: 'running', agents: [] }),
+        getRunProgress: async () => ({}), pause: async () => {}, cancel: async () => {}
+      }
+    },
+    step: async (key, producer) => producer(), phase: () => {}, log: () => {},
+    agent: (prompt, options) => {
+      assert.equal(prompt, launch.jobs[0].prompt)
+      assert.equal(options.reasoningEffort, 'high')
+      assert.equal(options.effort, undefined)
+      const key = JSON.stringify([prompt, options])
+      if (!memoized.has(key)) memoized.set(key, (async () => {
+        active += 1
+        maximum = Math.max(maximum, active)
+        await new Promise(resolve => setImmediate(resolve))
+        active -= 1
+        finished += 1
+        if (options.label.includes(':1:')) throw new Error('Lost native reply')
+        return null
+      })())
+      return memoized.get(key)
+    }
+  }
+  const runtime = {
+    helper: '/private/helper.py', store: launch.store,
+    invoke: async (helper, [command], options = {}) => {
+      if (command === 'prepare') return { action: 'launch', batch: launch.batch, helper }
+      if (command === 'native-batch') return batch
+      if (command === 'claim') { claims += 1; batch = { ...batch, status: 'claimed', native }; return {} }
+      assert.equal(command, 'observe-native')
+      assert.equal(active, 0, 'Observe only after every already-started sibling drains')
+      assert.equal(options.input.runId, native.run)
+      observations += 1
+      return {}
+    }
+  }
+  await assert.rejects(runBatch(ctx, runtime), /Lost native reply/)
+  assert.equal(maximum, 2)
+  assert.equal(finished, 2)
+  assert.equal(observations, 1)
+  await assert.rejects(runBatch(ctx, runtime), /Lost native reply/)
+  assert.equal(finished, 2, 'Identical resume inputs must reuse native agent identities')
+  assert.equal(claims, 2)
+  ctx.runId = 'other-run'
+  assert.equal((await runBatch(ctx, runtime)).action, 'reconcile')
+  assert.equal(claims, 2)
+  ctx.runId = native.run
+  batch.status = 'collected'
+  assert.equal((await runBatch(ctx, runtime)).action, 'prepare')
+  batch = { status: 'prepared', launch }
+  launch.jobs[0].role = 'fixer'
+  await assert.rejects(runBatch(ctx, runtime), /barrier is invalid/)
+  assert.equal(claims, 2)
+  launch.jobs = [launch.jobs[1]]
+  ctx.agent = async () => { abort.abort(); return null }
+  await assert.rejects(runBatch(ctx, runtime), { name: 'AbortError' })
+  assert.equal(observations, 3, 'Cancellation retains native observations without accepting results')
+  const missing = { ...ctx, session: { workflow: {} } }
+  await assert.rejects(runBatch(missing, runtime), /capability.*unavailable/)
+  ctx.session.rpc.model.list = async () => ({ models: [] })
+  await assert.rejects(runBatch(ctx, runtime), /model catalog is unavailable/)
+}
+
 /**
  * Verifies bounded batching, draining failures, and ignoring fabricated state.
  * @returns {Promise<void>}
@@ -275,7 +409,7 @@ async function main() {
     const jobs = JSON.parse(fs.readFileSync(0, 'utf8'))
     for (const job of jobs) {
       const spec = { batch: 'B000001', assignment: 'A0001', store: '/private/run',
-        pluginRoot: '/plugin', jobs: [job] }
+        pluginRoot: '/plugin', jobs: [{ ...job, native_options: job.options }] }
       let calls = 0
       const result = await execute(source.replace('const handoff = null', `const handoff = ${JSON.stringify(spec)}`),
         async (prompt, options) => {
@@ -308,14 +442,14 @@ async function main() {
   await assert.rejects(execute(source, null), /generated scriptPath/)
   const handoff = { batch: 'B000001', assignment: 'A0001', store: '/private/run', pluginRoot: '/plugin',
     jobs: ['reviewer', 'validator'].map(role => ({ role, prompt: 'Only this purpose',
-      result_file: `/private/run/${role}.json`, options: { model: `fixture-${role}` } })) }
+      result_file: `/private/run/${role}.json`, native_options: { model: `fixture-${role}` } })) }
   let active = 0
   let maximum = 0
   let finished = 0
   const observed = await execute(source.replace('const handoff = null', `const handoff = ${JSON.stringify(handoff)}`),
     async (prompt, options) => {
       assert(!prompt.includes('development-control'))
-      assert(prompt.includes('Finish arguments:'))
+      assert.equal(prompt, 'Only this purpose')
       assert.equal(options.model, `fixture-${options.label}`)
       active += 1
       maximum = Math.max(maximum, active)
@@ -333,6 +467,7 @@ async function main() {
   handoff.jobs[0].role = 'fixer'
   await assert.rejects(execute(source.replace('const handoff = null', `const handoff = ${JSON.stringify(handoff)}`), null),
     /fixer must run alone/)
+  await copilotBoundary()
   console.log('Development workflow offline self-check passed')
 }
 

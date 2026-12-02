@@ -139,6 +139,10 @@ bodies, prompts, private paths, diagnostic strings, finding keys or arbitrary
 event reason/evidence fields. Keys, locations and decision prose must be supplied
 in the separately reviewed public narrative. Categories and pass membership are
 mechanical; their identifiers still require publication review.
+Supplemental acceptance-check receipts remain in the private development report
+and are bound by its exported report digest. They do not rewrite the review
+ledger's check events. Distinguish those later verification results in the
+reviewed narrative instead of claiming they were recorded by the original review.
 Review progress checkpoints remain private and are not exported as evidence.
 Model observations project only the fields above, not their raw private files.
 Requested models and efforts combine saved dispatch job options with advisory

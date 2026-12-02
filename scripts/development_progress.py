@@ -134,6 +134,8 @@ def handoff_progress(state, assignment):
     if not batch:
         return None
     return {"batch": batch["id"], "status": batch["status"],
+            **({"native": batch["native"],
+                "native_observation": batch.get("native_observation")} if batch.get("native") else {}),
             "started_jobs": len(batch["started"]), "validated_reports": len(batch["submitted"]),
             "validation_failures": sum(batch["failures"].values()),
             "diagnostic_reference": str(Path(state["store"]) / "RUN.json") +

@@ -323,6 +323,13 @@ preserving explicit model/effort choices. `review-auto-model-selection` separate
 controls unspecified review roles. None of these switches disables acceptance
 checks, refunds attempts, or changes native permissions.
 
+`autonomous-development-copilot` enables the experimental Copilot execution
+adapter by default. It neither selects that provider nor enables experimental
+mode, extensions or permissions in the host. Disabling it stops new Copilot
+dispatch, not retained-report collection, native inspection or reconciliation.
+Claude remains independent. See
+[copilot-development.md](copilot-development.md).
+
 `autonomous-development-report-correction` enables two report corrections after
 the initial validation fails, in the same assigned worker. Disabling it keeps
 validation mandatory but removes automatic correction attempts. Failed candidates
@@ -336,6 +343,13 @@ per exhausted started job, using existing evidence after native shutdown.
 It does not repeat the worker, reset counters or bypass acceptance.
 The read-only `check-report` precheck remains available without spending attempts.
 See [../skills/autonomous-development/RECOVERY.md](../skills/autonomous-development/RECOVERY.md).
+
+`autonomous-development-review-report-envelope` supplies missing reviewer
+routing metadata from the frozen packet and normalizes supported wrappers.
+It preserves analysis and original bytes; conflicting identities remain errors.
+`autonomous-development-review-precheck` previews review acceptance before the
+owner's submission returns, allowing same-worker recovery within existing limits.
+Disabling either leaves final validation mandatory and other recovery independent.
 
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:

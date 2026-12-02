@@ -71,6 +71,8 @@ def executor_source(tmp_path_factory):
     for name in (
         "scripts/development_run.py", "scripts/development_handoff.py", "scripts/review_ledger.py",
         "workflows/autonomous-development.js", ".claude-plugin/plugin.json",
+        "workflows/copilot-development.mjs", "workflows/copilot-process.mjs",
+        "extensions/autonomous-development/extension.mjs", ".github/plugin/plugin.json",
         "skills/autonomous-development/WORKERS.md",
         "skills/review-code/WRITING.md", "skills/review-code/categories.json",
         "skills/autonomous-development/FOLLOW_UPS.md",

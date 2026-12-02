@@ -7,7 +7,10 @@ import re
 from graphlib import CycleError, TopologicalSorter
 
 
-EXECUTION_ADAPTERS = {"claude-workflows": "ioncache-ai-tools:autonomous-development-run"}
+EXECUTION_ADAPTERS = {
+    "claude-workflows": "ioncache-ai-tools:autonomous-development-run",
+    "copilot-workflows": "ioncache-ai-tools-autonomous-development-run",
+}
 # Approved permissions each assignment role requires before it is reserved.
 ROLE_PERMISSIONS = {"preflight": ("commit", "push", "create_pr", "mark_ready"),
                     "commit": ("commit",), "draft": ("push", "create_pr"),
