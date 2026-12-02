@@ -4,6 +4,22 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.0 (2026-12-02)
+
+### New
+
+* add experimental Copilot development provider ([#100](https://github.com/ioncache/ioncache-ai-tools/issues/100)) ([b7b5573](https://github.com/ioncache/ioncache-ai-tools/commit/b7b55739b8d320c0b8aa649acc84a884210e70d9))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* assess review reports incrementally ([#97](https://github.com/ioncache/ioncache-ai-tools/issues/97)) ([62c4e04](https://github.com/ioncache/ioncache-ai-tools/commit/62c4e04a0ef0198c3ba24aa0918436cad41e9499))
+* avoid repeated review for PR comment wording edits ([#101](https://github.com/ioncache/ioncache-ai-tools/issues/101)) ([d794f0b](https://github.com/ioncache/ioncache-ai-tools/commit/d794f0b16a8e7cf5963c520f56799b92869fa614))
+* publish autonomous development drafts before review ([#103](https://github.com/ioncache/ioncache-ai-tools/issues/103)) ([2112c1c](https://github.com/ioncache/ioncache-ai-tools/commit/2112c1c385cba62163a03e2be97e97df0efe1755))
+
 ## 1.15.4 (2026-11-28)
 
 ### New
