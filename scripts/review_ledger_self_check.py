@@ -297,9 +297,19 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(len(self.state["loops"][0]["cycles"]), 2)
         self.assertEqual(self.cli(["status", self.ledger])["outcome"], "completed")
 
+    @staticmethod
+    def development_coverage(files):
+        return {
+            "files": files, "isolation": "uncontaminated", "boundary_traces": [],
+            "boundary_coverage": "This isolated ledger fixture has no runtime boundaries.",
+            "read_log": [{"path": name, "how": "whole", "evidence": "Offline complete-read fixture"}
+                         for name in files],
+        }
+
     def development_phase(self, kind, store, request_updates=None, *, unknown_workers=False):
         phase = self.phase_plan(kind)
         request = phase["request"]
+        request["review_options"]["configuration"]["incremental_adjudication_enabled"] = False
         request.update(request_updates or {})
         request["scratch_directory"] = str(store / "reports")
         request["run_id"] = Path(self.ledger).parent.name
@@ -320,8 +330,7 @@ class ReviewLedgerTests(unittest.TestCase):
                            "instruction_set": packet["instruction_set"]["identity"],
                            "packet_identity": packet["identity"], "snapshot": packet["snapshot"],
                            "origin": "specialist", "selection": {"actual": "fixture"}, "worker": worker,
-                           "outcome": "complete", "coverage": {"files": packet["scope_files"],
-                                                               "isolation": "uncontaminated"},
+                           "outcome": "complete", "coverage": self.development_coverage(packet["scope_files"]),
                            "candidates": [], "limitations": []},
             })
         handoff = {
@@ -401,7 +410,8 @@ class ReviewLedgerTests(unittest.TestCase):
             str(Path(phase["request"]["scratch_directory"]) / f"{name}.json"), files)
         result = {**original["result"], "assignment": packet["assignment"],
                   "packet_identity": packet["identity"],
-                  "coverage": {**original["result"]["coverage"], "files": packet["scope_files"]}}
+                  "coverage": {**original["result"]["coverage"],
+                               **self.development_coverage(packet["scope_files"])}}
         return {"role": "reviewer", "packet": packet, "result_file": packet["result_file"]}, result
 
     def focused_development_fixture(self, *, unknown_workers=False):
@@ -604,22 +614,25 @@ class ReviewLedgerTests(unittest.TestCase):
         before = {path: path.read_bytes() for path in Path(state["store"]).rglob("*.json")}
         state_before = review_ledger.encode(state)
 
-        handoff, _, checked = development_review.materialize(state, assignment, phase, selection)
-        attempts = [item for item in handoff["attempts"] if item["packet"]["review_type"] == "correctness"]
+        with self.assertRaisesRegex(ValueError, "Only an observed immediate startup failure"):
+            development_review.materialize(state, assignment, phase, selection)
+        retained, _ = development_review.phase_attempts(state, assignment, phase)
+        attempts = [item for item in retained if item["packet"]["review_type"] == "correctness"]
         self.assertEqual([item["id"] for item in attempts], [failed["id"], "correctness-replacement"])
         self.assertEqual([item["round"] for item in attempts], [0, 1])
         self.assertEqual(attempts[0]["worker"], "native-prestart-worker")
         self.assertEqual(attempts[0]["observation"]["kind"], "native")
         self.assertIsNone(attempts[0]["result"])
-        self.assertEqual(checked["replacement_rounds_used"]["correctness"], 1)
         self.assertEqual(review_ledger.encode(state), state_before)
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         observation = batch.pop("native_observation")
-        unknown, _, consumed = development_review.materialize(state, assignment, phase, selection)
-        prior = next(item for item in unknown["attempts"] if item["id"] == failed["id"])
+        with self.assertRaisesRegex(ValueError, "Only an observed immediate startup failure"):
+            development_review.materialize(state, assignment, phase, selection)
+        unknown, _ = development_review.phase_attempts(state, assignment, phase)
+        prior = next(item for item in unknown if item["id"] == failed["id"])
         self.assertIsNone(prior["worker"])
         self.assertIsNone(prior["result"])
-        self.assertEqual(consumed["replacement_rounds_used"]["correctness"], 1)
+        self.assertEqual(max(item["round"] for item in unknown), 1)
         batch["native_observation"] = observation
 
         exhausted = self.replacement_source(phase, failed, "correctness-exhausted")
@@ -670,14 +683,15 @@ class ReviewLedgerTests(unittest.TestCase):
 
         pending["status"] = "reconciled"
         reconciled_state = review_ledger.encode(state)
-        handoff, _, checked = development_review.materialize(state, assignment, phase, selection)
-        attempts = [item for item in handoff["attempts"] if item["packet"]["review_type"] == "correctness"]
+        with self.assertRaisesRegex(ValueError, "A startup retry must retain its exact initial assignment"):
+            development_review.materialize(state, assignment, phase, selection)
+        retained, _ = development_review.phase_attempts(state, assignment, phase)
+        attempts = [item for item in retained if item["packet"]["review_type"] == "correctness"]
         self.assertEqual([item["id"] for item in attempts],
                          ["correctness-initial-app", "correctness-initial-peer", "correctness-replacement"])
         self.assertEqual([item["round"] for item in attempts], [0, 0, 1])
         self.assertIsNone(attempts[0]["result"])
         self.assertEqual(attempts[1]["result"], failed_report)
-        self.assertEqual(checked["replacement_rounds_used"]["correctness"], 1)
         self.assertEqual(review_ledger.encode(state), reconciled_state)
         self.assertEqual({path: path.read_bytes() for path in before}, before)
         exhausted = self.replacement_source(phase, initial, "correctness-exhausted", ["app.txt"])
@@ -741,7 +755,7 @@ class ReviewLedgerTests(unittest.TestCase):
             item = json.loads(json.dumps(original))
             item.update(id=packet["assignment"], packet=packet)
             item["result"].update(assignment=packet["assignment"], packet_identity=packet["identity"],
-                                   coverage={"files": [name], "isolation": "uncontaminated"})
+                                   coverage=self.development_coverage([name]))
             shards.append(item)
         handoff["attempts"] = [item for item in handoff["attempts"] if item is not original] + shards
         handoff["active"]["security"] = [item["id"] for item in shards]
@@ -784,7 +798,7 @@ class ReviewLedgerTests(unittest.TestCase):
             item["packet"] = packet
             item["result"].update(packet_identity=packet["identity"], snapshot=packet["snapshot"],
                                   instruction_set=packet["instruction_set"]["identity"],
-                                  coverage={"files": packet["scope_files"], "isolation": "uncontaminated"})
+                                  coverage=self.development_coverage(packet["scope_files"]))
         for key, value in (("plan", phase), ("handoff", handoff)):
             Path(paths[key]).write_text(json.dumps(value))
 

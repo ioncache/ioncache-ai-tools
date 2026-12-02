@@ -3771,6 +3771,51 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
 
     @pytest.mark.stable_storage
+    def test_materialization_preserves_collected_incremental_assessments(self):
+        _, data, phase, adjudication = self.generated_review_fixture()
+        state = development.load(self.store)
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        selection = Path(data["plan"]).with_name("selection.json")
+        selection.write_bytes(manifest.encode({
+            "active": [attempt["packet"]["result_file"] for attempt in handoff["attempts"]],
+            "other_reports": [job["result_file"] for _, _, job in
+                              handoffs.jobs.collected_reports(state, assignment, "adjudicator")],
+        }))
+        checks = selection.with_name("checks.json")
+        checks.write_bytes(manifest.encode([
+            {"name": "fixture", "result": "passed", "evidence": "Observed the approved fixture command"}]))
+        args = [str(self.store), "--assignment", assignment["id"], "--plan", data["plan"],
+                "--selection", str(selection), "--checks", str(checks)]
+        before = (self.store / "RUN.json").read_bytes()
+        original = Path(data["adjudication"]).read_bytes()
+        missing = run_main(development.review_acceptance, args, env=self.env)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("Incremental adjudication is unfinished", missing.stderr)
+        complete = run_main(development.review_acceptance, [
+            *args, "--adjudication", data["adjudication"]], env=self.env)
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        output = json.loads(complete.stdout)
+        materialized = json.loads(Path(output["handoff"]).read_bytes())
+        self.assertTrue(assignments.check(phase, materialized, adjudication)["structurally_complete"])
+        self.assertEqual(materialized["attempts"], [
+            {**attempt, "observation": materialized["attempts"][number]["observation"]}
+            for number, attempt in enumerate(handoff["attempts"])])
+        self.assertEqual(Path(data["adjudication"]).read_bytes(), original)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        payload = json.loads(Path(output["ledger_payload"]).read_bytes())
+        development.review_acceptance.require_passes(payload, materialized)
+        changed = copy.deepcopy(state)
+        _, _, job = next(handoffs.jobs.collected_reports(changed, assignment, "adjudicator"))
+        packet = job["packet"]
+        packet["research"]["run_id"] = "different-phase"
+        packet.pop("identity")
+        job["packet"] = assignments.seal(packet)
+        with self.assertRaisesRegex(ValueError, "belongs to another review phase"):
+            development.review_acceptance.materialize(
+                changed, assignment, phase, json.loads(selection.read_bytes()), adjudication=adjudication)
+
+    @pytest.mark.stable_storage
     def test_final_acceptance_rejects_amended_clean_assessment_even_when_merge_is_collected(self):
         owner, data, _, adjudication = self.generated_review_fixture(amend_assessment=True)
         self.assertEqual(adjudication["reports"][0]["assessments"], [])

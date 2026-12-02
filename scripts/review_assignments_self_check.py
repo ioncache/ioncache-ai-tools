@@ -1916,7 +1916,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
         Path(data["adjudication"]).write_text(json.dumps(evidence))
         report = {key: self.request[key] for key in ("base", "snapshot")}
-        with patch.object(development_run, "review_files", return_value=self.request["files"]):
+        with patch.object(development_run.review_acceptance, "review_files", return_value=self.request["files"]):
             accepted = development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], evidence)
             self.assertEqual(accepted["adjudication_evidence"]["identity"], assignments.digest(evidence))
@@ -2336,7 +2336,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
         Path(data["adjudication"]).write_text(json.dumps(evidence))
         report = {key: self.request[key] for key in ("base", "snapshot")}
-        with patch.object(development_run, "review_files", return_value=self.request["files"]):
+        with patch.object(development_run.review_acceptance, "review_files", return_value=self.request["files"]):
             accepted = development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], evidence)
             evidence["merge"]["assembly"]["assessments"][0]["reason"] = "Unjudged replacement"

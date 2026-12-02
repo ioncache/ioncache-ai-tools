@@ -584,8 +584,11 @@ def instructions(assignment, request, executor):
             review_completion_instructions(assignment) +
             (f"Generate final handoffs and ledger pass payloads with {executor}/scripts/development_review.py "
              "<store> --assignment <id> --plan <phase.json> --selection <selection.json> "
-             "[--checks <checks.json>]. Select active result paths and other_reports, never retype reports. "
-             "Adjudicator and validator reports must name the frozen phase_identity and snapshot. "
+             "[--checks <checks.json>] [--adjudication <adjudication.json>]. "
+             "Select active result paths and other_reports, never retype reports. "
+             "Pass the checked adjudication file for incremental review and select its report and merge "
+             "adjudicator outputs; their frozen packets bind the phase. Other adjudicator and validator "
+             "reports must name the frozen phase_identity and snapshot. "
              "The helper preserves original archived reports and unknown worker identities; it does not "
              "decide findings, select active coverage or write ledger events. "
              if assignment.get("review_materialization_enabled") else "") +

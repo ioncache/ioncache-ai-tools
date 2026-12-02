@@ -1050,7 +1050,10 @@ def coverage_summary(coverage):
     result = {key: copy.deepcopy(coverage[key]) for key in (
         "plan", "handoff", "identity", "files", "structurally_complete", "missing_categories",
         "errors", "limitations", "unresolved_applicability", "replacement_rounds_used", "evidence_limit",
+        "completion_policy", "snapshot",
     ) if key in coverage}
+    if "corrections" in coverage:
+        result["corrections"] = [coverage_summary(item) for item in coverage["corrections"]]
     if coverage.get("adjudication") is not None:
         result["adjudication"] = {
             key: copy.deepcopy(coverage["adjudication"][key])

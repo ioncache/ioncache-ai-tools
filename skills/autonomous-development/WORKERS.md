@@ -438,8 +438,9 @@ When `review_materialization_enabled` is true, generate the handoff from
 collected archives instead of copying reports. Save a selection object containing
 `active` (the chosen category result paths) and `other_reports` (the independent
 adjudicator/validator result paths). This selection is the owner's coverage
-decision, not a result inferred by the helper. Require those independent reports
-to name `phase_identity` and `snapshot` from the frozen phase.
+decision, not a result inferred by the helper. Incremental review selects the
+Report and Merge adjudicator outputs bound to that phase by their frozen packets.
+Other independent reports name `phase_identity` and `snapshot` from the frozen phase.
 Run the pinned executor's helper:
 
 ```sh
@@ -454,6 +455,8 @@ For a full phase, `checks.json` is the recorded ledger check list, with exact
 The helper returns immutable-content paths for the checked handoff and
 `review_done` or `fixes_reviewed` payload. Supply your actor/reason when applying
 that payload to the ledger. Finding and disposition judgments remain separate.
+For incremental review, also pass `--adjudication` with the private checked
+assessment and merge file; materialization rechecks its collected sources.
 All matching started attempts stay in history; original bytes, repairs and
 unknown identities are preserved. Missing, changed, cross-phase or stale evidence
 requires recovery from its original archive, never another discovery pass just
@@ -481,6 +484,7 @@ full baseline here and returns ordered correction plans/handoffs in
 Keep all JSON evidence in the run's private reports.
 When incremental adjudication is enabled, include `data.adjudication`, the
 private JSON file used by the final check. Acceptance rechecks its bindings.
+Each focused correction also includes its own `adjudication` path when enabled.
 Persistent progress retains the full identity-bound assessment and merge records.
 Ordinary and dependency job summaries carry only their private path and identity,
 coverage/acceptance metadata and existing findings/known-issue projections, not

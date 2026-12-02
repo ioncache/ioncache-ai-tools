@@ -72,7 +72,20 @@ def phase_attempts(state, assignment, phase):
     return attempts, pending
 
 
-def materialize(state, assignment, phase, selection):
+def require_assessment_phase(phase, job, report):
+    packet = job.get("packet") or {}
+    if job["role"] == "adjudicator" and packet.get("role") in ("report-adjudicator", "merge-adjudicator"):
+        assignments.verify_identity(packet)
+        manifest.require(packet.get("research", {}).get("run_id") == phase["phase_id"] and
+                         all(packet.get(key) == phase["request"][key] for key in ("root", "base", "snapshot")),
+                         "Independent assessment packet belongs to another review phase")
+        return
+    manifest.require(report.get("snapshot") == phase["request"]["snapshot"] and
+                     report.get("phase_identity") == phase["identity"],
+                     "Independent assessment must name the current snapshot and phase_identity")
+
+
+def materialize(state, assignment, phase, selection, *, adjudication=None):
     assignments.verify_plan(phase)
     manifest.require(assignment["role"] == "review" and
                      phase["request"]["root"] == assignment["root"] and
@@ -98,10 +111,8 @@ def materialize(state, assignment, phase, selection):
         manifest.require(len(sources) == 1, "Independent result is missing, uncollected or ambiguous")
         batch, number, job = sources[0]
         report = jobs.retained_report(batch, number)
-        manifest.require(report.get("outcome") == "complete" and
-                         report.get("snapshot") == phase["request"]["snapshot"] and
-                         report.get("phase_identity") == phase["identity"],
-                         "Independent assessment must name the current snapshot and phase_identity")
+        manifest.require(report.get("outcome") == "complete", "Collected independent assessment is incomplete")
+        require_assessment_phase(phase, job, report)
         other_workers.append({
             "role": job["role"], "worker": observed_identity(batch, number),
             "result_file": path, "result": report,
@@ -109,10 +120,10 @@ def materialize(state, assignment, phase, selection):
         })
     handoff = {"history_complete": not pending, "attempts": attempts,
                "active": active, "other_workers": other_workers}
-    checked = assignments.check(phase, handoff)
+    checked = assignments.check(phase, handoff, adjudication)
     manifest.require(checked["structurally_complete"],
                      "Collected phase is incomplete; recover its existing evidence: " + json.dumps(checked))
-    checked["report_json_repairs"] = jobs.require_collected_review(state, assignment, handoff)
+    checked["report_json_repairs"] = jobs.require_collected_review(state, assignment, handoff, adjudication)
     passes = [{"name": item["packet"]["review_type"],
                "worker": item["worker"] or "unobserved (non-identity marker)",
                "result": "complete", "evidence": item["packet"]["result_file"]}
@@ -130,6 +141,7 @@ def main():
     parser.add_argument("--plan", required=True)
     parser.add_argument("--selection", required=True)
     parser.add_argument("--checks")
+    parser.add_argument("--adjudication")
     args = parser.parse_args()
     try:
         folder = Path(args.store).resolve()
@@ -148,7 +160,9 @@ def main():
             paths = [jobs.report_path({**assignment, "store": str(folder)}, value)
                      for value in (args.plan, args.selection)]
             phase, selection = (assignments.read_json(path) for path in paths)
-            handoff, passes, checked = materialize(state, assignment, phase, selection)
+            adjudication = (assignments.read_json(jobs.report_path(
+                {**assignment, "store": str(folder)}, args.adjudication)) if args.adjudication else None)
+            handoff, passes, checked = materialize(state, assignment, phase, selection, adjudication=adjudication)
             payload = {"type": "fixes_reviewed" if phase["request"]["kind"] == "focused" else "review_done",
                        "passes": passes}
             if payload["type"] == "review_done":
@@ -157,7 +171,7 @@ def main():
                     {**assignment, "store": str(folder)}, args.checks))
                 checks_valid(checks)
                 payload["checks"] = checks
-            identity = assignments.digest({"handoff": handoff, "payload": payload})
+            identity = assignments.digest({"handoff": handoff, "payload": payload, "adjudication": adjudication})
             directory = ledger.safe_path(folder, f"reports/{assignment['id']}/materialized/{identity}")
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             for name, value in (("handoff", handoff), ("ledger-payload", payload)):
