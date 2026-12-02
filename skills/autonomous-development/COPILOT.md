@@ -70,6 +70,13 @@ batch only after collection, while durable status says work remains. Never
 advance from native `completed` alone. Python alone accepts reports and applies
 logical limits. A stopped status is not permission to start another batch.
 
+New runs use the shared draft-first lifecycle: deliver eligible verified drafts,
+then review each PR and its corrections, publish accepted corrections, verify the
+published head, publish final evidence and mark ready. Collect incomplete outcomes
+and continue bounded reporting and other eligible PRs while status remains
+`running`; a final `incomplete` outcome is not success or a request to relaunch.
+Never reinterpret an older run's stages or resume it with a different executor.
+
 ## Native ownership and recovery
 
 The claim records the native session and run ID before worker dispatch. Native

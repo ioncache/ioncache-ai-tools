@@ -55,13 +55,19 @@ def repository_seeds(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def repository_seed(request):
-    if request.instance is not None and type(request.instance).__name__ in (
-        "DevelopmentRunTests", "ReviewLedgerTests",
-    ):
+def repository_seed(request, monkeypatch):
+    if request.instance is None:
+        return
+    kind = type(request.instance).__name__
+    if kind in ("DevelopmentRunTests", "ReviewLedgerTests"):
         request.instance.repository_seed = request.getfixturevalue("repository_seeds")[
-            type(request.instance).__name__
-        ]
+            kind]
+    elif kind in ("DraftFirstDevelopmentTests", "DevelopmentOperationsTests"):
+        from development_run_self_check import DevelopmentRunTests
+
+        monkeypatch.setattr(DevelopmentRunTests, "repository_seed",
+                            request.getfixturevalue("repository_seeds")["DevelopmentRunTests"],
+                            raising=False)
 
 
 @pytest.fixture(scope="session")
@@ -86,7 +92,9 @@ def executor_source(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def state_test_executor(request, monkeypatch):
-    if request.instance is None or type(request.instance).__name__ != "DevelopmentRunTests":
+    if request.instance is None or type(request.instance).__name__ not in (
+        "DevelopmentRunTests", "DraftFirstDevelopmentTests", "DevelopmentOperationsTests",
+    ):
         return
     if request.node.get_closest_marker("process"):
         return

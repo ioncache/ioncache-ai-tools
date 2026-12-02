@@ -89,6 +89,63 @@ class ReportingTests(unittest.TestCase):
         followups.retain(progress, {"assessments": [finding(validation="invalid")]})
         self.assertEqual(followups.presentation(progress, self.settings)["known_issues"], [])
 
+    def test_unpublished_resolution_is_qualified_in_private_and_public_reports(self):
+        fixed = finding(disposition="fixed", snapshot="private-snapshot",
+                        reason="PRIVATE-resolution-evidence", evidence=["PRIVATE-proof"])
+        fixed["public"]["reason"] = "Already corrected in the reviewed implementation."
+        progress = {"finding_inventory": [fixed], "published": {"review_snapshot": "older-snapshot"}}
+        original = copy.deepcopy(progress)
+        result = followups.presentation(progress, self.settings)
+        qualification = "A private correction is recorded, but its publication has not been established."
+        self.assertIn(qualification, result["known_issues_report"])
+        self.assertIn(qualification, result["known_issues_pr_draft"])
+        self.assertNotIn("Already corrected", result["known_issues_pr_draft"])
+        self.assertNotIn("PRIVATE-", result["known_issues_pr_draft"])
+        self.assertEqual(progress, original)
+        progress["published"]["review_snapshot"] = "private-snapshot"
+        result = followups.presentation(progress, self.settings)
+        self.assertEqual((result["known_issues"], result["fixed"]), ([], 1))
+
+    def test_unpublished_resolution_does_not_create_disclosure_clearance(self):
+        for public, sensitive in ((None, False), ({"title": "Incomplete"}, False), (None, True)):
+            with self.subTest(public=public, sensitive=sensitive):
+                fixed = finding(disposition="fixed", snapshot="private-snapshot",
+                                public=public, sensitive=sensitive)
+                progress = {"finding_inventory": [fixed], "published": {"review_snapshot": None}}
+                original = copy.deepcopy(progress)
+                result = followups.presentation(progress, self.settings)
+                self.assertEqual(len(result["known_issues"]), 1)
+                self.assertIn("Finding withheld", result["known_issues_pr_draft"])
+                self.assertNotIn("Symlinked project paths", result["known_issues_pr_draft"])
+                self.assertEqual(progress, original)
+
+    def test_preserved_finding_keys_follow_each_accepted_review_publication(self):
+        progress = {"published": {"review_snapshot": None}}
+        first = {"snapshot": "first-review", "assessments": [finding(disposition="fixed")]}
+        followups.retain(progress, first)
+        progress["published"]["review_snapshot"] = first["snapshot"]
+        self.assertEqual(followups.presentation(progress, self.settings)["known_issues"], [])
+
+        second = {"snapshot": "second-review", "assessments": [
+            copy.deepcopy(progress["finding_inventory"][0]), finding("new-fix", disposition="fixed")]}
+        original = copy.deepcopy(second)
+        followups.retain(progress, second)
+        self.assertEqual({item["snapshot"] for item in progress["finding_inventory"]}, {"second-review"})
+        self.assertIn("new-fix", {item["key"] for item in
+                                followups.presentation(progress, self.settings)["known_issues"]})
+        progress["published"]["review_snapshot"] = second["snapshot"]
+        result = followups.presentation(progress, self.settings)
+        self.assertEqual((result["known_issues"], result["fixed"]), ([], 2))
+        self.assertEqual(second, original)
+
+        followups.retain(progress, {"snapshot": "third-review", "assessments": [
+            finding(validation="uncertain", disposition="open", reason="Later evidence contradicts the fix"),
+            finding("new-fix", disposition="fixed")]})
+        progress["published"]["review_snapshot"] = "third-review"
+        result = followups.presentation(progress, self.settings)
+        self.assertEqual([item["key"] for item in result["known_issues"]], ["settings-path"])
+        self.assertIn("contradicts the fix", result["known_issues_report"])
+
     def test_missing_or_rejected_duplicate_target_does_not_hide_a_valid_defect(self):
         for target in ("missing", "invalid", "style", "self"):
             with self.subTest(target=target):

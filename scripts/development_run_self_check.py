@@ -122,6 +122,12 @@ class DevelopmentRunTests(unittest.TestCase):
         identity = self.cli("validate", self.path)["identity"]
         self.state = self.cli("init", self.path, "--approved", identity,
                               "--root", self.root, "--store", self.store)
+        if getattr(self, "lifecycle", 1) == 1:
+            saved = development.load(self.store)
+            self.assertEqual(saved["lifecycle"], 2)
+            saved.pop("lifecycle")
+            development.save(self.store, saved)
+            self.state = self.cli("status", self.store)
 
     def mutate(self, command, *args, ok=True, stdin=None):
         result = self.cli(command, self.store, "--revision", self.state["revision"], *args, ok=ok, stdin=stdin)
@@ -135,11 +141,18 @@ class DevelopmentRunTests(unittest.TestCase):
 
     def report(self, data=None, outcome="complete"):
         assignment = self.state["assignment"]
+        data = dict(data or {})
+        if (data.get("verification") and assignment.get("check_runner_enabled") and
+                not data.get("verification_receipt")):
+            execution = development.operations.execute_verification(
+                development.load(self.store), assignment)
+            data["verification_receipt"] = execution["verification_receipt"]
+            data["verification_assessment"] = "Observed exit zero matches the fixture's approved Exit zero expectation"
         result = {"assignment": assignment["id"], "worker": None,
                   "outcome": outcome, "summary": "Offline fixture result",
                   "evidence": ["Executed isolated fixture operations"],
                   "artifacts": {item["id"]: item["sha256"] for item in self.plan["artifacts"]},
-                  "data": data or {}}
+                  "data": data}
         path = Path(assignment["result_file"])
         path.write_bytes(manifest.encode(result))
         return path
@@ -550,6 +563,8 @@ class DevelopmentRunTests(unittest.TestCase):
                 "--storage", assignment["review_storage"],
                 "--max-loops", str(self.plan["limits"]["review_loops"]),
                 "--max-fix-cycles", str(self.plan["limits"]["fix_cycles"])]
+        if assignment.get("lifecycle", 1) == 2:
+            args.extend(["--completion-policy", assignment["review_completion_policy"]])
         result = self.review_cli(root, args)
         ledger = result["ledger"]
         records, phase = self.review_records(root, result["snapshot"], files)
@@ -883,7 +898,7 @@ class DevelopmentRunTests(unittest.TestCase):
                          "url": ("https://github.com/fixture/project/pull/1"
                                  if self.plan["permissions"].get("publish_audit")
                                  else "https://example.invalid/pull/1"),
-                         "state": "draft" if role == "draft" else "ready",
+                         "state": "draft" if role in ("draft", "publish", "draft-status") else "ready",
                          "evidence": "Offline simulated remote receipt; no network used"})
 
     def configure_audit(self):
@@ -1012,7 +1027,8 @@ class DevelopmentRunTests(unittest.TestCase):
             self.execute_fixture(self.state["assignment"])
         self.assertEqual(self.state["outcome"], "completed")
         self.assertEqual(len(self.audit_body_updates), 1)
-        self.assertEqual([item["stage"] for item in self.state["prs"]["first"]["audits"]], list(audit.ROLES))
+        self.assertEqual([item["stage"] for item in self.state["prs"]["first"]["audits"]],
+                         ["audit-initial", "audit-final"])
         final = self.state["prs"]["first"]["audits"][-1]
         self.assertNotEqual(receipt["wiki_commit"], final["wiki_commit"])
         self.assertEqual(receipt["url"], final["url"])
@@ -2553,7 +2569,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 with patch.dict(os.environ, self.env, clear=True), \
                         patch.object(audit, "api", mismatched_api), \
                         patch.object(audit, "publish_files", side_effect=AssertionError("Wrong branch")):
-                    with self.assertRaisesRegex(manifest.ManifestError, "accepted implementation commit"):
+                    with self.assertRaisesRegex(manifest.ManifestError, "implementation commit"):
                         audit.publish(state, active, exported["identity"])
         receipt_path = Path(exported["directory"]) / "receipt.json"
         for key, value in (("pr_url", receipt["pr_url"].replace("fixture/project", "fixture/other")),
@@ -3274,13 +3290,15 @@ class DevelopmentRunTests(unittest.TestCase):
         script, *args = request["argv"]
         path = Path(script)
         modules = {Path(module.__file__).name: module for module in
-                   (development, handoffs, development.review)}
+                   (development, handoffs, development.review, development.operations, development.review_acceptance)}
         module = modules.get(path.name)
         if path == SCRIPTS / "development_run_self_check.py":
-            self.assertEqual(args, ["--workflow-review-fixture"])
+            self.assertIn(args, (["--workflow-review-fixture"], ["--workflow-lifecycle-fixture"]))
+            fixture_callback = ((lambda value: workflow_lifecycle_fixture(value, worker=self))
+                                if args == ["--workflow-lifecycle-fixture"] else workflow_review_fixture)
             module = SimpleNamespace(
                 __file__=str(path),
-                main=lambda: print(json.dumps(workflow_review_fixture(json.load(sys.stdin)))),
+                main=lambda: print(json.dumps(fixture_callback(json.load(sys.stdin)))),
             )
         if module is None or not path.is_file() or path.read_bytes() != Path(module.__file__).read_bytes():
             return subprocess.run(
@@ -3751,6 +3769,51 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 5)
         self.assertEqual(saved["attempts"], before["attempts"])
         self.assertEqual(saved["manifest"]["limits"], self.plan["limits"])
+
+    @pytest.mark.stable_storage
+    def test_materialization_preserves_collected_incremental_assessments(self):
+        _, data, phase, adjudication = self.generated_review_fixture()
+        state = development.load(self.store)
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        selection = Path(data["plan"]).with_name("selection.json")
+        selection.write_bytes(manifest.encode({
+            "active": [attempt["packet"]["result_file"] for attempt in handoff["attempts"]],
+            "other_reports": [job["result_file"] for _, _, job in
+                              handoffs.jobs.collected_reports(state, assignment, "adjudicator")],
+        }))
+        checks = selection.with_name("checks.json")
+        checks.write_bytes(manifest.encode([
+            {"name": "fixture", "result": "passed", "evidence": "Observed the approved fixture command"}]))
+        args = [str(self.store), "--assignment", assignment["id"], "--plan", data["plan"],
+                "--selection", str(selection), "--checks", str(checks)]
+        before = (self.store / "RUN.json").read_bytes()
+        original = Path(data["adjudication"]).read_bytes()
+        missing = run_main(development.review_acceptance, args, env=self.env)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("Incremental adjudication is unfinished", missing.stderr)
+        complete = run_main(development.review_acceptance, [
+            *args, "--adjudication", data["adjudication"]], env=self.env)
+        self.assertEqual(complete.returncode, 0, complete.stderr)
+        output = json.loads(complete.stdout)
+        materialized = json.loads(Path(output["handoff"]).read_bytes())
+        self.assertTrue(assignments.check(phase, materialized, adjudication)["structurally_complete"])
+        self.assertEqual(materialized["attempts"], [
+            {**attempt, "observation": materialized["attempts"][number]["observation"]}
+            for number, attempt in enumerate(handoff["attempts"])])
+        self.assertEqual(Path(data["adjudication"]).read_bytes(), original)
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        payload = json.loads(Path(output["ledger_payload"]).read_bytes())
+        development.review_acceptance.require_passes(payload, materialized)
+        changed = copy.deepcopy(state)
+        _, _, job = next(handoffs.jobs.collected_reports(changed, assignment, "adjudicator"))
+        packet = job["packet"]
+        packet["research"]["run_id"] = "different-phase"
+        packet.pop("identity")
+        job["packet"] = assignments.seal(packet)
+        with self.assertRaisesRegex(ValueError, "belongs to another review phase"):
+            development.review_acceptance.materialize(
+                changed, assignment, phase, json.loads(selection.read_bytes()), adjudication=adjudication)
 
     @pytest.mark.stable_storage
     def test_final_acceptance_rejects_amended_clean_assessment_even_when_merge_is_collected(self):
@@ -5078,7 +5141,7 @@ class DevelopmentRunTests(unittest.TestCase):
         assignment = {"root": str(self.root), "audit": {"enabled": True}}
         expected = {
             "preflight": ("artifact_access", "audit_publication"),
-            "prepare": ("base", "merged_dependencies"), "implement": (),
+            "prepare": ("base", "dependency_heads"), "implement": (),
             "commit": ("commit",), "draft": ("commit", "url", "evidence", "state"),
             "ready": ("commit", "url", "evidence", "state"), "evidence": ("commit", "artifacts"),
             "audit-initial": ("stage", "code_commit", "bundle", "wiki_commit", "url", "data_url", "index_url", "pr_url"),
@@ -7227,6 +7290,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 patch.object(manifest, "executable_worktree", side_effect=manifest.relative):
             saved = development.initialize(args)
             saved.pop("worktree_roots")
+            saved.pop("lifecycle")
             development.save(self.store, saved)
         original = (self.store / "MANIFEST.json").read_bytes()
         self.state = self.cli("status", self.store)
@@ -7914,27 +7978,190 @@ class DevelopmentRunTests(unittest.TestCase):
         self.init()
         self.assertEqual(self.state["outcome"], "running")
 
-    def test_prepare_rejects_unmerged_prerequisites_and_unrelated_bases_until_corrected(self):
+    def stacked_pr_fixture(self):
+        remote = self.folder / "stack-remote.git"
+        self.git("init", "--bare", "-q", str(remote))
+        self.git("remote", "set-url", "origin", str(remote))
+        self.plan["repository"]["url"] = str(remote)
+        self.git("push", "origin", "main")
+        for name in ("second", "third"):
+            previous = self.plan["prs"][-1]
+            self.plan["prs"].append({
+                **copy.deepcopy(previous), "id": name, "branch": name,
+                "worktree": f".worktrees/{name}", "target": previous["branch"],
+                "dependencies": [pr["id"] for pr in self.plan["prs"]],
+            })
+            self.plan["tasks"].append({
+                **copy.deepcopy(self.plan["tasks"][0]), "id": name, "pr": name,
+                "dependencies": [self.plan["tasks"][-1]["id"]],
+            })
+        self.init()
+        self.preflight()
+
+    def prepare_stacked_fixture(self):
+        native = (self.copilot_handoff if self.plan["configuration"]["execution"]["provider"] ==
+                  "copilot-workflows" else self.handoff)
+        batch = native("prepare")
+        native("claim", "--batch", batch["batch"])
+        self.handoff("start", "--batch", batch["batch"], "--job", 1)
+        self.state = self.cli("status", self.store)
+        assignment = self.state["assignment"]
+        pr = assignment["pr_plan"]
+        dependencies = {key: value["commit"] for key, value in assignment["dependencies"].items()}
+        parent = next((item for item in self.plan["prs"] if item["branch"] == pr["target"]), None)
+        base = dependencies[parent["id"]] if parent else pr["base"]
+        subprocess.run([sys.executable, str(SCRIPTS / "create-worktree.py"), "-b", pr["branch"],
+                        assignment["root"], base], cwd=self.root, env=self.env,
+                       check=True, capture_output=True)
+        self.report({"base": base, "dependency_heads": dependencies})
+        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
+        self.handoff("collect", "--batch", batch["batch"])
+        self.state = self.cli("status", self.store)
+        self.assertEqual(self.state["prs"][pr["id"]]["base"], base)
+        return assignment
+
+    def execute_stacked_fixture(self, assignment):
+        root = Path(assignment["root"])
+        name, role = assignment["pr"], assignment["role"]
+        if role == "implement":
+            (root / f"{name}.txt").write_text(f"{name} increment\n")
+            self.finish()
+        elif role == "commit":
+            if self.git("status", "--porcelain", "--", f"{name}.txt", root=root):
+                self.git("add", "--", f"{name}.txt", root=root)
+                self.git("commit", "-qm", f"{name} increment", root=root)
+            self.finish({"commit": self.git("rev-parse", "HEAD", root=root)})
+        elif role in ("draft", "ready"):
+            pr = assignment["pr_plan"]
+            self.git("push", "origin", f"HEAD:refs/heads/{pr['branch']}", root=root)
+            self.finish({
+                "commit": self.git("rev-parse", "HEAD", root=root),
+                "url": f"https://example.invalid/pull/{len(assignment['dependencies']) + 1}",
+                "state": "draft" if role == "draft" else "ready",
+                "base_branch": pr["target"],
+                "base_commit": self.git("rev-parse", f"refs/heads/{pr['target']}", root=root),
+                "evidence": "Offline PR receipt; branch published to the isolated Git remote",
+                "stack": {"tool": "branches", "available": False,
+                          "evidence": "Offline fixture has no gh stack executable"},
+            })
+        else:
+            self.execute_fixture(assignment)
+
+    def assert_stacked_prs_complete_without_merging(self):
+        self.stacked_pr_fixture()
+        original_main = self.git("rev-parse", "main")
+        while development.current_target(development.load(self.store)):
+            target = development.current_target(development.load(self.store))
+            if target[1] == "prepare":
+                self.prepare_stacked_fixture()
+            else:
+                self.execute_stacked_fixture(self.next())
+        self.next()
+        self.assertEqual(self.state["outcome"], "completed")
+        self.assertEqual(self.git("rev-parse", "main"), original_main)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], original_main)
+        self.assertEqual(self.git("rev-list", "--merges", f"{original_main}..third"), "")
+        for pr in self.plan["prs"]:
+            progress = self.state["prs"][pr["id"]]
+            self.assertEqual(self.git("diff", "--name-only", f"{pr['target']}...{pr['branch']}"),
+                             f"{pr['id']}.txt")
+            self.assertEqual(self.git("rev-parse", f"refs/remotes/origin/{pr['branch']}"), progress["commit"])
+            self.assertIsNotNone(progress["url"])
+        self.assertEqual(len({pr["url"] for pr in self.state["prs"].values()}), 3)
+        self.assertTrue(all(attempt == 1 for attempt in development.load(self.store)["attempts"].values()))
+
+    def test_claude_stacked_prs_complete_without_merging(self):
+        self.assert_stacked_prs_complete_without_merging()
+
+    def test_copilot_stacked_prs_complete_without_merging(self):
+        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
+        self.assert_stacked_prs_complete_without_merging()
+
+    def test_stack_targets_require_explicit_dependencies_in_one_predecessor_chain(self):
+        first = self.plan["prs"][0]
+        second = {**copy.deepcopy(first), "id": "second", "branch": "second",
+                  "worktree": ".worktrees/second", "target": first["branch"]}
+        self.plan["prs"].append(second)
+        self.plan["tasks"].append({**copy.deepcopy(self.plan["tasks"][0]), "id": "second", "pr": "second"})
+        with self.assertRaisesRegex(manifest.ManifestError, "must declare that PR dependency"):
+            manifest.validate(self.plan, self.bundle)
+        second["dependencies"] = ["first"]
+        manifest.validate(self.plan, self.bundle)
+        third = {**copy.deepcopy(second), "id": "third", "branch": "third",
+                 "worktree": ".worktrees/third", "dependencies": ["first", "second"]}
+        self.plan["prs"].append(third)
+        self.plan["tasks"].append({**copy.deepcopy(self.plan["tasks"][0]), "id": "third", "pr": "third"})
+        with self.assertRaisesRegex(manifest.ManifestError, "containing all its dependencies"):
+            manifest.validate(self.plan, self.bundle)
+        third["dependencies"] = ["first"]
+        with self.assertRaisesRegex(manifest.ManifestError, "only one stacked successor"):
+            manifest.validate(self.plan, self.bundle)
+        third["dependencies"] = ["first", "second"]
+        third["target"] = second["branch"]
+        manifest.validate(self.plan, self.bundle)
+
+    def test_stacked_publication_corrects_base_tool_and_stale_ref_without_merging(self):
+        self.stacked_pr_fixture()
+        while True:
+            target = development.current_target(development.load(self.store))
+            if target == ("second", "draft", None):
+                break
+            if target[1] == "prepare":
+                self.prepare_stacked_fixture()
+            else:
+                self.execute_stacked_fixture(self.next())
+        assignment = self.next()
+        root = Path(assignment["root"])
+        stack = assignment["pr_stack"]
+        self.git("push", "origin", "HEAD:refs/heads/second", root=root)
+        data = {"commit": self.git("rev-parse", "HEAD", root=root),
+                "url": "https://example.invalid/pull/2", "state": "draft",
+                "evidence": "Offline PR observation; only isolated Git remote used",
+                "base_branch": "main", "base_commit": stack["base_commit"],
+                "stack": {"tool": "branches", "available": False, "evidence": "Offline unavailable-tool fixture"}}
+        before = (self.store / "RUN.json").read_bytes()
+        self.assertIn("must target its predecessor", self.finish(data, ok=False))
+        data["base_branch"] = stack["base_branch"]
+        data["stack"]["available"] = True
+        self.assertIn("data.stack must be stack-receipt", self.finish(data, ok=False))
+        data["stack"] = {"tool": "gh-stack", "available": True,
+                         "evidence": "Simulated successful non-merging stack link; no GitHub call"}
+        tracking = f"refs/remotes/origin/{stack['base_branch']}"
+        self.git("update-ref", tracking, self.plan["prs"][0]["base"])
+        self.assertIn("tracking ref differs", self.finish(data, ok=False))
+        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
+        self.git("fetch", "origin", stack["base_branch"])
+        self.finish(data)
+        self.assertEqual(self.state["prs"]["second"]["stack"]["tool"], "gh-stack")
+        self.assertEqual(self.next()["role"], "review")
+        self.assertEqual(self.git("rev-list", "--merges", "main..second"), "")
+        self.assertTrue(all(attempt == 1 for attempt in development.load(self.store)["attempts"].values()))
+
+    def test_legacy_prepare_rejects_missing_dependency_evidence_and_unrelated_bases_until_corrected(self):
         second = copy.deepcopy(self.plan["prs"][0])
         second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
         self.plan["prs"].append(second)
         task = copy.deepcopy(self.plan["tasks"][0])
         task.update(id="second", pr="second")
         self.plan["tasks"].append(task)
-        self.init()
+        with patch.object(manifest, "require_stacked_dependencies"):
+            self.init()
         self.preflight()
         self.prepare()
         while self.next()["role"] != "prepare":
             self.execute_fixture(self.state["assignment"])
         assignment = self.state["assignment"]
         self.assertEqual(assignment["pr"], "second")
+        dependency_heads = {"first": assignment["dependencies"]["first"]["commit"]}
         subprocess.run([sys.executable, str(SCRIPTS / "create-worktree.py"), "-b", second["branch"],
-                        assignment["root"], second["base"]], cwd=self.root,
+                        assignment["root"], dependency_heads["first"]], cwd=self.root,
                        env=self.env, check=True, capture_output=True)
         root = Path(assignment["root"])
         prepared = self.git("rev-parse", "HEAD", root=root)
-        unmerged = self.finish({"base": prepared, "merged_dependencies": []}, ok=False)
-        self.assertIn("Every prerequisite PR must be observed merged", unmerged)
+        missing = self.finish({"base": prepared, "dependency_heads": {}}, ok=False)
+        self.assertIn("every prerequisite's accepted published commit", missing)
+        incomplete = self.finish({"base": prepared, "dependency_heads": {"first": second["base"]}}, ok=False)
+        self.assertIn("every prerequisite's accepted published commit", incomplete)
         # An orphan commit on the PR's own branch passes the branch check but not ancestry.
         self.git("checkout", "--orphan", "unrelated", root=root)
         self.git("commit", "--allow-empty", "-m", "Unrelated history", root=root)
@@ -8290,7 +8517,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(ready["role"], "ready")
         self.assertEqual(ready["progress"]["evidence"]["commit"], commit)
 
-    def test_waiting_dependencies_leave_independent_prs_eligible(self):
+    def test_legacy_waiting_dependencies_leave_independent_prs_eligible(self):
         second = copy.deepcopy(self.plan["prs"][0])
         second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
         third = copy.deepcopy(second)
@@ -8300,7 +8527,8 @@ class DevelopmentRunTests(unittest.TestCase):
             task = copy.deepcopy(self.plan["tasks"][0])
             task.update(id=pr, pr=pr)
             self.plan["tasks"].append(task)
-        self.init()
+        with patch.object(manifest, "require_stacked_dependencies"):
+            self.init()
         self.preflight()
         root = self.prepare()
         while self.next()["role"] != "prepare":
@@ -8315,9 +8543,64 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.state["outcome"], "waiting")
         self.assertEqual(self.state["prs"]["first"]["url"], "https://example.invalid/pull/1")
         consumed = self.state["consumed_assignments"]
-        self.mutate("resume", "--reason", "Prerequisite merge observed by caller")
+        self.mutate("resume", "--reason", "Prerequisite evidence available again")
         self.assertIsNotNone(self.next())
         self.assertEqual(self.state["consumed_assignments"], consumed + 1)
+
+
+def workflow_lifecycle_fixture(fixture, worker=None):
+    worker = worker or DevelopmentRunTests()
+    worker.env = dict(os.environ)
+    worker.store = Path(fixture["store"])
+    state = development.load(worker.store)
+    worker.plan = state["manifest"]
+    worker.state = worker.cli("status", worker.store)
+    assignment = worker.state["assignment"]
+    role, root = assignment["role"], Path(assignment["root"])
+    worker.assertEqual(state["lifecycle"], 2)
+    worker.assertEqual(fixture["role"], "review-owner" if role == "review" else role)
+    data, outcome = {}, "complete"
+    if role == "implement":
+        (root / "app.txt").write_text("after\n")
+    elif role == "commit":
+        worker.git("add", "app.txt", root=root)
+        worker.git("commit", "-qm", "Offline generated lifecycle commit", root=root)
+        data["commit"] = worker.git("rev-parse", "HEAD", root=root)
+    elif role == "draft-status":
+        published = assignment["progress"]["published"]
+        data.update(commit=published["commit"], url=published["url"], state="draft",
+                    evidence="Isolated description-only fixture, no publication")
+    elif role in ("draft", "publish", "ready"):
+        pr = assignment["pr_plan"]
+        worker.git("push", "origin", f"HEAD:refs/heads/{pr['branch']}", root=root)
+        data.update(commit=worker.git("rev-parse", "HEAD", root=root),
+                    url=assignment["progress"].get("url") or (
+                        "https://github.com/fixture/project/pull/1" if worker.plan["permissions"].get("publish_audit")
+                        else "https://example.invalid/pull/1"),
+                    state="ready" if role == "ready" else "draft",
+                    evidence="Isolated fixture publication, never a live GitHub operation")
+    elif role == "refresh":
+        settings = development.feature_settings({"cwd": state["root"]})
+        development.operations.execute_refresh(state, state["active"], settings)
+        data = development.operations.execute_refresh(
+            state, state["active"], settings, publish=True,
+            assessment="Observed exit zero matches approved fixture expectations")["data"]
+    elif role == "review":
+        outcome = "blocked"
+    elif role in audit.ROLES:
+        state, active, exported = worker.audit_export()
+        with patch.dict(os.environ, worker.env, clear=True), patch.object(audit, "api", worker.audit_api):
+            data = audit.publish(state, active, exported["identity"])
+    else:
+        worker.assertEqual(role, "verify")
+        data["commit"] = worker.git("rev-parse", "HEAD", root=root)
+    if role in ("implement", "verify"):
+        result = development.operations.execute_verification(state, state["active"])
+        data.update({key: result[key] for key in ("verification", "verification_receipt")})
+        data["verification_assessment"] = "Observed exit zero matches approved fixture expectations"
+    result = {"outcome": outcome, "summary": "Offline generated lifecycle boundary",
+              "evidence": ["Real local state and Git, simulated native worker and PR response"], "data": data}
+    return {"outcome": outcome, "requests": [], "report": result} if role == "review" else result
 
 
 def workflow_review_fixture(fixture):
@@ -8397,5 +8680,7 @@ def workflow_review_fixture(fixture):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--workflow-review-fixture"]:
         print(json.dumps(workflow_review_fixture(json.load(sys.stdin))))
+    elif sys.argv[1:] == ["--workflow-lifecycle-fixture"]:
+        print(json.dumps(workflow_lifecycle_fixture(json.load(sys.stdin))))
     else:
         unittest.main()

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import signal
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import review_ledger
+import conftest
 from self_check_support import fixed_git_metadata, fixed_storage_membership, run_main
 
 
@@ -73,3 +75,41 @@ def test_stable_storage_rejects_a_repository_created_in_the_fixture(tmp_path):
             subprocess.run(["git", "init", "-q", str(store)], check=True)
     with pytest.raises(review_ledger.LedgerError, match="outside every repository"):
         review_ledger.external_directory(store)
+
+
+@pytest.mark.parametrize("outer", ["lifecycle", "operations"])
+def test_nested_development_fixture_copies_the_shared_seed(
+        outer, tmp_path, repository_seeds, monkeypatch, request):
+    from development_lifecycle_self_check import DraftFirstDevelopmentTests
+    from development_operations_self_check import DevelopmentOperationsTests
+
+    seed = tmp_path / "seed"
+    shutil.copytree(repository_seeds["DevelopmentRunTests"], seed)
+    (seed / "seed-marker.txt").write_text("shared fixture")
+    case = (DraftFirstDevelopmentTests if outer == "lifecycle" else DevelopmentOperationsTests)("runTest")
+    request.addfinalizer(case.doCleanups)
+    nested = SimpleNamespace(instance=case, getfixturevalue=lambda _: {"DevelopmentRunTests": seed})
+    conftest.repository_seed.__wrapped__(nested, monkeypatch)
+    case.setUp()
+    copied = case.fixture.root / "seed-marker.txt"
+    assert copied.read_text() == "shared fixture"
+    copied.write_text("test-local change")
+    assert (seed / "seed-marker.txt").read_text() == "shared fixture"
+
+
+@pytest.mark.parametrize("process", [False, True])
+def test_nested_executor_fixture_preserves_full_process_resources(
+        process, tmp_path, executor_source, monkeypatch):
+    import development_executor
+    from development_lifecycle_self_check import DraftFirstDevelopmentTests
+
+    original = development_executor.ROOT
+    request = SimpleNamespace(
+        instance=DraftFirstDevelopmentTests("runTest"),
+        node=SimpleNamespace(get_closest_marker=lambda _: object() if process else None),
+        getfixturevalue=lambda _: executor_source)
+    conftest.state_test_executor.__wrapped__(request, monkeypatch)
+    development_executor.pin(tmp_path)
+    record = json.loads((tmp_path / "EXECUTOR.json").read_bytes())
+    assert record["source"] == str(original if process else executor_source)
+    assert ("scripts/development_executor.py" in record["files"]) is process

@@ -273,8 +273,8 @@ def finish(state, outcome, reason):
 def advance(state, event):
     """Choose inner retry, outer confirmation, or termination from validated evidence.
 
-    Inner exhaustion stops the whole run. Even a clean focused review needs
-    another full review before completion; accepted risks remain exceptions.
+    Inner exhaustion stops the whole run. Legacy runs require a final full
+    confirmation; focused completion retains the baseline and correction chain.
     """
     phase(state, "validating", "validating_fixes")
     require(not any(item["validation"] == "pending" for item in state["findings"].values()),
@@ -292,7 +292,13 @@ def advance(state, event):
             return
         require(checks_pass(cycle["result"]["checks"]), "Required fix verification incomplete")
         loop["complete"] = True
-        if len(state["loops"]) >= state["limits"]["outer"]:
+        if state["completion_policy"] == "focused":
+            require(checks_pass(loop["review"]["checks"]), "Required review verification incomplete")
+            require(all(checks_pass(item["result"]["checks"]) for item in loop["cycles"]),
+                    "Earlier correction verification incomplete; reconcile for a counted full review "
+                    "or stop incomplete without resetting allowances")
+            complete(state, event)
+        elif len(state["loops"]) >= state["limits"]["outer"]:
             finish(state, "limit_reached", "Final full-scope confirmation needs another outer loop")
         else:
             state["phase"] = "ready_review"
@@ -300,6 +306,10 @@ def advance(state, event):
     require(not unresolved(state), "Findings need fixing or explicit disposition")
     require(checks_pass(loop["review"]["checks"]), "Required review verification incomplete")
     loop["complete"] = True
+    complete(state, event)
+
+
+def complete(state, event):
     exceptions = any(item["validation"] in ("valid", "uncertain") and
                      item["disposition"] in ("ignored", "out_of_scope")
                      for item in state["findings"].values())
@@ -403,9 +413,18 @@ def replay(ledger, snapshot_check=None):
     The optional callback checks each snapshot transition before its event
     mutates state. File-backed callers supply it to validate saved evidence.
     """
-    fields(ledger, "schema run_id root objective scope base limits initial snapshots events")
-    require(type(ledger["schema"]) is int and ledger["schema"] == 1,
+    require(isinstance(ledger, dict), "Ledger must be an object")
+    require(type(ledger.get("schema")) is int and ledger["schema"] in (1, 2),
             "Unsupported ledger schema")
+    fields(ledger, "schema run_id root objective scope base limits initial snapshots events" +
+           (" completion" if ledger["schema"] == 2 else ""))
+    completion_policy = "full"
+    if ledger["schema"] == 2:
+        fields(ledger["completion"], "version policy")
+        require(type(ledger["completion"]["version"]) is int and
+                ledger["completion"]["version"] == 1, "Unsupported completion policy version")
+        completion_policy = ledger["completion"]["policy"]
+        require(completion_policy in ("full", "focused"), "Unsupported completion policy")
     for key in ("run_id", "root", "objective", "scope", "base", "initial"):
         text(ledger[key])
     fields(ledger["limits"], "outer inner")
@@ -414,7 +433,7 @@ def replay(ledger, snapshot_check=None):
     require(isinstance(ledger["events"], list), "Invalid event history")
     state = {"revision": 0, "phase": "ready_review", "outcome": "running",
              "stop_reason": None, "snapshot": ledger["initial"], "loops": [],
-             "findings": {}, "limits": ledger["limits"]}
+             "findings": {}, "limits": ledger["limits"], "completion_policy": completion_policy}
     require(isinstance(ledger["snapshots"], dict), "Invalid snapshots")
     require(ledger["initial"] in ledger["snapshots"], "Missing initial snapshot")
     for event in ledger["events"]:

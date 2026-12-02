@@ -17,6 +17,7 @@ from unittest.mock import patch
 import development_handoff
 import development_jobs
 import development_run
+import development_review
 import review_assignments as assignments
 import review_progress
 import review_findings
@@ -498,6 +499,24 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
             assignments.prepare(self.request)
 
+    def test_focused_impact_evidence_is_frozen_without_claiming_unknown_coverage(self):
+        self.request.update(kind="focused", correction={
+            "before": "prior-snapshot", "after": self.request["snapshot"], "delta": [],
+            "impact": {"status": "complete", "files": self.request["files"],
+                       "evidence": ["Traced changed contract and affected consumers"]},
+        })
+        plan = assignments.prepare(self.request)
+        for packet in plan["packets"].values():
+            self.assertEqual(packet["correction"]["impact"], self.request["correction"]["impact"])
+        self.request["correction"]["impact"]["status"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "Changed correction"):
+            assignments.prepare(self.request, plan)
+        unknown = assignments.prepare(self.request)
+        self.assertEqual(unknown["request"]["correction"]["impact"]["status"], "unknown")
+        self.request["correction"]["impact"]["files"] = ["producer.py"]
+        with self.assertRaisesRegex(ValueError, "candidate inventory"):
+            assignments.prepare(self.request)
+
     def test_user_exclusions_and_review_settings_remain_independent_of_language(self):
         self.request["review_options"]["configuration"]["review_features"]["review-security"] = False
         self.request["exclusions"] = [{"category": "comments", "authority": "user",
@@ -935,8 +954,8 @@ class ReviewAssignmentTests(unittest.TestCase):
                 batch = state["handoffs"]["B1"]
                 stored, = batch["report_json_repairs"]["1"].values()
                 ledger_report = {key: self.request[key] for key in ("base", "snapshot")}
-                with patch.object(development_run, "review_files", return_value=self.request["files"]):
-                    checked = development_run.review_coverage(state, assignment, ledger_report, data)
+                with patch.object(development_review, "review_files", return_value=self.request["files"]):
+                    checked = development_review.coverage(state, assignment, ledger_report, data)
                 self.assertTrue(checked["structurally_complete"], checked)
                 repair, = checked["report_json_repairs"]
                 self.assertEqual(repair["decoded_identity"], assignments.digest(handoff["attempts"][0]["result"]))
@@ -965,8 +984,8 @@ class ReviewAssignmentTests(unittest.TestCase):
                 bytes_before = [path.read_bytes() for path in paths]
                 ledger_report = {key: self.request[key] for key in ("base", "snapshot")}
 
-                with patch.object(development_run, "review_files", return_value=self.request["files"]):
-                    checked = development_run.review_coverage(state, assignment, ledger_report, data)
+                with patch.object(development_review, "review_files", return_value=self.request["files"]):
+                    checked = development_review.coverage(state, assignment, ledger_report, data)
 
                 self.assertTrue(checked["structurally_complete"], checked)
                 repair, = checked["report_repairs"]
@@ -1897,7 +1916,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
         Path(data["adjudication"]).write_text(json.dumps(evidence))
         report = {key: self.request[key] for key in ("base", "snapshot")}
-        with patch.object(development_run, "review_files", return_value=self.request["files"]):
+        with patch.object(development_run.review_acceptance, "review_files", return_value=self.request["files"]):
             accepted = development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], evidence)
             self.assertEqual(accepted["adjudication_evidence"]["identity"], assignments.digest(evidence))
@@ -2317,7 +2336,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         data["adjudication"] = str(Path(data["plan"]).with_name("adjudication.json"))
         Path(data["adjudication"]).write_text(json.dumps(evidence))
         report = {key: self.request[key] for key in ("base", "snapshot")}
-        with patch.object(development_run, "review_files", return_value=self.request["files"]):
+        with patch.object(development_run.review_acceptance, "review_files", return_value=self.request["files"]):
             accepted = development_run.review_coverage(state, assignment, report, data)
             self.assertEqual(accepted["adjudication_evidence"]["records"], evidence)
             evidence["merge"]["assembly"]["assessments"][0]["reason"] = "Unjudged replacement"

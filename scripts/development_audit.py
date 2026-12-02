@@ -27,7 +27,7 @@ import review_ledger as review
 
 
 FILES = ("audit.json", "AUDIT.md")
-ROLES = ("audit-initial", "audit-final")
+ROLES = ("audit-initial", "audit-final", "audit-incomplete")
 INDEX_PAGE = "Automated-Pull-Request-Audits"
 INDEX_HEADER = "| Date | Pull request | Audit records |"
 INDEX_SEPARATOR = "| --- | --- | --- |"
@@ -205,8 +205,33 @@ def review_locations(state, assignment):
     return sorted(referenced.values(), key=review_identity)
 
 
+def code_snapshot(state, assignment):
+    if state.get("lifecycle", 1) == 1 or assignment["role"] == "archive":
+        return assignment["before"]
+    published = state["prs"][assignment["pr"]].get("published")
+    plan.require(isinstance(published, dict) and
+                 {"commit", "snapshot", "base", "url"} <= published.keys(),
+                 "Audit requires an observed publication receipt; preserve the draft and reconcile "
+                 "its published head before exporting")
+    snapshot = published["snapshot"]
+    repo, number = target(state, assignment)
+    plan.require(isinstance(snapshot, dict) and set(snapshot) == {"head", "index", "files"} and
+                 snapshot["head"] == published["commit"] and
+                 isinstance(published["commit"], str) and
+                 re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", published["commit"]) and
+                 isinstance(published["base"], str) and published["base"] and
+                 match_repository_url(published["url"], repo, rf"pull/{number}"),
+                 "Published snapshot does not match this run's owned PR; reconcile its publication receipt")
+    if assignment["role"] == "audit-final":
+        plan.require(state["prs"][assignment["pr"]].get("accepted") == snapshot,
+                     "Final audit requires the accepted published snapshot; publish accepted corrections "
+                     "before exporting, or retain an incomplete audit without claiming acceptance")
+    return snapshot
+
+
 def build(state, assignment, public, *, model_snapshot=None, publication_snapshot=None):
     root = Path(assignment["root"])
+    snapshot = code_snapshot(state, assignment)
     records = [review_record(path, root) for path in review_locations(state, assignment)]
     for record in records:
         record["assignment_ids"] = []
@@ -241,7 +266,8 @@ def build(state, assignment, public, *, model_snapshot=None, publication_snapsho
             "stage": assignment["role"], "approval": state["approval"],
             "inputs": [{"role": item["role"], "digest": item["sha256"]}
                        for item in state["manifest"]["artifacts"]],
-            "code_commit": assignment["before"]["head"], "snapshot": identity(assignment["before"]),
+            "code_commit": snapshot["head"], "snapshot": identity(snapshot),
+            **projection.lifecycle_details(state, assignment, snapshot),
             "limits": state["manifest"]["limits"], "consumed_assignments": len(state["history"]),
             "history": history, "reviews": records, "public": public,
             "publication": publication, "requested_models": projection.requested_models(state, assignment["pr"]),
@@ -395,7 +421,7 @@ def prepared(state, assignment):
     publication = bundle["publication"]
     plan.fields(publication, "title pr_url head date")
     repo, number = target(state, assignment)
-    plan.require(publication["head"] == assignment["before"]["head"] and
+    plan.require(publication["head"] == code_snapshot(state, assignment)["head"] and
                  match_repository_url(publication["pr_url"], repo, f"pull/{number}") and
                  re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", publication["date"]) and
                  timestamp(publication["date"]) is not None,
@@ -975,9 +1001,11 @@ def checked_pull(state, assignment, bundle):
                  (pull["head"]["repo"] or {}).get("full_name", "").casefold() == repo.casefold() and
                  (pull["base"]["repo"] or {}).get("full_name", "").casefold() == repo.casefold() and
                  match_repository_url(pull.get("html_url"), repo, rf"pull/{number}"),
-                 "Publish the accepted implementation commit only to the run's owned branch and repository")
+                 "Publish the audited implementation commit only to the run's owned branch and repository")
+    subject = ("published code commit" if state.get("lifecycle", 1) == 2 and
+               assignment["role"] in ROLES else "accepted implementation commit")
     plan.require(pull["head"]["sha"] == bundle["code_commit"],
-                 f"PR head {pull['head']['sha']} differs from the accepted implementation commit "
+                 f"PR head {pull['head']['sha']} differs from the {subject} "
                  f"{bundle['code_commit']}. Do not relabel the archive or force-push. Reconcile the review "
                  "within approved allowances (rebase-review for an identical target rebase), then export "
                  "and inspect new evidence; otherwise retain the local archive")
@@ -1203,7 +1231,7 @@ def main():
                          "Reserve an audit assignment before exporting or publishing")
             development.permission(state["manifest"], assignment["role"])
             root = development.check_worktree(state, assignment["pr"])
-            development.require_cached_review_usable(state, assignment["pr"], root)
+            development.require_assignment_evidence(state, assignment)
             development.unchanged(assignment["before"], development.capture(root))
             if args.operation == "export":
                 plan.require(args.public is not None, "Export requires --public")

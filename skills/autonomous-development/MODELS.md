@@ -21,7 +21,9 @@ deep reasoning. Use high effort where the current model supports it and the
 work justifies it; do not automatically assign every category a cheap model.
 
 `preflight` and `prepare` need reliable capability, repository and dependency
-checks. `commit`, `draft` and `ready` need precise state/receipt reconciliation.
+checks. `commit`, `draft`, `publish`, `draft-status` and `ready` need precise
+state/receipt reconciliation. `verify` needs reliable check execution and
+freshness assessment; `refresh` needs safe Git restacking and race handling.
 The audit roles need privacy-aware publication review; `evidence` needs the
 project's browser and verification tools. Choose the least expensive model
 demonstrated to satisfy each role, and a supported effort adequate to those
@@ -75,9 +77,14 @@ Supply a private JSON model-map file to `development_handoff.py prepare
 --models-file FILE`, with an entry of the shape above for every active role:
 `preflight`, `prepare`, `implement`, `review-owner`,
 `reviewer`, `adjudicator`, `validator`, `fixer`, `commit`, `draft`,
-`audit-initial`, `audit-final`, `evidence`, `ready`.
+`audit-initial`, `audit-final`, `evidence`, `ready`, `publish`, `verify`,
+`refresh`, `draft-status`, `audit-incomplete`.
 Resolve it from the approved overrides, normalized review options and current
 host evidence. A legacy `development-control` entry is accepted but unused.
+`publish` reconciles accepted corrections with the existing draft, `verify`
+executes exact-head task/PR checks, `refresh` performs narrowly authorized child
+restacking, and the two incomplete-reporting roles preserve unaccepted outcomes.
+Choose each for that purpose; reporting never grants acceptance authority.
 The Python helper reads this file directly and embeds native choices in generated
 jobs. Missing choices are rejected before reservation. `--configured-models` is
 the explicit alternative when native defaults have been selected.

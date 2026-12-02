@@ -88,7 +88,12 @@ The Claude script itself performs no filesystem or shell operations. Copilot's
 extension invokes the deterministic controller; neither native workflow accepts
 its own results.
 Publication remains an assigned worker operation under native permissions.
-The helper does not independently verify the truth of remote receipts.
+With publication observation enabled, the controller reads GitHub through
+`gh api` before collecting draft, publish, draft-status, ready and refresh
+receipts. Collection needs authenticated read access and network availability. These reads
+check the observed PR state, not the truth of every worker claim. Disabling
+observation retains the local checks without independently confirming remote
+receipts.
 With approved audit publication, separate initial and final assignments export
 selected process evidence and a publication-reviewed narrative. The audit helper
 updates one readable page and matching data file per PR in the modified
@@ -133,11 +138,23 @@ without taking controller locks or changing state. It is not native run control.
 The launcher checks preflight early and does not wait solely for the host's
 completion notification.
 
-Independent increments can be handed over early. Dependent PRs wait for observed
-human merges; this adapter does not implement stacked-branch maintenance.
-Completed reviews precede commits, and a full-PR review precedes readiness.
+Independent increments can be handed over early. Dependent increments branch
+from and target their predecessor's verified published draft branch, so the whole
+chain can be prepared unmerged for separate human review. Each PR is reviewed
+against its pinned predecessor commit, not the combined stack diff.
+Use available `gh stack` support to link existing PRs; otherwise retain ordinary
+dependent PRs. Neither linking nor dependency completion requires a merge.
+Lifecycle 2 commits verified task implementation and publishes eligible drafts
+before independent PR review. A draft does not claim review acceptance.
+Legacy lifecycle-1 runs retain task review before commit. Independent PR review,
+accepted-correction publication and fresh checks precede readiness.
 Accepted exceptions remain visible. Neither the controller nor its workers may
-approve or merge PRs, force-push, deploy, or silently expand approved scope.
+approve or merge PRs or branches, enable auto-merge, queue merges, deploy,
+or silently expand approved scope. Unrestricted or unapproved force-pushes are
+prohibited. The separately approved owned-child refresh is the sole exception:
+it uses an explicit branch refspec and the exact previously published-head lease
+under [../skills/autonomous-development/CONTRACT.md](../skills/autonomous-development/CONTRACT.md).
+Merge permission is never requested.
 
 Offline lifecycle checks do not establish native permissions, worker launch,
 result delivery or cancellation on a given host. Execution establishes those
@@ -416,8 +433,12 @@ The outer review/fix loop owns ledger writes, fixes, and limits.
 An explicitly approved scripted controller may consume these contracts. It
 schedules fresh independent validation of adjudicator-originated findings; mechanical
 record checks are not code-review judgments. Autonomous development keeps
-review contexts separate from implementation even for small tasks, and retains
-task reviews, full-PR reviews, and full-scope confirmation after corrections.
+review contexts separate from implementation even for small tasks. Lifecycle 2
+uses an independent PR review after verified draft publication; lifecycle 1
+retains task reviews too. Under the `full` completion policy, corrections require
+full-scope confirmation. Under `focused`, acceptance combines the retained
+full baseline with the independently validated correction chain, without an
+unconditional extra full review.
 This contract does not implement a controller or authorize commits or publication.
 On resume, recheck worker and instruction-set identities. Older bundled or
 inline-review records cannot count as independent coverage; replace affected

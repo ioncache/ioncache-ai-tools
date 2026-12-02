@@ -477,6 +477,8 @@ def init(args, root):
     require(args.max_loops > 0 and args.max_fix_cycles > 0, "Limits must be positive")
     for value in (args.objective, args.scope):
         text(value)
+    require(getattr(args, "completion_policy", "full") in ("full", "focused"),
+            "Completion policy must be full or focused")
     git(root, ["rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"])
     run_id = uuid4().hex
     folder = base / f".initializing-{run_id}"
@@ -506,6 +508,8 @@ def create_ledger(args, root, folder):
                                  args.base + "^{commit}"]).decode().strip(),
               "limits": {"outer": args.max_loops, "inner": args.max_fix_cycles},
               "initial": key, "snapshots": {key: initial}, "events": []}
+    if getattr(args, "completion_policy", "full") == "focused":
+        ledger.update(schema=2, completion={"version": 1, "policy": "focused"})
     path = folder / "REVIEW_LEDGER.json"
     state = replay(ledger)
     remember(path, ledger, state)
@@ -756,6 +760,8 @@ def parser():
     create.add_argument("--base", default="HEAD", help="Pinned comparison commit, not a moving PR")
     create.add_argument("--max-loops", type=int, default=3)
     create.add_argument("--max-fix-cycles", type=int, default=3)
+    create.add_argument("--completion-policy", choices=("full", "focused"), default="full",
+                        help="Immutable completion contract; standalone runs default to full confirmation")
     create.add_argument("--storage", help="Pinned external worktree storage directory returned by the controller")
     release = commands.add_parser("release-ownership", help="Release an absent store after native worker shutdown")
     for flag in ("storage", "replacement-storage", "reason", "shutdown-evidence"):

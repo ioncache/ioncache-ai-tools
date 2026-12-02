@@ -206,13 +206,22 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   owns script-generated batches, persisted claims, report validation and collection.
   `development_executor.py` pins runtime resources outside the reviewed tree;
   `development_jobs.py` generates purpose-only jobs and validates report contracts.
+  `development_operations.py` executes approved checks and journals owned-child
+  refresh with the original backup and exact lease. Check execution never supplies
+  semantic assessment. `development_review.py` materializes phase handoffs and
+  ledger pass payloads from collected archives, preserving original reports and
+  unknown identities; owners still select coverage and record independent judgments.
   The Claude template in `workflows/` runs one generated batch with no control
   models or acceptance authority. Describe offline
   lifecycle checks by what they exercise; native host capabilities come from
   preflight and execution evidence, not a separate trial gate. Forward frozen
   single-purpose packets, not generic catalogs or the implementation context.
-  Final acceptance reuses the shared category checker and pins its full-phase
-  evidence to the completed ledger's root, base and snapshot.
+  Final acceptance reuses the shared category checker and pins its full baseline
+  and ordered correction evidence to the completed ledger's root, base and final
+  snapshot. Lifecycle-2 runs deliver verified drafts before independent review;
+  final published-head checks precede audit/readiness. Existing pinned runs retain
+  their lifecycle. Owned-child restacking requires explicit authorization and
+  exact expected-head leases; no role may merge.
   Provider checks precede reservation; schema-1 approval content stays unchanged.
   External worktree destinations are resolved and pinned with store separation.
   `development_progress.py` owns private review checkpoints and the lock-free

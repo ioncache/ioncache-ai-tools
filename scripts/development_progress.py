@@ -124,7 +124,9 @@ def snapshot(state):
         "progress_assignment": latest["id"] if latest else None,
         "handoff": handoff_progress(state, latest),
         "review_progress": progress, "progress_error": error,
-        "prs": {key: {name: value[name] for name in ("position", "waiting", "url")}
+        "prs": {key: {**{name: value[name] for name in ("position", "waiting", "url")},
+                     "incomplete": bool(value.get("incomplete")),
+                     "published_commit": value.get("published", {}).get("commit")}
                 for key, value in state["prs"].items()},
     }
 

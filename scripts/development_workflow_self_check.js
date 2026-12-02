@@ -8,7 +8,7 @@ const { execFileSync } = require('node:child_process')
 const source = fs.readFileSync(path.join(__dirname, '../workflows/autonomous-development.js'), 'utf8')
 const modelRoles = ['development-control', 'preflight', 'prepare', 'implement', 'review-owner',
   'reviewer', 'adjudicator', 'validator', 'fixer', 'commit', 'draft', 'audit-initial', 'audit-final',
-  'evidence', 'ready']
+  'evidence', 'ready', 'publish', 'verify', 'draft-status', 'audit-incomplete', 'refresh']
 const fixtureModels = Object.fromEntries(modelRoles.map(role => [role, {
   model: `fixture-${role}`, effort: role === 'development-control' ? 'low' : 'high', fallback: 'fail'
 }]))
@@ -142,7 +142,25 @@ async function persistedScenario(fixture) {
       '--actual-model', `observed-${options.label}`, '--source', 'native-context'],
     { input: '', encoding: 'utf8', stdio: 'pipe', timeout: 30000 }))
     let report, candidate
-    if (options.label === 'review-owner' && fixture.scenario.startsWith('review-')) {
+    if (fixture.scenario.startsWith('lifecycle')) {
+      assert.equal(assignment.lifecycle, 2)
+      assert.match(prompt, /Lifecycle|published|verified|approved/i)
+      report = call('development_run_self_check.py', ['--workflow-lifecycle-fixture'],
+        { store: fixture.store, role: options.label })
+      if (options.label === 'review-owner') report.report.model_report = modelRecord.model_report
+      else report.model_report = modelRecord.model_report
+      candidate = submit[submit.indexOf('--candidate') + 1]
+      if (options.label === 'verify' && fixture.scenario === 'lifecycle-malformed') {
+        const malformed = structuredClone(report)
+        delete malformed.data.verification_receipt
+        fs.writeFileSync(candidate, JSON.stringify(malformed))
+        assert.throws(() => python(submit.slice(1), { input: '', stdio: 'pipe', timeout: 30000 }),
+          /verification_receipt/)
+      }
+      if (options.label === 'verify' && fixture.scenario === 'lifecycle-stale') {
+        fs.appendFileSync(path.join(assignment.root, 'app.txt'), 'Drift after verification\n')
+      }
+    } else if (options.label === 'review-owner' && fixture.scenario.startsWith('review-')) {
       if (fixture.scenario === 'review-recovered') report = reviewWorker('finish-recovered')
       else if (review) report = reviewWorker('finish')
       else {
@@ -271,13 +289,23 @@ async function persistedScenario(fixture) {
         }
         if (observed.action === 'inspect') break
         if (observed.action !== 'collect') throw new Error('Outstanding native owner needs reconciliation')
-        call('development_handoff.py', ['collect', fixture.store, '--batch', observed.batch])
+        const receipt = call('development_handoff.py', ['collect', fixture.store, '--batch', observed.batch])
+        if (fixture.scenario.startsWith('lifecycle')) {
+          const before = fs.readFileSync(path.join(fixture.store, 'RUN.json'), 'utf8')
+          assert.deepEqual(call('development_handoff.py', ['collect', fixture.store, '--batch', observed.batch]), receipt)
+          assert.equal(fs.readFileSync(path.join(fixture.store, 'RUN.json'), 'utf8'), before)
+        }
         continue
       }
       const batch = call('development_handoff.py', ['prepare', fixture.store, '--models-file', modelFile])
       if (batch.action === 'inspect') break
       if (batch.action === 'collect') {
-        call('development_handoff.py', ['collect', fixture.store, '--batch', batch.batch])
+        const receipt = call('development_handoff.py', ['collect', fixture.store, '--batch', batch.batch])
+        if (fixture.scenario.startsWith('lifecycle')) {
+          const before = fs.readFileSync(path.join(fixture.store, 'RUN.json'), 'utf8')
+          assert.deepEqual(call('development_handoff.py', ['collect', fixture.store, '--batch', batch.batch]), receipt)
+          assert.equal(fs.readFileSync(path.join(fixture.store, 'RUN.json'), 'utf8'), before)
+        }
         continue
       }
       if (batch.action !== 'launch') {

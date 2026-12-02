@@ -10,16 +10,25 @@ diagnostics. Review even this draft for safe disclosure
 before publication; a supplied `sensitive: false` is an assessment, not proof.
 Preserve the underlying keys during full-PR review,
 including earlier task findings. Resolve key aliases with evidence before
-handback. Absence from a later report does not establish resolution.
+handback. Each retained assessment is bound to the new report's snapshot, even
+when its key and disposition are unchanged. Fixed findings cease to be reported
+as unpublished when that accepted snapshot is published. Absence from a later
+report does not establish resolution or confirm a historical fix against the
+new publication.
 
 ## Known issues not fixed here
 
-The `draft` and `ready` workers own this section in the PR body. Include a
+The `draft`, `publish`, `draft-status` and `ready` workers own this section in the PR body. Include a
 safe title, location, evidence/consequence summary, and deferral reason for
 every unresolved material issue, plus its ticket link when available. Keep
 confirmed defects distinct from investigations. Preserve unrelated human
 text and the audit worker's managed link block. Refresh the section during
-`ready`, after the final full-PR review, so later findings are not lost.
+accepted-correction publication and `ready`, so later findings are not lost.
+When bounded review cannot obtain acceptance, `draft-status` refreshes the
+existing draft description and this section instead. It must not change code,
+branches, published heads, review acceptance or readiness. Name unresolved findings
+and evidence gaps without implying private attempted corrections are published.
+The separately assigned incomplete audit reports that same distinction.
 
 The run's final human report includes the same named list and ticket status.
 An interrupted run reports the available list and any evidence gaps too.
@@ -39,9 +48,11 @@ rewrite approved manifest bytes to add it. The enabled-by-default
 `autonomous-development-follow-ups` setting is an independent publication
 opt-out. Neither permission nor the setting grants native host access.
 
-Only the existing `draft` and `ready` workers create these issues, when their
-assignment's `follow_ups.enabled` is true. No new assignment role, parent ticket,
-mandatory approval prompt, or readiness condition is added. Unapproved or
+Only the assigned `draft`, `publish`, `draft-status` and `ready` workers create these issues, when their
+assignment's `follow_ups.enabled` is true. The bounded `draft-status` role reports
+an incomplete review; it does not acquire code-publication authority.
+No ticket-only assignment, parent ticket, mandatory approval prompt or readiness
+condition is added. Unapproved or
 disabled creation still permits read-only verification of existing issue links
 and reporting under the existing PR-publication authorization.
 
@@ -107,7 +118,7 @@ not infer these judgments from strings or a valid receipt.
 ## Receipts and failures
 
 Add `data.follow_up_issues`, keyed by the canonical finding key, to the existing
-`draft` or `ready` report:
+`draft`, `publish`, `draft-status` or `ready` report:
 
 ```json
 {

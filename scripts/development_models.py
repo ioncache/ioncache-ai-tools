@@ -12,7 +12,8 @@ import review_options
 
 ROLES = ("development-control", "preflight", "prepare", "implement", "review-owner",
          "reviewer", "adjudicator", "validator", "fixer", "commit", "draft",
-         "audit-initial", "audit-final", "evidence", "ready")
+         "audit-initial", "audit-final", "evidence", "ready",
+         "publish", "verify", "draft-status", "audit-incomplete", "refresh")
 REVIEW_ROLES = {"review-owner": "lead", "adjudicator": "lead",
                 "reviewer": "reviewer", "validator": "validator"}
 SOURCES = ("unavailable", "native-context", "native-transcript", "native-workflow")

@@ -25,10 +25,23 @@ def retain(progress, report):
     progress["finding_inventory"] = reporting.merge(prior, incoming)
 
 
+def publication_status(item, published):
+    if item.get("disposition") != "fixed" or (
+            item.get("snapshot") and item["snapshot"] == published.get("review_snapshot")):
+        return item
+    reason = "A private correction is recorded, but its publication has not been established."
+    public = reporting.public_presentation(item.get("public"))
+    return {**item, "disposition": "open", "reason": reason,
+            "public": {**public, "reason": reason} if public is not None else None}
+
+
 def presentation(progress, settings):
     inventory = progress.get("finding_inventory")
     if inventory is None:
         inventory = reporting.records(progress.get("review") or {})
+    published = progress.get("published")
+    if published is not None:
+        inventory = [publication_status(item, published) for item in inventory]
     report = reporting.project(inventory)
     options = {"show": reporting.enabled(settings), "tickets": progress.get("follow_up_issues")}
     result = {**report, "known_issues_report": reporting.render(report, **options),
@@ -80,7 +93,7 @@ def record(progress, data, manifest, settings):
 
 
 def instructions(assignment, role, executor):
-    if role not in ("draft", "ready"):
+    if role not in ("draft", "publish", "draft-status", "ready"):
         return ""
     control = assignment.get("follow_ups", {"enabled": False, "reporting_enabled": True})
     publication = ("Create or reuse follow-up issues automatically under the approved run permission. "
@@ -93,7 +106,12 @@ def instructions(assignment, role, executor):
                "and from progress.known_issues_report in the private report. "
                if control["reporting_enabled"] else
                "The named known-issue section is disabled; disclose the omission and retain the private inventory. ")
+    boundary = ("Update only the existing draft description and known-issue section. "
+                "Do not change code, branches, publication heads, review acceptance or readiness. "
+                "Separate private attempted corrections from the observed published code. "
+                if role == "draft-status" else "")
     return (f"Follow {executor}/skills/autonomous-development/FOLLOW_UPS.md for this publication. "
+            + boundary
             + publication + display +
             "Do not treat tickets as fixes. "
             "Ticket failures are non-blocking: return not_filed with evidence and continue the PR operation. ")

@@ -212,6 +212,797 @@ class ReviewLedgerTests(unittest.TestCase):
         return review_assignments.prepare(request)
 
     @pytest.mark.state_logic
+    def test_focused_completion_keeps_one_full_loop_and_versioned_policy(self):
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        self.review()
+        self.finding()
+        self.decide()
+        self.fix()
+        self.decide(disposition="fixed")
+        self.send("advance")
+        report = self.cli(["status", self.ledger])
+        self.assertEqual(report["outcome"], "completed")
+        self.assertEqual(report["completion_policy"], "focused")
+        self.assertEqual(len(report["loops"]), 1)
+        ledger = json.loads(Path(self.ledger).read_text())
+        self.assertEqual(ledger["schema"], 2)
+        self.assertEqual(ledger["completion"], {"version": 1, "policy": "focused"})
+        ledger["completion"]["policy"] = "full"
+        Path(self.ledger).write_text(json.dumps(ledger))
+        self.assertIn("freshness", self.cli(["status", self.ledger], ok=False))
+
+    @pytest.mark.state_logic
+    def test_completion_versions_cannot_reinterpret_legacy_or_future_history(self):
+        self.init("--completion-policy", "full", "--max-loops", "1")
+        self.review()
+        self.finding()
+        self.decide()
+        self.fix()
+        self.decide(disposition="fixed")
+        self.send("advance")
+        original = json.loads(Path(self.ledger).read_text())
+        self.assertEqual(original["schema"], 1)
+        self.assertNotIn("completion", original)
+        self.assertEqual(self.state["outcome"], "limit_reached")
+        amended = {**original, "completion": {"version": 1, "policy": "focused"}}
+        with self.assertRaisesRegex(ValueError, "Expected fields"):
+            review_ledger.replay(amended)
+        amended["schema"] = 2
+        amended["completion"]["version"] = 2
+        with self.assertRaisesRegex(ValueError, "policy version"):
+            review_ledger.replay(amended)
+        self.assertEqual(self.cli(["inspect", self.ledger])["outcome"], "limit_reached")
+
+    @pytest.mark.state_logic
+    def test_focused_completion_does_not_bypass_pending_failed_or_stopped_work(self):
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        self.review()
+        self.finding()
+        self.decide()
+        self.send("start_fix", findings=["F001"], files=["app.txt"])
+        (self.root / "app.txt").write_text("attempted fix\n")
+        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixture edit"}},
+                  checks=[{**CHECKS[0], "result": "failed"}])
+        self.send("fixes_reviewed", passes=PASSES)
+        self.assertIn("checks did not pass", self.reject(
+            "decision", id="F001", validation="valid", disposition="fixed",
+            severity="High", evidence=["Not successful"]))
+        self.assertIn("applied fix", self.reject("advance"))
+        self.send("stop", outcome="interrupted")
+        self.assertIn("stopped", self.reject("advance"))
+        self.assertEqual(self.cli(["status", self.ledger])["outcome"], "interrupted")
+
+    @pytest.mark.state_logic
+    def test_failed_focused_verification_can_recover_with_counted_full_confirmation(self):
+        self.init("--completion-policy", "focused", "--max-loops", "2")
+        self.review()
+        self.finding()
+        self.decide()
+        self.send("start_fix", findings=["F001"], files=["app.txt"])
+        (self.root / "app.txt").write_text("first correction\n")
+        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixture edit"}},
+                  checks=[{**CHECKS[0], "result": "failed"}])
+        self.send("fixes_reviewed", passes=PASSES)
+        self.decide(disposition="fix_failed")
+        self.send("advance")
+        self.fix()
+        self.decide(disposition="fixed")
+        self.assertIn("Earlier correction verification incomplete", self.reject("advance"))
+        self.send("reconcile", evidence=["Full confirmation needed after earlier verification failure"])
+        self.review()
+        self.decide(disposition="fixed")
+        self.send("advance")
+        self.assertEqual(self.state["outcome"], "completed")
+        self.assertEqual(len(self.state["loops"]), 2)
+        self.assertEqual(len(self.state["loops"][0]["cycles"]), 2)
+        self.assertEqual(self.cli(["status", self.ledger])["outcome"], "completed")
+
+    @staticmethod
+    def development_coverage(files):
+        return {
+            "files": files, "isolation": "uncontaminated", "boundary_traces": [],
+            "boundary_coverage": "This isolated ledger fixture has no runtime boundaries.",
+            "read_log": [{"path": name, "how": "whole", "evidence": "Offline complete-read fixture"}
+                         for name in files],
+        }
+
+    def development_phase(self, kind, store, request_updates=None, *, unknown_workers=False):
+        phase = self.phase_plan(kind)
+        request = phase["request"]
+        request["review_options"]["configuration"]["incremental_adjudication_enabled"] = False
+        request.update(request_updates or {})
+        request["scratch_directory"] = str(store / "reports")
+        request["run_id"] = Path(self.ledger).parent.name
+        if kind == "focused":
+            request["correction"]["impact"] = {
+                "status": "complete", "files": request["files"],
+                "evidence": ["Traced all changed paths and their callers in this offline fixture"],
+            }
+        phase = review_assignments.prepare(request)
+        prefix = phase["phase_id"]
+        attempts = []
+        for key, packet in phase["packets"].items():
+            worker = None if unknown_workers else f"{prefix}-{key}"
+            attempts.append({
+                "id": packet["assignment"], "round": 0, "packet": packet, "worker": worker,
+                "observation": {"kind": "caller", "source": "Offline seam fixture"},
+                "result": {"assignment": packet["assignment"], "review_type": key,
+                           "instruction_set": packet["instruction_set"]["identity"],
+                           "packet_identity": packet["identity"], "snapshot": packet["snapshot"],
+                           "origin": "specialist", "selection": {"actual": "fixture"}, "worker": worker,
+                           "outcome": "complete", "coverage": self.development_coverage(packet["scope_files"]),
+                           "candidates": [], "limitations": []},
+            })
+        handoff = {
+            "history_complete": True, "attempts": attempts,
+            "active": {item["packet"]["review_type"]: [item["id"]] for item in attempts},
+            "other_workers": [{"role": "adjudicator",
+                               "worker": None if unknown_workers else f"{prefix}-adjudicator"}],
+        }
+        if kind == "focused":
+            correction = request["correction"]
+            handoff["other_workers"].append({
+                "role": "validator", "worker": None if unknown_workers else f"{prefix}-validator",
+                "impact_assessment": {
+                    "before": correction["before"], "after": correction["after"],
+                    **correction["impact"],
+                },
+            })
+        for index, other in enumerate(handoff["other_workers"]):
+            other["result_file"] = str(store / "reports" / f"{prefix}-other-{index}.json")
+            other["result"] = {"outcome": "complete", "summary": "Offline independent assessment",
+                               "snapshot": request["snapshot"], "phase_identity": phase["identity"],
+                               **{key: other[key] for key in ("worker", "impact_assessment") if key in other}}
+        paths = {key: str(store / "reports" / f"{prefix}-{key}.json") for key in ("plan", "handoff")}
+        for key, value in (("plan", phase), ("handoff", handoff)):
+            Path(paths[key]).parent.mkdir(parents=True, exist_ok=True)
+            Path(paths[key]).write_text(json.dumps(value))
+        passes = [{"name": item["packet"]["review_type"],
+                   "worker": item["worker"] or "unobserved (non-identity marker)",
+                   "result": "complete", "evidence": paths["handoff"]} for item in attempts]
+        return paths, phase, handoff, passes
+
+    def development_state(self, store):
+        state = {"store": str(store), "handoffs": {}}
+        for path in sorted((store / "reports").glob("*-handoff.json")):
+            handoff = json.loads(path.read_text())
+            sources = [({"role": "reviewer", "packet": item["packet"],
+                         "result_file": item["packet"]["result_file"]}, item["result"])
+                       for item in handoff["attempts"]]
+            sources.extend(({"role": item["role"], "result_file": item["result_file"]}, item["result"])
+                           for item in handoff["other_workers"])
+            self.retain_development_batch(state, sources, path.stem)
+        return state
+
+    def retain_development_batch(self, state, sources, batch_id=None):
+        batch_id = batch_id or f"B{len(state['handoffs']) + 1:06d}"
+        batch = {"id": batch_id, "assignment": "A1", "status": "collected",
+                 "spec": {"store": state["store"], "jobs": []}, "started": {}, "submitted": {}}
+        for number, (job, result) in enumerate(sources, 1):
+            batch["spec"]["jobs"].append(job)
+            batch["started"][str(number)] = {"revision": number}
+            if result is None:
+                continue
+            content = review_ledger.encode(result)
+            identity = review_ledger.digest(content)
+            archive = Path(state["store"]) / "handoffs" / batch_id / f"{number}-{identity}.json"
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            archive.write_bytes(content)
+            batch["submitted"][str(number)] = {"sha256": identity}
+        state["handoffs"][batch_id] = batch
+        return batch
+
+    def materialization_fixture(self, request_updates=None):
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        _, phase, original, _ = self.development_phase(
+            "full", store, request_updates, unknown_workers=True)
+        state = self.development_state(store)
+        assignment = {"id": "A1", "role": "review", "root": str(self.root),
+                      "comparison_base": phase["request"]["base"]}
+        selection = {"active": [item["packet"]["result_file"] for item in original["attempts"]],
+                     "other_reports": [item["result_file"] for item in original["other_workers"]]}
+        return state, assignment, phase, original, selection
+
+    def replacement_source(self, phase, original, name, files=None):
+        packet = review_assignments.derive_packet(
+            phase, original["packet"]["review_type"], name,
+            str(Path(phase["request"]["scratch_directory"]) / f"{name}.json"), files)
+        result = {**original["result"], "assignment": packet["assignment"],
+                  "packet_identity": packet["identity"],
+                  "coverage": {**original["result"]["coverage"],
+                               **self.development_coverage(packet["scope_files"])}}
+        return {"role": "reviewer", "packet": packet, "result_file": packet["result_file"]}, result
+
+    def focused_development_fixture(self, *, unknown_workers=False):
+        (self.root / "app.txt").write_text("draft requiring correction\n")
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        full, baseline, _, passes = self.development_phase("full", store, unknown_workers=unknown_workers)
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.finding()
+        self.decide()
+        self.send("start_fix", findings=["F001"], files=["app.txt"])
+        (self.root / "app.txt").write_text("accepted correction\n")
+        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixture correction"}},
+                  checks=CHECKS)
+        focused, phase, handoff, passes = self.development_phase("focused", store, unknown_workers=unknown_workers)
+        self.send("fixes_reviewed", passes=passes)
+        self.decide(disposition="fixed")
+        self.send("advance")
+        state = self.development_state(store)
+        assignment = {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"}
+        report = self.cli(["status", self.ledger])
+        return state, assignment, report, {**full, "corrections": [focused]}, baseline, phase, handoff
+
+    @pytest.mark.state_logic
+    def test_focused_development_acceptance_checks_real_snapshot_chain(self):
+        import development_review
+
+        state, assignment, report, data, baseline, phase, handoff = self.focused_development_fixture()
+        original = {path: Path(path).read_bytes() for record in [data, *data["corrections"]]
+                    for key, path in record.items() if key in ("plan", "handoff")}
+        checked = development_review.coverage(state, assignment, report, data)
+        self.assertTrue(checked["structurally_complete"])
+        self.assertEqual(checked["identity"], baseline["identity"])
+        self.assertEqual(checked["corrections"][0]["identity"], phase["identity"])
+        self.assertEqual(checked["files"], ["app.txt"])
+        self.assertEqual({path: Path(path).read_bytes() for path in original}, original)
+        with self.assertRaisesRegex(ValueError, "correction"):
+            development_review.coverage(state, assignment, report, {**data, "corrections": []})
+        assignment["review_completion_policy"] = "full"
+        with self.assertRaisesRegex(ValueError, "policy"):
+            development_review.coverage(state, assignment, report, data)
+        assignment["review_completion_policy"] = "focused"
+        self.send("stop", outcome="failed")
+        with self.assertRaisesRegex(ValueError, "incomplete|stale|completed"):
+            development_review.coverage(state, assignment, report, data)
+
+    @pytest.mark.state_logic
+    def test_focused_development_accepts_disclosed_unknown_workers_without_inventing_identity(self):
+        import development_review
+
+        state, assignment, report, data, _, _, handoff = self.focused_development_fixture(unknown_workers=True)
+        original = Path(data["corrections"][0]["handoff"]).read_bytes()
+        checked = development_review.coverage(state, assignment, report, data)
+        self.assertTrue(checked["structurally_complete"])
+        self.assertIn("native identity", " ".join(checked["limitations"]))
+        self.assertIn("native identity", " ".join(checked["corrections"][0]["limitations"]))
+        self.assertEqual(development_review.observed_workers(handoff), [])
+        self.assertTrue(all(item["worker"] is None for item in handoff["attempts"]))
+        self.assertEqual(Path(data["corrections"][0]["handoff"]).read_bytes(), original)
+        handoff["attempts"][0]["result"]["packet_identity"] = "different-packet"
+        Path(data["corrections"][0]["handoff"]).write_text(json.dumps(handoff))
+        with self.assertRaisesRegex(ValueError, "packet identity mismatch"):
+            development_review.coverage(state, assignment, report, data)
+
+    def test_focused_impact_requires_the_original_collected_validator(self):
+        import development_review
+
+        state, assignment, report, data, _, _, handoff = self.focused_development_fixture()
+        path = Path(data["corrections"][0]["handoff"])
+        original = path.read_bytes()
+        validator = next(item for item in handoff["other_workers"] if item["role"] == "validator")
+        for field, value in (("result_file", "/another-assignment/impact.json"),
+                             ("result", {"outcome": "complete", "summary": "Owner-only assertion"}),
+                             ("impact_assessment", {**validator["impact_assessment"], "evidence": ["Changed"]})):
+            with self.subTest(field=field):
+                changed = json.loads(original)
+                other = next(item for item in changed["other_workers"] if item["role"] == "validator")
+                other[field] = value
+                path.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(ValueError, "collected"):
+                    development_review.coverage(state, assignment, report, data)
+        path.write_bytes(original)
+        for batch in state["handoffs"].values():
+            for number, job in enumerate(batch["spec"]["jobs"], 1):
+                if job["result_file"] == validator["result_file"]:
+                    receipt = batch["submitted"].pop(str(number))
+                    with self.assertRaisesRegex(ValueError, "collected"):
+                        development_review.coverage(state, assignment, report, data)
+                    batch["submitted"][str(number)] = receipt
+        self.assertTrue(development_review.coverage(state, assignment, report, data)["structurally_complete"])
+
+    def test_collected_phase_materialization_preserves_reports_and_native_unknowns(self):
+        import development_review
+
+        state, assignment, report, data, _, phase, original = self.focused_development_fixture(unknown_workers=True)
+        assignment.update(role="review", comparison_base=report["base"])
+        selection = {"active": [item["packet"]["result_file"] for item in original["attempts"]],
+                     "other_reports": [item["result_file"] for item in original["other_workers"]]}
+        before = {path: path.read_bytes() for path in Path(state["store"]).rglob("*.json")}
+        handoff, passes, checked = development_review.materialize(state, assignment, phase, selection)
+        self.assertTrue(checked["structurally_complete"])
+        self.assertEqual([item["result"] for item in handoff["attempts"]],
+                         [item["result"] for item in original["attempts"]])
+        self.assertEqual(handoff["other_workers"], original["other_workers"])
+        self.assertTrue(all(item["worker"] == "unobserved (non-identity marker)" for item in passes))
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+        development_review.require_passes({"passes": passes}, handoff)
+        for field in ("active", "other_reports"):
+            altered = json.loads(json.dumps(selection))
+            altered[field][0] = "/another-assignment/report.json"
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "absent|missing"):
+                development_review.materialize(state, assignment, phase, altered)
+        with self.assertRaisesRegex(ValueError, "absent"):
+            development_review.materialize(state, {**assignment, "id": "another"}, phase, selection)
+        batch = next(item for item in state["handoffs"].values()
+                     if item["spec"]["jobs"][0]["packet"]["snapshot"] == phase["request"]["snapshot"])
+        path = Path(state["store"]) / "handoffs" / batch["id"] / f"1-{batch['submitted']['1']['sha256']}.json"
+        path.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            development_review.materialize(state, assignment, phase, selection)
+        path.write_bytes(before[path])
+        (self.root / "app.txt").write_text("Drift after collected review")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            development_review.materialize(state, assignment, phase, selection)
+
+    @pytest.mark.state_logic
+    def test_materialization_joins_exact_native_labels_without_rewriting_reports(self):
+        import development_review
+
+        state, assignment, report, _, _, phase, original = self.focused_development_fixture(
+            unknown_workers=True)
+        assignment.update(role="review", comparison_base=report["base"])
+        selection = {"active": [item["packet"]["result_file"] for item in original["attempts"]],
+                     "other_reports": [item["result_file"] for item in original["other_workers"]]}
+        batch = next(item for item in state["handoffs"].values()
+                     if item["spec"]["jobs"][0]["packet"]["phase_id"] == phase["phase_id"])
+        observed = [{"label": f"{batch['id']}:{number}:{job['role']}", "agentId": f"native-{number}"}
+                    for number, job in enumerate(batch["spec"]["jobs"], 1)]
+        batch["native_observation"] = {
+            "status": "completed", "agents": [
+                {"label": f"{batch['id']}:1:adjudicator", "agentId": "wrong-role"},
+                {"label": "unrelated-batch:1:reviewer", "agentId": "wrong-batch"},
+                {"label": f"{batch['id']}:999:reviewer", "agentId": "wrong-number"},
+                *reversed(observed)]}
+        before = {path: path.read_bytes() for path in Path(state["store"]).rglob("*.json")}
+        handoff, passes, checked = development_review.materialize(state, assignment, phase, selection)
+        self.assertTrue(checked["structurally_complete"])
+        by_path = {job["result_file"]: item["agentId"]
+                   for job, item in zip(batch["spec"]["jobs"], observed)}
+        self.assertEqual([item["worker"] for item in handoff["attempts"]],
+                         [by_path[item["packet"]["result_file"]] for item in original["attempts"]])
+        self.assertEqual([item["worker"] for item in handoff["other_workers"]],
+                         [by_path[item["result_file"]] for item in original["other_workers"]])
+        self.assertEqual([item["worker"] for item in passes],
+                         [by_path[item["evidence"]] for item in passes])
+        self.assertTrue(all(item["result"]["worker"] is None
+                            for item in [*handoff["attempts"], *handoff["other_workers"]]))
+        development_review.require_passes({"passes": passes}, handoff)
+        agents = batch["native_observation"]["agents"]
+        agents.append({**observed[0], "agentId": "ambiguous-worker"})
+        with self.assertRaisesRegex(ValueError, "Ambiguous native worker observation"):
+            development_review.materialize(state, assignment, phase, selection)
+        agents.pop()
+        adjudicator = next(item for item in agents if item["label"].endswith(":adjudicator")
+                           and item["agentId"] != "wrong-role")
+        known = adjudicator["agentId"]
+        adjudicator["agentId"] = observed[0]["agentId"]
+        with self.assertRaisesRegex(ValueError, "Observed worker context reused across review roles"):
+            development_review.materialize(state, assignment, phase, selection)
+        adjudicator["agentId"] = known
+        self.assertTrue(development_review.materialize(state, assignment, phase, selection)[2][
+            "structurally_complete"])
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    @pytest.mark.state_logic
+    def test_materialized_observed_prestart_attempt_spends_replacement_allowance(self):
+        import development_review
+
+        state, assignment, phase, original, selection = self.materialization_fixture()
+        batch = next(iter(state["handoffs"].values()))
+        failed = next(item for item in original["attempts"] if item["packet"]["review_type"] == "correctness")
+        number = next(index for index, job in enumerate(batch["spec"]["jobs"], 1)
+                      if job["result_file"] == failed["packet"]["result_file"])
+        batch["status"] = "reconciled"
+        batch["started"].pop(str(number))
+        batch["submitted"].pop(str(number))
+        batch["native"] = {"session": "offline-session", "run": "offline-run"}
+        batch["native_observation"] = {
+            "status": "completed", "agents": [
+                {"label": f"{batch['id']}:{number}:reviewer", "agentId": "native-prestart-worker",
+                 "runId": "offline-run", "status": "failed"}]}
+        replacement = self.replacement_source(phase, failed, "correctness-replacement")
+        self.retain_development_batch(state, [replacement])
+        selection["active"].remove(failed["packet"]["result_file"])
+        selection["active"].append(replacement[0]["result_file"])
+        state["active"] = {"review_dispatch": {"calls": 3}}
+        run_path = Path(state["store"]) / "RUN.json"
+        run_path.write_bytes(review_ledger.encode(state))
+        before = {path: path.read_bytes() for path in Path(state["store"]).rglob("*.json")}
+        state_before = review_ledger.encode(state)
+
+        with self.assertRaisesRegex(ValueError, "Only an observed immediate startup failure"):
+            development_review.materialize(state, assignment, phase, selection)
+        retained, _ = development_review.phase_attempts(state, assignment, phase)
+        attempts = [item for item in retained if item["packet"]["review_type"] == "correctness"]
+        self.assertEqual([item["id"] for item in attempts], [failed["id"], "correctness-replacement"])
+        self.assertEqual([item["round"] for item in attempts], [0, 1])
+        self.assertEqual(attempts[0]["worker"], "native-prestart-worker")
+        self.assertEqual(attempts[0]["observation"]["kind"], "native")
+        self.assertIsNone(attempts[0]["result"])
+        self.assertEqual(review_ledger.encode(state), state_before)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        observation = batch.pop("native_observation")
+        with self.assertRaisesRegex(ValueError, "Only an observed immediate startup failure"):
+            development_review.materialize(state, assignment, phase, selection)
+        unknown, _ = development_review.phase_attempts(state, assignment, phase)
+        prior = next(item for item in unknown if item["id"] == failed["id"])
+        self.assertIsNone(prior["worker"])
+        self.assertIsNone(prior["result"])
+        self.assertEqual(max(item["round"] for item in unknown), 1)
+        batch["native_observation"] = observation
+
+        exhausted = self.replacement_source(phase, failed, "correctness-exhausted")
+        self.retain_development_batch(state, [exhausted])
+        selection["active"][-1] = exhausted[0]["result_file"]
+        exhausted_state = review_ledger.encode(state)
+        with self.assertRaisesRegex(ValueError, "Replacement allowance exceeded"):
+            development_review.materialize(state, assignment, phase, selection)
+        self.assertEqual(state["active"]["review_dispatch"]["calls"], 3)
+        self.assertEqual(review_ledger.encode(state), exhausted_state)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    @pytest.mark.state_logic
+    def test_materialized_pending_shards_reconcile_without_resetting_rounds(self):
+        import development_review
+
+        (self.root / "peer.txt").write_text("Related fixture input\n")
+        state, assignment, phase, original, selection = self.materialization_fixture({
+            "files": ["app.txt", "peer.txt"], "language_inventory": {
+                name: {"languages": [], "evidence": "Read the plain-text fixture"}
+                for name in ("app.txt", "peer.txt")}})
+        initial = next(item for item in original["attempts"]
+                       if item["packet"]["review_type"] == "correctness")
+        state["handoffs"] = {}
+        self.retain_development_batch(state, [
+            ({"role": "reviewer", "packet": item["packet"], "result_file": item["packet"]["result_file"]},
+             item["result"]) for item in original["attempts"] if item is not initial] + [
+            ({"role": item["role"], "result_file": item["result_file"]}, item["result"])
+            for item in original["other_workers"]])
+        first = self.replacement_source(phase, initial, "correctness-initial-app", ["app.txt"])
+        second = self.replacement_source(phase, initial, "correctness-initial-peer", ["peer.txt"])
+        failed_report = {**second[1], "outcome": "blocked", "limitations": ["Fixture worker failed"]}
+        pending = self.retain_development_batch(state, [(first[0], None), (second[0], failed_report)])
+        pending["status"] = "claimed"
+        replacement = self.replacement_source(phase, initial, "correctness-replacement")
+        self.retain_development_batch(state, [replacement])
+        selection["active"].remove(initial["packet"]["result_file"])
+        selection["active"].append(replacement[0]["result_file"])
+        state["active"] = {"review_dispatch": {"calls": 4}}
+        run_path = Path(state["store"]) / "RUN.json"
+        run_path.write_bytes(review_ledger.encode(state))
+        before = {path: path.read_bytes() for path in Path(state["store"]).rglob("*.json")}
+        pending_state = review_ledger.encode(state)
+        with self.assertRaisesRegex(ValueError, "Attempt history is incomplete"):
+            development_review.materialize(state, assignment, phase, selection)
+        self.assertEqual(review_ledger.encode(state), pending_state)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+        pending["status"] = "reconciled"
+        reconciled_state = review_ledger.encode(state)
+        with self.assertRaisesRegex(ValueError, "A startup retry must retain its exact initial assignment"):
+            development_review.materialize(state, assignment, phase, selection)
+        retained, _ = development_review.phase_attempts(state, assignment, phase)
+        attempts = [item for item in retained if item["packet"]["review_type"] == "correctness"]
+        self.assertEqual([item["id"] for item in attempts],
+                         ["correctness-initial-app", "correctness-initial-peer", "correctness-replacement"])
+        self.assertEqual([item["round"] for item in attempts], [0, 0, 1])
+        self.assertIsNone(attempts[0]["result"])
+        self.assertEqual(attempts[1]["result"], failed_report)
+        self.assertEqual(review_ledger.encode(state), reconciled_state)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        exhausted = self.replacement_source(phase, initial, "correctness-exhausted", ["app.txt"])
+        self.retain_development_batch(state, [exhausted])
+        spent_state = review_ledger.encode(state)
+        with self.assertRaisesRegex(ValueError, "Replacement allowance exceeded"):
+            development_review.materialize(state, assignment, phase, selection)
+        self.assertEqual(review_ledger.encode(state), spent_state)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    @pytest.mark.state_logic
+    def test_materialization_excludes_only_evidenced_unlaunched_jobs(self):
+        import development_review
+
+        state, assignment, phase, original, selection = self.materialization_fixture()
+        initial = next(item for item in original["attempts"]
+                       if item["packet"]["review_type"] == "correctness")
+        unused = self.replacement_source(phase, initial, "correctness-unlaunched")
+        batch = self.retain_development_batch(state, [(unused[0], None)])
+        batch["started"].clear()
+        for status in ("prepared", "released"):
+            batch["status"] = status
+            if status == "released":
+                batch["release"] = {"evidence": "Host refused the script before starting it", "revision": 2}
+            before = review_ledger.encode(state)
+            handoff, _, checked = development_review.materialize(state, assignment, phase, selection)
+            self.assertNotIn("correctness-unlaunched", [item["id"] for item in handoff["attempts"]])
+            self.assertEqual(checked["replacement_rounds_used"]["correctness"], 0)
+            self.assertEqual(review_ledger.encode(state), before)
+        batch.pop("release")
+        with self.assertRaisesRegex(ValueError, "Attempt history is incomplete"):
+            development_review.materialize(state, assignment, phase, selection)
+        batch["status"] = "claimed"
+        with self.assertRaisesRegex(ValueError, "Attempt history is incomplete"):
+            development_review.materialize(state, assignment, phase, selection)
+        batch["status"] = "reconciled"
+        handoff, _, checked = development_review.materialize(state, assignment, phase, selection)
+        self.assertEqual(handoff["attempts"][-1]["id"], "correctness-unlaunched")
+        self.assertIsNone(handoff["attempts"][-1]["worker"])
+        self.assertIsNone(handoff["attempts"][-1]["result"])
+        self.assertEqual(checked["replacement_rounds_used"]["correctness"], 1)
+
+    @pytest.mark.state_logic
+    def test_focused_unknown_pass_matching_preserves_shard_multiplicity_and_known_identities(self):
+        import development_review
+
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        data, phase, handoff, passes = self.development_phase("full", store, {
+            "files": ["app.txt", ".gitignore"],
+            "language_inventory": {
+                name: {"languages": [], "evidence": "Plain-text fixture"} for name in ("app.txt", ".gitignore")
+            },
+        }, unknown_workers=True)
+        original = next(item for item in handoff["attempts"] if item["packet"]["review_type"] == "security")
+        shards = []
+        for index, name in enumerate(("app.txt", ".gitignore")):
+            packet = review_assignments.derive_packet(
+                phase, "security", f"security-shard-{index}", str(store / "reports" / f"shard-{index}.json"),
+                files=[name])
+            item = json.loads(json.dumps(original))
+            item.update(id=packet["assignment"], packet=packet)
+            item["result"].update(assignment=packet["assignment"], packet_identity=packet["identity"],
+                                   coverage=self.development_coverage([name]))
+            shards.append(item)
+        handoff["attempts"] = [item for item in handoff["attempts"] if item is not original] + shards
+        handoff["active"]["security"] = [item["id"] for item in shards]
+        passes.append(next(item.copy() for item in passes if item["name"] == "security"))
+        Path(data["handoff"]).write_text(json.dumps(handoff))
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.send("advance")
+        checked = development_review.coverage(
+            self.development_state(store), {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"},
+            self.cli(["status", self.ledger]), data)
+        self.assertTrue(checked["structurally_complete"])
+        with self.assertRaisesRegex(ValueError, "active category workers"):
+            development_review.require_passes({"passes": passes[:-1]}, handoff)
+        arbitrary = [dict(item) for item in passes]
+        arbitrary[0]["worker"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "active category workers"):
+            development_review.require_passes({"passes": arbitrary}, handoff)
+        known = json.loads(json.dumps(handoff))
+        category = passes[0]["name"]
+        attempt = next(item for item in known["attempts"] if item["packet"]["review_type"] == category)
+        attempt["worker"] = "observed-worker"
+        with self.assertRaisesRegex(ValueError, "active category workers"):
+            development_review.require_passes({"passes": passes}, known)
+        arbitrary[0]["worker"] = "different-observed-worker"
+        with self.assertRaisesRegex(ValueError, "active category workers"):
+            development_review.require_passes({"passes": arbitrary}, known)
+        arbitrary[0]["worker"] = "observed-worker"
+        development_review.require_passes({"passes": arbitrary}, known)
+
+    def replace_development_phase(self, paths, request, handoff):
+        phase = review_assignments.prepare(request)
+        handoff = json.loads(json.dumps(handoff))
+        handoff["attempts"] = [item for item in handoff["attempts"]
+                               if item["packet"]["review_type"] in phase["packets"]]
+        handoff["active"] = {key: value for key, value in handoff["active"].items()
+                             if key in phase["required"]}
+        for item in handoff["attempts"]:
+            packet = phase["packets"][item["packet"]["review_type"]]
+            item["packet"] = packet
+            item["result"].update(packet_identity=packet["identity"], snapshot=packet["snapshot"],
+                                  instruction_set=packet["instruction_set"]["identity"],
+                                  coverage=self.development_coverage(packet["scope_files"]))
+        for key, value in (("plan", phase), ("handoff", handoff)):
+            Path(paths[key]).write_text(json.dumps(value))
+
+    @pytest.mark.state_logic
+    def test_focused_development_rejects_delta_impact_policy_and_report_gaps(self):
+        import development_review
+
+        state, assignment, report, data, baseline, phase, handoff = self.focused_development_fixture()
+        path = Path(data["corrections"][0]["plan"])
+        cases = {
+            "delta": lambda request: request["correction"].update(delta=[]),
+            "impact": lambda request: request["correction"]["impact"].update(status="unknown"),
+            "base": lambda request: request.update(base="different-base"),
+            "policy": lambda request: request.update(exclusions=[{
+                "category": "security", "authority": "user", "instruction": "Skip security",
+                "source": "Different policy, requiring new full coverage",
+            }]),
+        }
+        for label, change in cases.items():
+            with self.subTest(gap=label):
+                request = json.loads(json.dumps(phase["request"]))
+                change(request)
+                self.replace_development_phase(data["corrections"][0], request, handoff)
+                expected = {"delta": "complete recorded snapshot delta", "impact": "impact is unknown",
+                            "base": "wrong root, base", "policy": "Changed review policy"}[label]
+                with self.assertRaisesRegex(ValueError, expected):
+                    development_review.coverage(self.development_state(Path(state["store"])),
+                                                assignment, report, data)
+        path.write_text(json.dumps(phase))
+        handoff_path = Path(data["corrections"][0]["handoff"])
+        handoff["other_workers"] = [item for item in handoff["other_workers"] if item["role"] != "validator"]
+        handoff_path.write_text(json.dumps(handoff))
+        with self.assertRaisesRegex(ValueError, "impact|validator"):
+            development_review.coverage(state, assignment, report, data)
+
+    @pytest.mark.state_logic
+    def test_focused_development_rejects_missing_baseline_files_and_worker_reuse(self):
+        import development_review
+
+        state, assignment, report, data, baseline, phase, handoff = self.focused_development_fixture()
+        baseline_handoff = json.loads(Path(data["handoff"]).read_text())
+        request = json.loads(json.dumps(baseline["request"]))
+        request.update(files=[], language_inventory={})
+        self.replace_development_phase(data, request, baseline_handoff)
+        with self.assertRaisesRegex(ValueError, "baseline omits changed files"):
+            development_review.coverage(self.development_state(Path(state["store"])),
+                                        assignment, report, data)
+        Path(data["plan"]).write_text(json.dumps(baseline))
+        Path(data["handoff"]).write_text(json.dumps(baseline_handoff))
+        handoff["other_workers"][0]["worker"] = baseline_handoff["other_workers"][0]["worker"]
+        Path(data["corrections"][0]["handoff"]).write_text(json.dumps(handoff))
+        with self.assertRaisesRegex(ValueError, "earlier worker"):
+            development_review.coverage(state, assignment, report, data)
+
+    @pytest.mark.state_logic
+    def test_focused_development_accepts_clean_full_baseline_without_corrections(self):
+        import development_review
+
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        data, baseline, _, passes = self.development_phase("full", store)
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.send("advance")
+        state = self.development_state(store)
+        assignment = {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"}
+        report = self.cli(["status", self.ledger])
+        checked = development_review.coverage(state, assignment, report, data)
+        self.assertEqual(checked["corrections"], [])
+        self.assertEqual(checked["identity"], baseline["identity"])
+        self.assertEqual(len(report["loops"]), 1)
+
+    @pytest.mark.state_logic
+    def test_focused_development_checks_each_link_in_a_multicycle_chain(self):
+        import development_review
+
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        data, _, _, passes = self.development_phase("full", store)
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.finding()
+        self.decide()
+        corrections = []
+        for index in range(2):
+            self.send("start_fix", findings=["F001"], files=["app.txt"])
+            (self.root / "app.txt").write_text(f"correction {index}\n")
+            self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixture edit"}},
+                      checks=CHECKS)
+            paths, _, _, passes = self.development_phase("focused", store)
+            corrections.append(paths)
+            self.send("fixes_reviewed", passes=passes)
+            self.decide(disposition="fixed" if index else "fix_failed")
+            self.send("advance")
+        data["corrections"] = corrections
+        state = self.development_state(store)
+        assignment = {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"}
+        report = self.cli(["status", self.ledger])
+        checked = development_review.coverage(state, assignment, report, data)
+        self.assertEqual(len(checked["corrections"]), 2)
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            development_review.coverage(state, assignment, report,
+                                        {**data, "corrections": list(reversed(corrections))})
+        with self.assertRaisesRegex(ValueError, "every ordered correction"):
+            development_review.coverage(state, assignment, report,
+                                        {**data, "corrections": corrections[1:]})
+
+    def test_focused_development_requires_new_language_and_file_coverage(self):
+        import development_review
+
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        data, baseline, _, passes = self.development_phase("full", store)
+        self.assertNotIn("jsdoc", baseline["required"])
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.finding()
+        self.decide()
+        self.send("start_fix", findings=["F001"], files=["app.txt"])
+        (self.root / "app.txt").write_text("<script>const fixed = true;</script>\n")
+        (self.root / "client.js").write_text("export const fixed = true;\n")
+        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Added fixture code"}},
+                  checks=CHECKS)
+        focused, phase, handoff, passes = self.development_phase("focused", store, {
+            "files": ["app.txt", "client.js"], "language_inventory": {
+                "app.txt": {"languages": ["html", "javascript"], "evidence": "Read embedded JavaScript"},
+                "client.js": {"languages": ["javascript"], "evidence": "JavaScript source fixture"},
+            },
+        })
+        self.assertIn("jsdoc", phase["required"])
+        self.send("fixes_reviewed", passes=passes)
+        self.decide(disposition="fixed")
+        self.send("advance")
+        data["corrections"] = [focused]
+        state = self.development_state(store)
+        assignment = {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"}
+        report = self.cli(["status", self.ledger])
+        checked = development_review.coverage(state, assignment, report, data)
+        self.assertEqual(checked["files"], ["app.txt", "client.js"])
+        handoff["active"].pop("jsdoc")
+        Path(focused["handoff"]).write_text(json.dumps(handoff))
+        with self.assertRaisesRegex(ValueError, "jsdoc"):
+            development_review.coverage(state, assignment, report, data)
+
+    @pytest.mark.state_logic
+    def test_focused_language_continuity_retains_files_omitted_from_intermediate_phases(self):
+        import development_review
+
+        (self.root / "page.html").write_text("<script>const retained = true;</script>\n")
+        (self.root / "guard.js").write_text("export const retained = true;\n")
+        self.init("--completion-policy", "focused", "--max-loops", "1")
+        store = self.folder / "development"
+        inventory = {
+            "app.txt": {"languages": [], "evidence": "Read the plain-text fixture"},
+            "page.html": {"languages": ["html", "javascript"], "evidence": "Read the embedded script"},
+            "guard.js": {"languages": ["javascript"], "evidence": "Read the JavaScript module"},
+        }
+        source = {"files": list(inventory), "language_inventory": inventory}
+        data, baseline, _, passes = self.development_phase("full", store, source, unknown_workers=True)
+        self.send("start_review")
+        self.send("review_done", passes=passes, checks=CHECKS)
+        self.finding()
+        self.decide()
+        corrections = []
+        for index in range(2):
+            self.send("start_fix", findings=["F001"], files=["app.txt"])
+            (self.root / "app.txt").write_text(f"correction {index}\n")
+            self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixture edit"}},
+                      checks=CHECKS)
+            paths, phase, _, passes = self.development_phase(
+                "focused", store, source if index else None, unknown_workers=True)
+            corrections.append(paths)
+            if index == 0:
+                self.assertNotIn("page.html", phase["request"]["language_inventory"])
+            else:
+                self.assertEqual([item["file"] for item in phase["request"]["correction"]["delta"]],
+                                 ["app.txt"])
+                contradictory = {**source, "language_inventory": {
+                    **inventory, "page.html": {"languages": ["html"], "evidence": "Contradictory new claim"}}}
+                bad_paths, bad_phase, _, _ = self.development_phase(
+                    "focused", store, contradictory, unknown_workers=True)
+                self.assertEqual(phase["required"], bad_phase["required"])
+                self.assertEqual(phase["policy_resources"], baseline["policy_resources"])
+                self.assertEqual(bad_phase["policy_resources"], baseline["policy_resources"])
+            self.send("fixes_reviewed", passes=passes)
+            self.decide(disposition="fixed" if index else "fix_failed")
+            self.send("advance")
+        state = self.development_state(store)
+        assignment = {"id": "A1", "root": str(self.root), "review_completion_policy": "focused"}
+        report = self.cli(["status", self.ledger])
+        before = {path: path.read_bytes() for path in store.rglob("*.json")}
+        before[Path(self.ledger)] = Path(self.ledger).read_bytes()
+        state_before = review_ledger.encode(state)
+        with self.assertRaisesRegex(ValueError, "Unchanged language applicability cannot be relabeled: page.html"):
+            development_review.coverage(state, assignment, report,
+                                        {**data, "corrections": [corrections[0], bad_paths]})
+        checked = development_review.coverage(state, assignment, report, {**data, "corrections": corrections})
+        self.assertTrue(checked["structurally_complete"])
+        self.assertEqual(len(checked["corrections"]), 2)
+        self.assertEqual(checked["files"], ["app.txt", "guard.js", "page.html"])
+        self.assertEqual(review_ledger.encode(state), state_before)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    @pytest.mark.state_logic
     def test_full_and_focused_phase_plans_resume_without_private_prompt_files(self):
         self.init()
         full = self.phase_plan("full")
