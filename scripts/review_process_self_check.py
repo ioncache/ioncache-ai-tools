@@ -238,6 +238,53 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
     assert result == (valid if mode in ("correct", "claim", "partial") else invalid)
 
 
+@pytest.mark.parametrize("initial_error", [None, "Original prompt failure"])
+def test_broken_claude_input_pipe_retains_failed_receipt(source, tmp_path, monkeypatch, initial_error):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    directory = tmp_path / "job"
+    profile = {"host": "claude", "executable": "/offline/claude", "version": "fixture", "allow_tools": []}
+    job = review_process.prepare(directory, action, runtime, profile)
+    buffer_size = 1024 * 1024
+    assert len(json.dumps(job["prompt"]).encode()) < buffer_size // 2
+    if initial_error:
+        def fail_send(self, process, prompt):
+            process.stdin.write(b"buffered prompt")
+            raise ValueError(initial_error)
+
+        monkeypatch.setattr(review_process.review_correction.Correction, "send", fail_send)
+    reader, writer = os.pipe()
+    os.close(reader)
+    shutdowns = []
+    with os.fdopen(writer, "wb", buffering=buffer_size) as stdin:
+        process = SimpleNamespace(pid=4321, stdin=stdin, poll=lambda: 1)
+        monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(
+            Popen=lambda *args, **kwargs: process, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL))
+
+        def shutdown(child):
+            shutdowns.append(child)
+            return True
+
+        monkeypatch.setattr(review_process, "shutdown_group", shutdown)
+        review_process.supervise(directory)
+        assert stdin.closed
+    receipt, path = review_process.terminal_receipt(directory)
+    assert path == directory / "receipt.json"
+    assert receipt["status"] == "failed" and receipt["failure_kind"] == "runtime"
+    if initial_error:
+        assert receipt["error"] == initial_error
+    else:
+        assert "Broken pipe" in receipt["error"]
+    assert receipt["exit_code"] == 1 and receipt["shutdown_confirmed"]
+    assert receipt["job"] == job["identity"] and receipt["finished"]
+    assert shutdowns == [process]
+    assert not review_process.active(directory)
+    original = path.read_bytes()
+    review_process.supervise(directory)
+    assert path.read_bytes() == original
+
+
 def test_claude_retains_permission_diagnostics_and_does_not_reuse_an_earlier_success(tmp_path):
     path = tmp_path / "events.jsonl"
     denial = {"tool_name": "Bash", "tool_use_id": "denied", "tool_input": {"command": "helper"}}

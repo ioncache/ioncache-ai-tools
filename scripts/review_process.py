@@ -377,7 +377,12 @@ def supervise(directory):
                 receipt["exit_code"] = process.poll()
         receipt["finished"] = review_run.now()
         if correction is not None and process is not None and not process.stdin.closed:
-            process.stdin.close()
+            try:
+                process.stdin.close()
+            except OSError as error:
+                receipt["error"] = receipt["error"] or str(error)
+                if receipt["status"] == "completed":
+                    receipt.update(status="failed", failure_kind="runtime")
         review_setup.retain(files["receipt"], receipt)
 
 
