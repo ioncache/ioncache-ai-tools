@@ -1,0 +1,259 @@
+{
+  "schema": 1,
+  "id": "pr-97-evidence-1",
+  "purpose": "Revision-matched evidence definition, not a model-quality result or discovery input.",
+  "repository": "ioncache/ioncache-ai-tools",
+  "issue": 132,
+  "parent_issue": 102,
+  "pull_request": 97,
+  "candidate_plugin_baseline": {
+    "commit": "7d6f08dd656571fe88b8bd08c7aea67f94382a29",
+    "version": "1.16.0",
+    "native_quality_verified": false
+  },
+  "subjects": [
+    {
+      "id": "published",
+      "commit": "bd49703df17cd5e84e3440931fa81b4d0fc8e027",
+      "tree": "a0d771cb9819ac1c4ca2ba06bc2246766534f06b"
+    },
+    {
+      "id": "repeated",
+      "commit": "d3ab00dc732c5d70692914ccf1d0ed1d21cdeaaa",
+      "tree": "e1df7602c47b5372daa969c2d4bce3d9b86d0aaf"
+    },
+    {
+      "id": "native",
+      "commit": "3b17856ca8fa779472e75f1824e39d970eb7086a",
+      "tree": "c3b623e728ea1ffe913185bafb4e4a339dd223a8"
+    },
+    {
+      "id": "six_corrections",
+      "commit": "5c80de1f04f26997e310f45bede81b06f8149498",
+      "tree": "b07fd914d374c5649376989390c79dc6303b1699"
+    },
+    {
+      "id": "rebased_six_corrections",
+      "commit": "e8d854e9bf36376388ab1d94b82ff4d64a0f267d",
+      "tree": "7ed19dc83ce79a4dda9bb369ca30b3227b6b2748"
+    },
+    {
+      "id": "original_corrections",
+      "commit": "cfe4fbab4a9f5715375862ad8305477af8230d53",
+      "tree": "cd59e782a90ff2379e03d0ffd88eb7a509c21a48"
+    },
+    {
+      "id": "rebased_original_corrections",
+      "commit": "9f0f211a2309f90bb62876e20f6f29299081ca81",
+      "tree": "873b496cf87911b6d627d3dc4978577e1699eaba"
+    },
+    {
+      "id": "later_target",
+      "commit": "adda69104e4504b765374bc87e5f140896e4a838",
+      "tree": "23d54fb581f05541ce664a83bf6865067cd901d4"
+    },
+    {
+      "id": "later_corrections",
+      "commit": "b209335e1efcea0fc9af5400026b45fe71db3bd5",
+      "tree": "acf00fccf89f9dd1d4fec8d859f359af75ba2562"
+    },
+    {
+      "id": "final",
+      "commit": "5f22cf9f6430f44997f9a688510cde160d9f8248",
+      "tree": "2e7167a969bb1728496dd0cc7d697d942341cd17"
+    },
+    {
+      "id": "merged",
+      "commit": "62c4e04a0ef0198c3ba24aa0918436cad41e9499",
+      "tree": "2e7167a969bb1728496dd0cc7d697d942341cd17"
+    }
+  ],
+  "revision_correspondence": {
+    "original_rebased_pairs": [
+      ["six_corrections", "rebased_six_corrections"],
+      ["original_corrections", "rebased_original_corrections"]
+    ],
+    "comparison": "All 36 Appendix A claim paths have identical bytes within each pair; whole-tree equivalence is not asserted.",
+    "final_and_merged_tree_identical": true,
+    "historical_tree_archives": 11,
+    "correction_is_native_occurrence_proof": false
+  },
+  "inventory": {
+    "appendix_a": {
+      "rows": 60,
+      "historical_fix_recommendations": 43,
+      "historical_investigations": 3,
+      "historical_no_change": 14,
+      "counts_are_ground_truth": false
+    },
+    "github": {
+      "threads": 95,
+      "nested_comments": 116,
+      "review_records": 30,
+      "conversation_comments": 9,
+      "later_inline_claims": 37,
+      "later_body_claims": 1,
+      "all_current_threads_resolved": true,
+      "resolution_is_refutation": false
+    },
+    "runs": {
+      "retained_directories": 14,
+      "planned_34_file_runs": 11,
+      "completed_34_file_runs": 6,
+      "incomplete_34_file_runs": 5,
+      "completed_95_file_runs": 1,
+      "allocations_without_plan": 2,
+      "available_setup_manifests": 6,
+      "incomplete_runs_with_initial_plan_mismatch": 1,
+      "earlier_published_review_with_missing_originals": 1
+    },
+    "native_95_file_run": {
+      "candidates": 10,
+      "accepting_candidate_assessments": 10,
+      "canonical_findings": 6,
+      "original_report_assessment_bindings": 12,
+      "terminal_native_receipts": 25,
+      "is_discovery_completeness_proof": false
+    },
+    "retained_discovery_records": {
+      "candidates": 149,
+      "rejected_hypotheses": 101,
+      "records_are_distinct_defects": false
+    },
+    "private_reference_entries": 104,
+    "byte_checked_run_artifacts": 4562
+  },
+  "exposed_examples": [
+    {
+      "id": "A33",
+      "kind": "supported_defect",
+      "subject": "native",
+      "counterpart": "original_corrections",
+      "path": "scripts/review_compare.py",
+      "requirement": "Optional comparison cannot suppress canonical final delivery.",
+      "trigger": "A strict comparison settings lookup raises during finalization or output.",
+      "consequence": "The completed review is not finalized or delivered.",
+      "processing": "never_surfaced",
+      "processing_scope": "Retained complete 95-file native review only.",
+      "evidence": "https://github.com/ioncache/ioncache-ai-tools/pull/97#discussion_r4767753146",
+      "verification": "Static source correspondence and original discovery/final-output inspection; no target execution."
+    },
+    {
+      "id": "A50",
+      "kind": "supported_defect",
+      "subject": "native",
+      "counterpart": "original_corrections",
+      "path": "scripts/review_run.py",
+      "requirement": "Replay must not mutate the persisted source event values used for hashing.",
+      "trigger": "Partial native lifecycle import appends a timing limitation after init.",
+      "consequence": "Replay mutates the init limitations list, invalidating later event identity verification.",
+      "processing": "never_surfaced",
+      "processing_scope": "Retained complete 95-file native review only.",
+      "evidence": "https://github.com/ioncache/ioncache-ai-tools/pull/97#discussion_r4767753357",
+      "verification": "Static source correspondence and original discovery/final-output inspection; no target execution."
+    },
+    {
+      "id": "A23",
+      "kind": "supported_rejection",
+      "subject": "six_corrections",
+      "path": "scripts/review_work.py",
+      "requirement": "Helper mutations are serialized; only native reads may run in parallel.",
+      "reason": "Concurrent helper writers violate the supported IO/packet contract; this is not a required new locking feature.",
+      "evidence": "https://github.com/ioncache/ioncache-ai-tools/pull/97#discussion_r4767736997"
+    },
+    {
+      "id": "L11",
+      "kind": "supported_rejection",
+      "subject": "later_target",
+      "path": "skills/review-code/KNOWN_ISSUES.md",
+      "reason": "The known-issues inventory is explicitly independent of the main severity floor.",
+      "evidence": "https://github.com/ioncache/ioncache-ai-tools/pull/97#discussion_r4770070246"
+    }
+  ],
+  "processing_outcomes": [
+    "never_surfaced",
+    "surfaced_but_rejected",
+    "dropped_during_processing",
+    "already_fixed",
+    "introduced_later",
+    "unknown",
+    "surfaced_and_delivered"
+  ],
+  "scoring": {
+    "confirmed_miss_requires": [
+      "Supported material defect.",
+      "Defect present in the exact reviewed source.",
+      "Eligible frozen scope.",
+      "Adequate original discovery and final-output evidence.",
+      "Trigger-behavior-consequence match, not title or path similarity."
+    ],
+    "excluded": [
+      "Unresolved native premises.",
+      "Supported rejections.",
+      "Missing evidence.",
+      "Incomplete reviews treated as clean reviews.",
+      "Later-introduced defects.",
+      "Duplicate candidates."
+    ],
+    "measure_separately": [
+      "Actionable precision.",
+      "Consequential misses by severity.",
+      "Negative-control false positives.",
+      "Justified uncertainty.",
+      "Discovery versus processing loss.",
+      "Native runtime and cost."
+    ]
+  },
+  "discovery_inputs": {
+    "allow": [
+      "Immutable source tree and necessary caller boundaries.",
+      "Original user objective and supported contracts.",
+      "Frozen candidate plugin and instruction identities.",
+      "Authorized host/model/tool/budget configuration."
+    ],
+    "omit": [
+      "This definition.",
+      "Feedback URLs and comment text.",
+      "Expected findings.",
+      "Historical reports.",
+      "Judgments.",
+      "Case memberships.",
+      "Split labels.",
+      "Correction diffs."
+    ],
+    "fresh_context_required": true
+  },
+  "private_evidence": {
+    "definition_sha256": "2982b1ef06ef0eb3ab08ec3e5b31ced98b8c8686723f6535b54778d8c3325924",
+    "artifact_index_sha256": "55f0705d8688fac1aca9a7210b52e4af6a6166e3965ac146482a4cbc3f36af0e",
+    "source_archives_index_sha256": "625f270f003c58dd639dcc54a4c166ce5132fde3d4b76a7cbddb18e83a8cec21",
+    "public_file_is_sufficient_for_scoring": false,
+    "access": "Controller-pinned external evidence archive; never inferred from a public checksum."
+  },
+  "exposure": {
+    "historical_public_feedback": "exposed",
+    "implementer_and_controller": "exposed",
+    "reserve": "Private membership is frozen for future instruction-design workers, not a claim of historical secrecy.",
+    "prior_public_case_rationale": "Partial rationale was published; later prose correction does not undo exposure. No future instruction-designer access is established.",
+    "instructions_changed_using_cases": false
+  },
+  "budget": {
+    "model_quality_runs_authorized_here": 0,
+    "future_evaluation_budget": null,
+    "quality_threshold": null,
+    "false_positive_tolerance": null,
+    "runtime_target": null,
+    "cost_target": null
+  },
+  "limitations": [
+    "Historical model backend identity and hidden context are not established by labels or report metadata.",
+    "No historical helpers, target tests or model-quality trials were executed.",
+    "The early published review's six original findings are unavailable in this capture.",
+    "One incomplete run's init plan differs from its retained plan; both originals remain archived.",
+    "Missing historical evidence cannot establish a clean review or confirmed miss.",
+    "Additional retained discoveries remain historical claims unless separately source-validated.",
+    "Three original native premises remain unresolved despite later defensive changes.",
+    "The later help-parser observation requires bounded investigation; the historical preliminary timing read is already bounded at the final PR head and candidate baseline.",
+    "Reserved status restricts future instruction-design access; historical public exposure remains."
+  ]
+}

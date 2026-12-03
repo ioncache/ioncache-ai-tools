@@ -43,6 +43,13 @@ Store raw reports, input/instruction identities, model observations, and scoring
 decisions in private session artifacts. A single small comparison is a smoke
 evaluation, not a general quality guarantee.
 
+The [PR 97 evidence definition](evaluations/pr-97.md) adds a revision-matched
+historical corpus with supported defects, rejections and explicit uncertainties.
+It is separate from the synthetic controls and recorded trials below. Its
+complete scoring records and reserved-case membership remain private. The
+definition records prior exposure; it is not an input for discovery workers or
+evidence of a new quality improvement.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
