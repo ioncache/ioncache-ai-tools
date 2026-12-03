@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import report_json
 import review_assignments as records
+import review_correction
 import review_ledger as storage
 import review_run
 import review_setup
@@ -22,6 +23,17 @@ import review_source
 
 
 HOSTS = ("claude", "copilot", "codex")
+
+
+def claude_helper_rules(helpers):
+    rules = []
+    for path in helpers.values():
+        single = "'" + path.replace("'", "'\"'\"'") + "'"
+        double = '"' + re.sub(r'([\\$`"])', r'\\\1', path) + '"'
+        rules.extend(f"Bash({prefix}{spelling} *)"
+                     for spelling in (path, single, double)
+                     for prefix in ("", "python3 ", "python3 -B "))
+    return rules
 
 
 def copilot_helper_rules(helpers):
@@ -62,14 +74,15 @@ def command(job):
                 "--add-dir", job["private"], "--strict-mcp-config",
                 "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
                 "--disallowedTools", f"Agent,Task,Edit(/{job['root']}/**)"]
-        for rule in [f"Edit(/{job['private']}/**)",
-                     *(f"Bash({path} *)" for path in job.get("helpers", {}).values())]:
+        for rule in [f"Edit(/{job['private']}/**)", "WebFetch",
+                     *claude_helper_rules(job.get("helpers", {}))]:
             args += ["--allowedTools", rule]
         for rule in job["profile"]["allow_tools"]:
             args += ["--allowedTools", rule]
         if choice["effort"]:
             args += ["--effort", choice["effort"]]
-        args += ["--print", job["prompt"]]
+        args += (["--input-format", "stream-json", "--print"] if job.get("report_correction") else
+                 ["--print", job["prompt"]])
     elif host == "copilot":
         args = [executable, "--output-format", "json", "--session-id", job["session"],
                 "--no-ask-user", "--no-custom-instructions", "--add-dir", job["private"],
@@ -105,12 +118,17 @@ def command(job):
             args += ["--deny-tool", f"write({folder}/**)"]
         elif host == "claude":
             args += ["--disallowedTools", f"Edit(/{folder}/**)"]
+    if job.get("report_correction"):
+        args += ["--disallowedTools", f"Edit(/{job['directory']}/**)"]
     return args
 
 
 def observations(path, host, *, details=False):
     worker, model, finished = None, None, False
     metadata = {"effort": None, "version": None, "usage": {}, "turns": None}
+    if host == "claude":
+        metadata.update(permission_mode=None, permission_denials=[], tools=[], plugins=[], plugin_errors=[])
+    claude_turns = []
     selected, effort, turns = None, None, set()
     with path.open("rb") as stream:
         while line := stream.readline(16 * 1024 * 1024 + 1):
@@ -125,13 +143,26 @@ def observations(path, host, *, details=False):
             previous = worker
             if host == "claude":
                 worker = event.get("session_id") or worker
+                if event.get("type") == "system" and event.get("subtype") == "init":
+                    metadata.update(version=event.get("claude_code_version"),
+                                    permission_mode=event.get("permissionMode"),
+                                    tools=event.get("tools", []), plugins=event.get("plugins", []),
+                                    plugin_errors=event.get("plugin_errors", []))
                 if event.get("type") == "assistant":
+                    finished = False
                     message = event.get("message")
                     records.require(isinstance(message, dict), "Malformed native assistant event")
                     model = message.get("model") or model
                 if event.get("type") == "result":
                     finished = event.get("subtype") == "success" and not event.get("is_error")
-                    metadata.update(usage=event.get("usage", {}), turns=event.get("num_turns"))
+                    claude_turns.append({"usage": event.get("usage", {}), "turns": event.get("num_turns")})
+                    metadata["usage"] = (claude_turns[0]["usage"] if len(claude_turns) == 1 else
+                                         {"native_turns": claude_turns})
+                    counts = [turn["turns"] for turn in claude_turns]
+                    metadata["turns"] = sum(counts) if all(type(count) is int for count in counts) else None
+                    for denial in event.get("permission_denials", []):
+                        if denial not in metadata["permission_denials"]:
+                            metadata["permission_denials"].append(denial)
             elif host == "codex":
                 if event.get("type") == "thread.started":
                     worker = event.get("thread_id")
@@ -263,6 +294,9 @@ def capture_observations(job, directory, receipt):
     observed = observations(paths(directory)["stdout"], job["profile"]["host"], details=True)
     verify_session(job, observed)
     receipt.update({key: observed[key] for key in ("worker", "model", "effort", "version", "usage", "turns")})
+    if job["profile"]["host"] == "claude":
+        receipt.update({key: observed[key] for key in (
+            "permission_mode", "permission_denials", "tools", "plugins", "plugin_errors")})
     receipt["plugin_source"] = review_source.observation(job, directory)
     return observed
 
@@ -281,7 +315,7 @@ def supervise(directory):
         receipt = {"job": job["identity"], "worker": None, "model": None, "status": "failed",
                    "failure_kind": "startup", "work_started": False, "exit_code": None,
                    "started": review_run.now(), "finished": None, "error": None}
-        process = None
+        process = correction = None
         try:
             if files["cancel"].exists():
                 receipt.update(status="cancelled", failure_kind=None)
@@ -295,10 +329,14 @@ def supervise(directory):
                 if job["profile"].get("plugin_source"):
                     environment[review_source.JOB_ENV] = str(files["job"])
                 arguments = command(job)
+                correction = review_correction.Correction(directory, job) if job.get("report_correction") else None
                 review_setup.retain(files["launch"], {"job": job["identity"], "supervisor": os.getpid()})
-                process = subprocess.Popen(arguments, cwd=job["root"], stdin=subprocess.DEVNULL, env=environment,
+                process = subprocess.Popen(arguments, cwd=job["root"],
+                                           stdin=subprocess.PIPE if correction else subprocess.DEVNULL, env=environment,
                                            stdout=out, stderr=err, start_new_session=True)
                 receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
+                if correction:
+                    correction.send(process, job["prompt"])
                 cancelled = False
                 while process.poll() is None:
                     if not files["started"].exists():
@@ -311,6 +349,8 @@ def supervise(directory):
                     if files["cancel"].exists() and not cancelled:
                         cancelled = True
                         break
+                    if correction:
+                        correction.advance(process)
                     time.sleep(0.1)
                 cancelled = cancelled or files["cancel"].exists()
                 receipt["shutdown_confirmed"] = (
@@ -336,6 +376,8 @@ def supervise(directory):
                 receipt["shutdown_confirmed"] = shutdown_group(process)
                 receipt["exit_code"] = process.poll()
         receipt["finished"] = review_run.now()
+        if correction is not None and process is not None and not process.stdin.closed:
+            process.stdin.close()
         review_setup.retain(files["receipt"], receipt)
 
 
@@ -355,12 +397,25 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
     helpers = helpers or {name: str(Path(__file__).with_name(name + ".py").resolve())
                           for name in ("review_work", "review_assignments")}
     prompt = launch["prompt"] + "\nNative execution aliases (same helpers and arguments): " + json.dumps(helpers)
+    correction = {}
+    frozen = runtime.plan["request"].get("review_options", {}).get("configuration", {})
+    current = getattr(runtime, "config", frozen)
+    if native_profile["host"] == "claude" and launch["role"] == "category-reviewer" and all(
+            config.get("native_report_correction_enabled", False) for config in (frozen, current)):
+        packet = review_setup.read(launch["packet"])
+        records.verify_identity(packet)
+        prompt += ("\nReport identity fields (copy these literal values, not research.run_id): " +
+                   json.dumps(review_correction.report_binding(packet)))
+        correction = {"report_correction": {
+            "packet": launch["packet"], "packet_identity": packet["identity"], "limit": 2,
+            "json_recovery": current.get("report_json_recovery_enabled", False)}}
     job = records.seal({
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},
         "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
         "session": str(uuid4()), "profile": native_profile, "root": runtime.plan["request"]["root"],
         "private": str(runtime.private), "selection": runtime.manifest["selection"]["roles"][role],
         "plugin_root": str(Path(__file__).resolve().parents[1]),
+        "directory": str(directory), **correction,
     })
     review_setup.retain(target, job)
     return job

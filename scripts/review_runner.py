@@ -443,11 +443,10 @@ class Runner:
             self.emit_progress(state)
             if not running:
                 repairable = [row for row in result.get("actions", []) if row["action"] == "recover-report" and
-                              state["assignments"][row["assignment"]].get("coverage_recovery") and
                               state["assignments"][row["assignment"]]["result"] is None]
                 if repairable and not cancelled:
                     return {"outcome": "unavailable", "actions": repairable,
-                            "reason": "Retained supplemental output needs evidence or representation repair. "
+                            "reason": "Retained output needs evidence or representation repair. "
                                       "Resume this manifest after repairing the same output; no discovery restart."}
                 if not cancelled and self.publication(result, configuration, facts):
                     continue

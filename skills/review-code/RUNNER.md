@@ -63,8 +63,11 @@ write-denied plugin tree, outside the private worker-write grant. Copilot rules 
 the exact unquoted, single-quoted and double-quoted helper spellings because
 native shell permission matching distinguishes them. The plugin source is also
 readable for helper schemas, with native file-write denial retained.
-Direct execution uses the helpers' `python3` shebang without granting arbitrary
-Python execution. Retained jobs with older private aliases also receive explicit
+Claude rules also cover `python3 HELPER` and `python3 -B HELPER`, including quoted
+paths, as the packet examples require. They do not approve arbitrary Python
+programs or `python3 -c`. Claude pre-approves WebFetch for reference lookups;
+native deny/ask rules and domain safety checks still apply. Tool availability
+alone is not permission. Retained jobs with older private aliases also receive explicit
 native file-write denials for their helper directories.
 `--allow-tool RULE` retains a caller-authorized native permission rule for additional
 evidence access; never add blanket shell/write approvals to make a failure disappear.
@@ -86,14 +89,37 @@ checks the assigned JSON report. A report file alone is never completion.
 Ordinary success and failure also require the entire owned process group to
 end. Surviving descendants receive the bounded cleanup described below;
 unconfirmed shutdown prevents terminal acceptance.
+With `review-native-report-correction` enabled in both the frozen and current
+configuration, new Claude category jobs use native streaming input. After each
+successful turn, code checks that worker's draft against its frozen packet.
+An invalid draft receives at most two correction turns in the same native
+session, with the exact error and report identity fields. This is continuation
+of the same assignment, not another worker, discovery pass, or Stop-hook gate.
+No permissions change and no check is waived. Partial reports remain partial.
+Each checked draft's original bytes and each supplied correction are retained
+under the write-denied job directory. Checker unavailability or a native error
+ends correction without claiming a valid report. The normal collection checks
+still run. Disabling this feature does not disable those checks or other recovery.
+
+Claude receipts retain the observed permission mode, exposed tools, loaded
+plugin metadata, plugin errors and reported permission denials. Correction
+sessions retain each turn's native usage under `usage.native_turns` and sum the
+reported turn counts, rather than replacing the original work's usage with the
+last correction. Loaded plugin metadata does not attest hook execution. A denial
+followed by a permitted alternative does not itself make the whole assignment fail.
+
 Assessment starts when its report completes; only merge waits for the collection.
 Each pending claim receives at most one independent validation assignment.
 Named coverage gaps may receive one same-category supplement and a separate
 assessment before merge. Failed or unresolved recovery stays incomplete; it
 does not launch another roster or recursively add recovery workers.
 An unrecoverable completion-evidence gap retains the rejected supplement and
-merges the original findings as incomplete. Repairable supplemental output keeps
-the run open for correction of that same output, without launching discovery again.
+merges the original findings as incomplete. Rejected initial, supplemental and
+assessment output with no collected result keeps the run open for PACKETS.md
+recovery. The runner returns the exact `recover-report` actions instead of
+closing an incomplete canonical report. Continue that recovery without asking
+for permission already supplied by the review request; preserve originals,
+never guess missing evidence, and resume the same manifest without rediscovery.
 
 The runner emits native worker counts and active purposes to stderr when their
 state changes, with a heartbeat every 30 seconds. These are separate CLI
@@ -195,3 +221,8 @@ after resume. Fake CLI processes cover terminal evidence, executable shims and
 owned-process cancellation. Native probes establish only their observed access
 and lifecycle behavior; neither proves model consistency, full-review quality,
 ambient-context compliance, or arbitrary shell containment.
+
+Claude's native contracts are documented at:
+https://code.claude.com/docs/en/headless,
+https://code.claude.com/docs/en/permissions, and
+https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode.

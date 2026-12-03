@@ -70,7 +70,8 @@ them and adds their paths to pending reads. Mark complete only after resolving
 the source question, not just opening the files. A rejection is a conclusion
 needing evidence too. Keep it as a candidate, or under
 `coverage.rejected_hypotheses` with a stable `key` and `reason`; do not duplicate
-the same key in both lists. Checkpoint the latter with `rejected_hypotheses`.
+the same key in both lists. Each `claim_sources.key` must exactly reuse one of
+those keys, not introduce another topic name. Checkpoint the latter with `rejected_hypotheses`.
 Before submission, check that each conclusion reaches the actual source
 boundary and that its paths have whole-file reads. This is part of your current
 assignment, not another agent, review pass or conversation.
@@ -209,7 +210,9 @@ placeholders with the packet values and your actual observations:
 
 `instruction_set` is the identity string, not the packet's instruction object.
 `selection` is an object, not prose; record unknown values without guessing.
-When the packet includes `run_id`, copy it into the result. Omit it for older
+When the packet includes top-level `run_id`, copy that exact value into the result.
+Do not copy `research.run_id` or the token in the report filename: they identify
+the phase's evidence cache and report namespace, not the review run. Omit it for older
 packets without that field. The caller owns archival and run metadata; a leaf
 does not initialize storage or invoke the record helper.
 `coverage.ambient_sources`, `coverage.reference_sources`,
