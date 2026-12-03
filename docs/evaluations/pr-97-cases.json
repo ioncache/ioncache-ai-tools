@@ -224,7 +224,7 @@
     "fresh_context_required": true
   },
   "private_evidence": {
-    "definition_sha256": "e6e774f8ae36b2c637a2f52a798e26493b82d520600ccf1ba59a8a2e43792a06",
+    "definition_sha256": "2982b1ef06ef0eb3ab08ec3e5b31ced98b8c8686723f6535b54778d8c3325924",
     "artifact_index_sha256": "55f0705d8688fac1aca9a7210b52e4af6a6166e3965ac146482a4cbc3f36af0e",
     "source_archives_index_sha256": "625f270f003c58dd639dcc54a4c166ce5132fde3d4b76a7cbddb18e83a8cec21",
     "public_file_is_sufficient_for_scoring": false,
@@ -234,6 +234,7 @@
     "historical_public_feedback": "exposed",
     "implementer_and_controller": "exposed",
     "reserve": "Private membership is frozen for future instruction-design workers, not a claim of historical secrecy.",
+    "prior_public_case_rationale": "Partial rationale was published; later prose correction does not undo exposure. No future instruction-designer access is established.",
     "instructions_changed_using_cases": false
   },
   "budget": {
@@ -252,7 +253,7 @@
     "Missing historical evidence cannot establish a clean review or confirmed miss.",
     "Additional retained discoveries remain historical claims unless separately source-validated.",
     "Three original native premises remain unresolved despite later defensive changes.",
-    "Two later observations require bounded investigation, not an assumed current defect.",
+    "The later help-parser observation requires bounded investigation; the historical preliminary timing read is already bounded at the final PR head and candidate baseline.",
     "Reserved status restricts future instruction-design access; historical public exposure remains."
   ]
 }
