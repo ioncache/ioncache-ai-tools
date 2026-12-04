@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.2 (2026-12-04)
+
+### New
+
+* None.
+
+### Updated
+
+* None.
+
+### Fixed
+
+* recover Claude review execution and report assembly ([#149](https://github.com/ioncache/ioncache-ai-tools/issues/149)) ([c6f52f7](https://github.com/ioncache/ioncache-ai-tools/commit/c6f52f7f0e3b15789f97f2c57ed34417d8ce0ade))
+
 ## 1.16.1 (2026-12-04)
 
 ### New
