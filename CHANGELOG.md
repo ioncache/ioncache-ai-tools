@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.1 (2026-12-04)
+
+### New
+
+* None.
+
+### Updated
+
+* define revision-matched PR 97 evaluation evidence ([#147](https://github.com/ioncache/ioncache-ai-tools/issues/147)) ([9b42cc2](https://github.com/ioncache/ioncache-ai-tools/commit/9b42cc25171a5edaeddddcfc521e67f98ea73170)), references [#183](https://github.com/ioncache/ioncache-ai-tools/issues/183)
+
+### Fixed
+
+* restore Claude review worker execution ([#148](https://github.com/ioncache/ioncache-ai-tools/issues/148)) ([8e10263](https://github.com/ioncache/ioncache-ai-tools/commit/8e10263832535882bc7e05ec89673d822174fb2c))
+
 ## 1.16.0 (2026-12-02)
 
 ### New
