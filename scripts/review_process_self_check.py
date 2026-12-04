@@ -151,9 +151,14 @@ def test_native_command_retains_scoped_permissions_for_quoted_helpers(process_jo
     assert "--allow-all-paths" not in command and "--allow-all-tools" not in command
 
 
-def test_claude_approves_packet_helper_commands_without_approving_arbitrary_python(process_job):
+@pytest.mark.parametrize("permission_mode", [None, "auto", "dontAsk"])
+def test_claude_approves_packet_helper_commands_without_approving_arbitrary_python(process_job, permission_mode):
     runtime, action, directory = process_job
     job = review_process.prepare(directory, action, runtime, review_process.profile("claude"))
+    if permission_mode is None:
+        job.pop("permission_mode")
+    else:
+        job["permission_mode"] = permission_mode
     command = review_process.command(job)
     rules = [command[index + 1] for index, value in enumerate(command) if value == "--allowedTools"]
     patterns = [rule[5:-1] for rule in rules if rule.startswith("Bash(")]
@@ -162,13 +167,17 @@ def test_claude_approves_packet_helper_commands_without_approving_arbitrary_pyth
             for prefix in ("", "python3 ", "python3 -B "):
                 assert any(fnmatch.fnmatchcase(prefix + executable + " --help", pattern) for pattern in patterns)
     assert not any(fnmatch.fnmatchcase("python3 -c 'print(1)'", pattern) for pattern in patterns)
-    assert "WebFetch" in rules
+    assert not any(fnmatch.fnmatchcase("python3 -B /tmp/unapproved.py --help", pattern) for pattern in patterns)
+    assert ("WebFetch" in rules) is (permission_mode != "auto")
+    assert "Bash" not in rules and "Bash(*)" not in rules
     assert f"Edit(/{job['root']}/**)" in command[command.index("--disallowedTools") + 1]
+    assert f"Edit(/{job['directory']}/**)" in command
+    assert f"Edit(/{job['plugin_root']}/**)" in command
     assert "--dangerously-skip-permissions" not in command
 
 
 @pytest.mark.parametrize("disabled", [None, "current", "frozen"])
-def test_claude_auto_mode_does_not_require_a_shell_allowlist(source, tmp_path, disabled):
+def test_claude_auto_mode_keeps_helper_approvals_independent_of_opt_out(source, tmp_path, disabled):
     review = Fixture(source)
     runtime = review_dispatch.Dispatch(review.path)
     if disabled == "current":
@@ -180,7 +189,9 @@ def test_claude_auto_mode_does_not_require_a_shell_allowlist(source, tmp_path, d
     command = review_process.command(job)
     assert command[command.index("--permission-mode") + 1] == ("dontAsk" if disabled else "auto")
     rules = [command[index + 1] for index, value in enumerate(command) if value == "--allowedTools"]
-    assert any(rule.startswith("Bash(") for rule in rules) is bool(disabled)
+    for helper in job["helpers"].values():
+        assert f"Bash(python3 -B {helper} *)" in rules
+    assert ("WebFetch" in rules) is bool(disabled)
     assert "Bash" not in rules and "Bash(*)" not in rules
     assert "--dangerously-skip-permissions" not in command
     assert f"Edit(/{job['root']}/**)" in command[command.index("--disallowedTools") + 1]

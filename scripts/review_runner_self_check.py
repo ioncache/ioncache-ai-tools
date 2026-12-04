@@ -664,8 +664,9 @@ def test_partial_category_keeps_settled_findings_without_claiming_complete_cover
 @pytest.mark.process
 @pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize("fixture_name", ["review", "legacy_review"])
+@pytest.mark.parametrize("permission_mode", ["auto", "default"])
 def test_real_controller_processes_repair_malformed_assessments_and_merge_without_models(
-        request, native, tmp_path, capsys, partial, fixture_name):
+        request, native, tmp_path, capsys, partial, fixture_name, permission_mode):
     review = request.getfixturevalue(fixture_name)
     legacy = review.plan["assessment_contract"] == 0
     frozen_plan = Path(review.manifest["plan"]).read_bytes()
@@ -682,6 +683,7 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
     }
     executable.with_suffix(".json").write_text(json.dumps({
         "reports": reports, "judgment": decision({"key": "fixture"})["judgment"],
+        "permission_mode": permission_mode,
         "legacy_bindings": {
             key: {"attempt": key, "packet_identity": value["packet_identity"],
                   "result_identity": review_assignments.digest(value)}
@@ -702,6 +704,9 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
         receipt = review_setup.read(directory / "receipt.json")
         assert receipt["worker"] == job["session"]
         assert receipt["status"] == "completed" and receipt["shutdown_confirmed"]
+        assert job["permission_mode"] == "auto"
+        assert receipt["permission_mode"] == permission_mode
+        assert receipt["permission_denials"] == []
         assert f"Edit(/{job['directory']}/**)" in review_process.command(job)
         assert not Path(job["result_file"]).resolve().is_relative_to(directory.resolve())
         submissions = [review_setup.read(path) for path in sorted(directory.glob("submission-*.json"))]

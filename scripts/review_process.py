@@ -76,9 +76,9 @@ def command(job):
                 "--add-dir", job["private"], "--strict-mcp-config",
                 "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
                 "--disallowedTools", f"Agent,Task,Edit(/{job['root']}/**)"]
-        rules = [f"Edit(/{job['private']}/**)"]
+        rules = [f"Edit(/{job['private']}/**)", *claude_helper_rules(job.get("helpers", {}))]
         if permission_mode == "dontAsk":
-            rules += ["WebFetch", *claude_helper_rules(job.get("helpers", {}))]
+            rules += ["WebFetch"]
         for rule in rules:
             args += ["--allowedTools", rule]
         for rule in job["profile"]["allow_tools"]:

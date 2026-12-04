@@ -65,15 +65,17 @@ native shell permission matching distinguishes them. The plugin source is also
 readable for helper schemas, with native file-write denial retained.
 New Claude runs use `--permission-mode auto`: Claude's native classifier evaluates
 commands and reference requests instead of requiring a predetermined shell allowlist.
+Both modes retain scoped record-helper approvals for exact direct, `python3 HELPER`
+and `python3 -B HELPER` invocations, including quoted helper paths.
 The parent session's mode is not inherited by these separate CLI processes.
 Native deny/ask rules, managed policy and domain safety checks still apply; auto
 mode is not permission bypass or an OS sandbox. If auto mode is unavailable,
-Claude may fall back to Manual; retain the observed mode and actual denials,
-never retry with bypass flags or blanket approvals.
-The independent `review-claude-auto-permissions` opt-out retains `dontAsk` with
-scoped helper approvals for exact direct, `python3 HELPER` and `python3 -B HELPER`
-invocations, plus WebFetch. Older frozen phases and retained jobs keep that
-profile; a resume does not silently change their permissions.
+Claude may fall back to Manual; the scoped helper approvals remain available.
+Retain the observed mode and actual denials, never retry with bypass flags or
+blanket approvals.
+The independent `review-claude-auto-permissions` opt-out selects `dontAsk` and
+also approves WebFetch. Older frozen phases without this option use `dontAsk`;
+retained jobs keep their stored permission mode and caller approvals.
 Tool availability alone is not permission. Retained jobs with older private aliases also receive explicit
 native file-write denials for their helper directories.
 `--allow-tool RULE` retains a caller-authorized native permission rule for additional
