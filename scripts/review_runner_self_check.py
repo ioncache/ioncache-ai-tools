@@ -626,6 +626,35 @@ def test_failure_finishes_incomplete_and_preserves_original_reports(source, nati
     assert all(Path(row["result_file"]).exists() for row in review.manifest["launches"])
 
 
+def test_initial_report_rejection_keeps_run_open_and_resumes_without_rediscovery(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    save = review_setup.save
+
+    def invalid_identity(path, value):
+        if isinstance(value, dict) and value.get("assignment") == "correctness-initial" and value.get(
+                "origin") == "specialist":
+            value = {**value, "run_id": "wrong-phase-id"}
+        return save(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_setup, "save", invalid_identity)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    output = capsys.readouterr().out
+    assert "recover-report" in output and "identity mismatch" in output
+    state = review_run.load(review.manifest["run_log"])
+    assert state["closed"] is None
+    assert state["assignments"]["correctness-initial"]["result"] is None
+    assert state["assignments"]["security-initial"]["result"]["outcome"] == "complete"
+    assert not (review.private / "runner/final-report.json").exists()
+    before = list(launches)
+    review.write("correctness-initial", review.report("correctness-initial"))
+    assert review_runner.main(["run", review.path]) == 0
+    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    assert len(launches) == 5 and all(launches.count(key) == 1 for key in before)
+
+
 def test_cancel_before_dispatch_abandons_only_never_started_work(source, native, monkeypatch, capsys):
     review = Fixture(source)
     launches = install_launch(monkeypatch, review)

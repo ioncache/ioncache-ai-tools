@@ -317,7 +317,7 @@ def test_native_readiness_uses_only_executable_version_and_help(source, tmp_path
     calls = tmp_path / "calls.jsonl"
     flags = {
         "claude": "--output-format --verbose --permission-mode --tools --disallowedTools "
-                  "--session-id --add-dir --strict-mcp-config --allowedTools --print --model --effort",
+                  "--session-id --add-dir --strict-mcp-config --allowedTools --print --input-format --model --effort",
         "copilot": "--output-format --no-ask-user --no-custom-instructions --available-tools "
                    "--deny-tool --allow-tool --plugin-dir --session-id --add-dir "
                    "--disable-builtin-mcps --prompt --model --reasoning-effort",

@@ -232,6 +232,7 @@ remain after synchronization finishes.
 | `review-dispatch` | Compose native-event collection, report checks, independent-assessment packets, binding and assembly in code; disabling it retains direct handoffs and never changes native dispatch authority |
 | `review-runner` | Execute a frozen standalone manifest through fresh native CLI sessions with code-owned scheduling, terminal collection and reporting; disabling retains direct native dispatch |
 | `review-live-progress` | Emit native worker state changes and 30-second heartbeats to stderr; disabling retains read-only inspection and canonical reporting |
+| `review-native-report-correction` | Check Claude category drafts before closing their native session and send at most two correction turns to that same worker; disabling retains caller-side report checks and recovery |
 | `review-coverage-recovery` | In new incremental assembly phases, complete bounded named coverage gaps once with a same-category supplement and independent assessment; requires partial consolidation and preserves approved dispatch limits |
 | `review-comparison` | Retain private discovery and classification snapshots and compare explicitly matched issues without changing review decisions or launching models |
 | `review-assessment-decisions` | Let report adjudicators supply explicit judgments and corrections while code carries unchanged candidate data; disabling retains full assessment output, not weaker assessment |

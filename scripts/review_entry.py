@@ -152,6 +152,7 @@ def native_profile(host, roles=None):
             "profile": profile, "selection": choice, "session": "preflight",
             "root": "/source", "private": "/private", "plugin_root": str(PLUGIN),
             "prompt": "preflight",
+            **({"report_correction": True, "directory": "/private/job"} if host == "claude" else {}),
         })
         scope = "root"
         for arg in args[1:]:

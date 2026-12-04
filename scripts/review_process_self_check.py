@@ -1,5 +1,6 @@
 """Verify native process ownership offline with isolated fake CLI executables."""
 
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -10,9 +11,12 @@ from types import SimpleNamespace
 
 import pytest
 
+import review_dispatch
 import review_process
 import review_process_probe
 import review_setup
+from review_dispatch_self_check import Fixture
+from review_setup_self_check import source
 
 
 @pytest.fixture
@@ -145,6 +149,165 @@ def test_native_command_retains_scoped_permissions_for_quoted_helpers(process_jo
     assert "shell" not in permissions and "write" not in permissions
     assert f"write({job['plugin_root']}/**)" in command
     assert "--allow-all-paths" not in command and "--allow-all-tools" not in command
+
+
+def test_claude_approves_packet_helper_commands_without_approving_arbitrary_python(process_job):
+    runtime, action, directory = process_job
+    job = review_process.prepare(directory, action, runtime, review_process.profile("claude"))
+    command = review_process.command(job)
+    rules = [command[index + 1] for index, value in enumerate(command) if value == "--allowedTools"]
+    patterns = [rule[5:-1] for rule in rules if rule.startswith("Bash(")]
+    for helper in job["helpers"].values():
+        for executable in (helper, f"'{helper}'", f'"{helper}"'):
+            for prefix in ("", "python3 ", "python3 -B "):
+                assert any(fnmatch.fnmatchcase(prefix + executable + " --help", pattern) for pattern in patterns)
+    assert not any(fnmatch.fnmatchcase("python3 -c 'print(1)'", pattern) for pattern in patterns)
+    assert "WebFetch" in rules
+    assert f"Edit(/{job['root']}/**)" in command[command.index("--disallowedTools") + 1]
+    assert "--dangerously-skip-permissions" not in command
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("mode", ["correct", "claim", "partial", "exhaust", "disabled",
+                                 "frozen-disabled", "unavailable", "error"])
+def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
+        source, tmp_path, monkeypatch, mode):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    valid = review.report(action["assignment"])
+    if mode == "partial":
+        valid["outcome"] = "partial"
+        valid["limitations"] = ["Source evidence unavailable in this fixture"]
+    invalid = {**valid, "run_id": "incorrect-phase-id"}
+    if mode == "claim":
+        valid["coverage"].update(
+            rejected_hypotheses=[{"key": "existing-claim", "reason": "Fixture disproves the hypothesis"}],
+            claim_sources=[{"key": "existing-claim", "paths": valid["coverage"]["files"],
+                            "status": "complete", "reason": "Fixture source read"}])
+        invalid = {**valid, "coverage": {**valid["coverage"], "claim_sources": [
+            {**valid["coverage"]["claim_sources"][0], "key": "invented-topic"}]}}
+    executable = tmp_path / "claude"
+    executable.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, pathlib, sys\n"
+        f"valid, invalid, mode = {valid!r}, {invalid!r}, {mode!r}\n"
+        f"output = pathlib.Path({action['result_file']!r})\n"
+        "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "print(json.dumps({'type':'system','subtype':'init','session_id':session,\n"
+        " 'permissionMode':'dontAsk','claude_code_version':'fixture'}), flush=True)\n"
+        "inputs = sys.stdin if '--input-format' in sys.argv else ['{}']\n"
+        "for index, line in enumerate(inputs):\n"
+        "    message = json.loads(line)\n"
+        "    output.write_text(json.dumps(valid if mode in ('correct', 'claim', 'partial') and index else invalid))\n"
+        "    print(json.dumps({'type':'result','session_id':session,'uuid':str(index),\n"
+        "     'user_message_uuid':message.get('uuid'), 'num_turns':1,\n"
+        "     'subtype':'error_during_execution' if mode == 'error' else 'success',\n"
+        "     'is_error':mode == 'error','permission_denials':[]}), flush=True)\n")
+    executable.chmod(0o700)
+    profile = {"host": "claude", "executable": str(executable), "version": "fixture", "allow_tools": []}
+    if mode == "disabled":
+        runtime.config["native_report_correction_enabled"] = False
+    if mode == "frozen-disabled":
+        runtime.plan["request"]["review_options"]["configuration"]["native_report_correction_enabled"] = False
+    directory = tmp_path / "job"
+    job = review_process.prepare(directory, action, runtime, profile)
+    if mode == "unavailable":
+        Path(action["packet"]).unlink()
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["worker"] == job["session"]
+    assert receipt["status"] == ("failed" if mode == "error" else "completed")
+    inputs = sorted(directory.glob("input-*.json"))
+    assert len(inputs) == {"correct": 2, "claim": 2, "partial": 2, "exhaust": 3,
+                           "disabled": 0, "frozen-disabled": 0, "unavailable": 1, "error": 1}[mode]
+    if mode in ("correct", "claim", "partial", "exhaust"):
+        first = review_setup.read(directory / "submission-0.json")
+        assert ("invented-topic" if mode == "claim" else "identity mismatch") in first["error"]
+        assert Path(first["original"]).read_bytes() == json.dumps(invalid).encode()
+        correction = review_setup.read(inputs[1])["message"]["content"]
+        assert "Never restart discovery" in correction
+        assert str(action["result_file"]) in correction
+        last = review_setup.read(directory / f"submission-{len(inputs) - 1}.json")
+        assert last["status"] == ("invalid" if mode == "exhaust" else "valid")
+        if mode == "partial":
+            assert last["check"]["structurally_complete"] is False
+    if mode == "unavailable":
+        assert review_setup.read(directory / "submission-0.json")["status"] == "unavailable"
+    result = review_setup.read(Path(action["result_file"]))
+    assert result == (valid if mode in ("correct", "claim", "partial") else invalid)
+
+
+@pytest.mark.parametrize("initial_error", [None, "Original prompt failure"])
+def test_broken_claude_input_pipe_retains_failed_receipt(source, tmp_path, monkeypatch, initial_error):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    directory = tmp_path / "job"
+    profile = {"host": "claude", "executable": "/offline/claude", "version": "fixture", "allow_tools": []}
+    job = review_process.prepare(directory, action, runtime, profile)
+    buffer_size = 1024 * 1024
+    assert len(json.dumps(job["prompt"]).encode()) < buffer_size // 2
+    if initial_error:
+        def fail_send(self, process, prompt):
+            process.stdin.write(b"buffered prompt")
+            raise ValueError(initial_error)
+
+        monkeypatch.setattr(review_process.review_correction.Correction, "send", fail_send)
+    reader, writer = os.pipe()
+    os.close(reader)
+    shutdowns = []
+    with os.fdopen(writer, "wb", buffering=buffer_size) as stdin:
+        process = SimpleNamespace(pid=4321, stdin=stdin, poll=lambda: 1)
+        monkeypatch.setattr(review_process, "subprocess", SimpleNamespace(
+            Popen=lambda *args, **kwargs: process, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL))
+
+        def shutdown(child):
+            shutdowns.append(child)
+            return True
+
+        monkeypatch.setattr(review_process, "shutdown_group", shutdown)
+        review_process.supervise(directory)
+        assert stdin.closed
+    receipt, path = review_process.terminal_receipt(directory)
+    assert path == directory / "receipt.json"
+    assert receipt["status"] == "failed" and receipt["failure_kind"] == "runtime"
+    if initial_error:
+        assert receipt["error"] == initial_error
+    else:
+        assert "Broken pipe" in receipt["error"]
+    assert receipt["exit_code"] == 1 and receipt["shutdown_confirmed"]
+    assert receipt["job"] == job["identity"] and receipt["finished"]
+    assert shutdowns == [process]
+    assert not review_process.active(directory)
+    original = path.read_bytes()
+    review_process.supervise(directory)
+    assert path.read_bytes() == original
+
+
+def test_claude_retains_permission_diagnostics_and_does_not_reuse_an_earlier_success(tmp_path):
+    path = tmp_path / "events.jsonl"
+    denial = {"tool_name": "Bash", "tool_use_id": "denied", "tool_input": {"command": "helper"}}
+    events = [
+        {"type": "system", "subtype": "init", "session_id": "native", "permissionMode": "dontAsk",
+         "claude_code_version": "fixture", "tools": ["Read", "Bash"], "plugins": []},
+        {"type": "result", "session_id": "native", "subtype": "success",
+         "is_error": False, "permission_denials": [denial], "num_turns": 3,
+         "usage": {"input_tokens": 200, "output_tokens": 50}},
+        {"type": "result", "session_id": "native", "subtype": "success",
+         "is_error": False, "permission_denials": [denial], "num_turns": 2,
+         "usage": {"input_tokens": 100, "output_tokens": 20}},
+        {"type": "assistant", "session_id": "native", "message": {"model": "actual"}},
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in events))
+    observed = review_process.observations(path, "claude", details=True)
+    assert observed["finished"] is False
+    assert observed["version"] == "fixture" and observed["permission_mode"] == "dontAsk"
+    assert observed["permission_denials"] == [denial]
+    assert observed["turns"] == 5
+    assert observed["usage"] == {"native_turns": [
+        {"usage": {"input_tokens": 200, "output_tokens": 50}, "turns": 3},
+        {"usage": {"input_tokens": 100, "output_tokens": 20}, "turns": 2}]}
 
 
 @pytest.mark.process

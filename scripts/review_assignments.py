@@ -645,7 +645,8 @@ def claim_reads(packet, result, *, complete):
     keys = strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
     rows = claim_source_rows(coverage.get("claim_sources", []))
     traced = {row["key"] for row in rows}
-    require(traced <= set(keys), "Claim sources name an unknown candidate or rejected hypothesis")
+    require(traced <= set(keys), "Claim sources name an unknown candidate or rejected hypothesis: " +
+            ", ".join(sorted(traced - set(keys))) + "; use existing claim keys: " + ", ".join(keys))
     require(not complete or set(keys) <= traced,
             "Unaccounted claim sources: " + ", ".join(sorted(set(keys) - traced)) +
             "; trace each claim's requirement and behavior before submitting this same assignment")
