@@ -784,22 +784,41 @@ def timing_document(state):
 
 def timing_stages(state, agents):
     stages = list(state["stages"].values())
+    generated = []
     groups = {"setup": ("category-reviewer",),
               "adjudication": ("report-adjudicator", "finding-validator"),
               "final_merge": ("merge-adjudicator",)}
     for name, roles in groups.items():
         selected = [row for row in agents if row["role"] in roles]
-        if not selected or any(not isinstance(row[field], dict) or row[field]["kind"] != "native"
+        if not selected or any(not isinstance(row[field], dict) or
+                               row[field].get("kind") not in ("native", "observation")
                                for row in selected for field in ("started", "finished")):
             continue
+        native = all(row[field]["kind"] == "native"
+                     for row in selected for field in ("started", "finished"))
+        if not native and any(row["name"] == name for row in stages):
+            continue
+        prefix = "native-" if native else "observed-"
         stages = [row for row in stages if row["name"] != name]
         if name == "setup":
             first = min(selected, key=lambda row: instant(row["started"]["at"]))
-            stages.append({"id": "native-setup", "name": name, "status": "complete",
-                           "started": state["started"], "finished": first["started"]})
+            generated.append({"id": prefix + "setup", "name": name, "status": "complete",
+                              "started": state["started"], "finished": first["started"]})
         else:
-            stages.extend({"id": "native-" + row["id"], "name": name, "status": "complete",
-                           "started": row["started"], "finished": row["finished"]} for row in selected)
+            generated.extend({"id": prefix + name + "-" + row["id"], "name": name, "status": "complete",
+                              "started": row["started"], "finished": row["finished"]} for row in selected)
+    posting = state.get("posting") or {}
+    if (state.get("posting_requested") is False and posting.get("data", {}).get("outcome") == "skipped"
+            and not any(row["name"] == "posting" for row in stages)):
+        generated.append({"id": "posting-not-requested", "name": "posting", "status": "skipped"})
+    used = {row["id"] for row in stages}
+    for row in generated:
+        key, suffix = row["id"], 1
+        while key in used:
+            suffix += 1
+            key = f"{row['id']}-{suffix}"
+        stages.append({**row, "id": key})
+        used.add(key)
     return stages
 
 

@@ -110,6 +110,107 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIsNone(report["agents"][0]["elapsed_seconds"])
         self.assertIn("legacy/unspecified", timing.render(report, details=True))
 
+    def test_observed_phase_intervals_are_measured_without_claiming_native_precision(self):
+        document = self.document()
+        def stamp(seconds):
+            return {"at": f"2026-11-28T12:00:{seconds:02d}Z",
+                    "source": "Coordinator observation fixture", "kind": "observation"}
+        state = {"stages": {}, "started": stamp(0), "posting_requested": False,
+                 "posting": {"data": {"outcome": "skipped"}}}
+        document["agents"] = [
+            {"id": key, "role": role, "started": stamp(start), "finished": stamp(end)}
+            for key, role, start, end in (
+                ("reviewer", "category-reviewer", 2, 12),
+                ("judge-one", "report-adjudicator", 10, 20),
+                ("judge-two", "finding-validator", 15, 25),
+                ("merge", "merge-adjudicator", 26, 30),
+            )
+        ]
+        document["stages"] = review_run.timing_stages(state, document["agents"])
+        report = timing.project(document, finalization_verified=True)
+        self.assertEqual(report["summary"]["setup"]["seconds"], 2)
+        self.assertEqual(report["summary"]["adjudication"]["seconds"], 15)
+        self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+        self.assertEqual(report["summary"]["posting"]["status"], "skipped")
+        self.assertIn("Posting: not run", timing.render(report))
+        self.assertIn("observation", timing.render(report).lower())
+        for row in document["stages"]:
+            if row["status"] != "skipped":
+                self.assertEqual(row["finished"]["kind"], "observation")
+
+        document["agents"][1]["finished"] = None
+        document["stages"] = review_run.timing_stages(state, document["agents"])
+        report = timing.project(document, finalization_verified=True)
+        self.assertIsNone(report["summary"]["adjudication"]["seconds"])
+        self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+
+    def test_observed_fallback_preserves_explicit_stages_and_attempted_posting(self):
+        document = self.document()
+        stage = {"id": "caller-merge", "name": "final_merge", "status": "complete",
+                 "started": document["started"], "finished": document["finished"]}
+        state = {"stages": {"caller-merge": stage}, "started": document["started"],
+                 "posting_requested": True, "posting": {"data": {"outcome": "skipped"}}}
+        agents = [{"id": "merge", "role": "merge-adjudicator",
+                   "started": {**document["started"], "kind": "observation"},
+                   "finished": {**document["finished"], "kind": "observation"}}]
+        stages = review_run.timing_stages(state, agents)
+        self.assertEqual(stages, [stage])
+
+    def collision_document(self, kind):
+        document = self.document()
+        def stamp(seconds):
+            return {"at": f"2026-11-28T12:00:{seconds:02d}Z", "source": "Collision fixture", "kind": kind}
+        document["started"] = stamp(0)
+        document["agents"] = [
+            {"id": key, "role": role, "started": stamp(start), "finished": stamp(end)}
+            for key, role, start, end in (
+                ("reviewer", "category-reviewer", 2, 12),
+                ("setup", "report-adjudicator", 13, 23),
+                ("merge", "merge-adjudicator", 24, 28),
+            )
+        ]
+        state = {"stages": {}, "started": document["started"], "posting_requested": False,
+                 "posting": {"data": {"outcome": "skipped"}}}
+        return document, state
+
+    def test_worker_named_setup_cannot_invalidate_other_phase_timings(self):
+        for kind in ("native", "observation"):
+            with self.subTest(kind=kind):
+                document, state = self.collision_document(kind)
+                document["stages"] = review_run.timing_stages(state, document["agents"])
+                report = timing.project(document, finalization_verified=True)
+                for phase, seconds in (("setup", 2), ("adjudication", 10), ("final_merge", 4)):
+                    self.assertEqual(report["summary"][phase]["seconds"], seconds)
+                self.assertEqual(report["summary"]["posting"]["status"], "skipped")
+
+    def test_generated_stage_ids_leave_colliding_explicit_stages_unchanged(self):
+        for kind in ("native", "observation"):
+            document, state = self.collision_document(kind)
+            document["agents"][1]["id"] = "judge"
+            generated = review_run.timing_stages(state, document["agents"])
+            for stage in generated:
+                with self.subTest(kind=kind, stage=stage["name"]):
+                    owner = "posting" if stage["name"] != "posting" else "adjudication"
+                    agents = [row for row in document["agents"]
+                              if stage["name"] != "posting" or row["role"] != "report-adjudicator"]
+                    retained = {stage["id"] + suffix: {
+                        "id": stage["id"] + suffix, "name": owner, "status": "complete",
+                        "started": document["agents"][1]["started"], "finished": document["agents"][1]["finished"],
+                    } for suffix in ("", "-2")}
+                    state["stages"] = retained
+                    state["posting_requested"] = owner == "posting"
+                    before = json.dumps(state, sort_keys=True)
+                    stages = review_run.timing_stages(state, agents)
+                    self.assertEqual(json.dumps(state, sort_keys=True), before)
+                    self.assertEqual(stages, review_run.timing_stages(state, agents))
+                    self.assertEqual(len({row["id"] for row in stages}), len(stages))
+                    self.assertTrue(all(row in stages for row in retained.values()))
+                    report = timing.project({**document, "agents": agents, "stages": stages},
+                                            finalization_verified=True)
+                    self.assertEqual(report["summary"][owner]["seconds"], 10)
+                    self.assertEqual(report["summary"]["setup"]["seconds"], 2)
+                    self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

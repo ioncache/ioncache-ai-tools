@@ -32,16 +32,20 @@ says `not run`. Never substitute estimates or silently omit total elapsed time.
   but before code-only timing rendering. Include setup, queueing, pauses and
   other gaps, not just agent execution. A later start is an explicit partial window.
 - **Setup:** accepted start to the first native category-reviewer start when all
-  reviewer intervals are available; otherwise labelled preparation observations.
+  reviewer intervals are available; otherwise sourced preparation observations,
+  or the first recorded reviewer registration when all reviewer intervals are observed.
 - **Longest reviewer:** the maximum individual discovery-agent duration,
   including the integration category and failed or eligible startup-retry attempts.
   Do not sum concurrent agents or call this the discovery phase's wall time.
   If any reviewer duration is missing, the maximum is unavailable.
 - **Adjudication:** union of native Report adjudicator and Finding validator
   execution intervals, including overlap with discovery, when all endpoints
-  are available. It is not a serial tail added to the longest reviewer.
+  are available. Without native intervals or explicit stage observations, use
+  complete registration-to-terminal observations, labelled `observed`.
+  It is not a serial tail added to the longest reviewer.
 - **Final merge:** union of native Merge adjudicator execution intervals when
-  available. Coordinator preparation, deterministic assembly and presentation
+  available, with the same labelled observation fallback as adjudication.
+  Coordinator preparation, deterministic assembly and presentation
   remain in total elapsed, not the model-execution figure.
   In aggregate mode, mark this `skipped` because it is not a separate pass.
 - **Posting:** the attempted publication interval, including any permitted
@@ -52,7 +56,12 @@ union, not their sum, so overlapping observations do not count twice. These
 numbers need not add up to total elapsed: individual maxima, overlapping work,
 queueing and gaps are different measurements.
 Without complete native endpoints, retain the caller's sourced stage
-observations, labelled by their evidence. Legacy reports used caller-defined
+observations, labelled by their evidence. When no explicit stage exists, complete
+worker observations supply the interval; missing endpoints still mean
+`unavailable`. Compact timings involving observation timestamps say `observed`,
+not native execution time. An explicitly unrequested and skipped posting event
+supplies `not run` without needing a separate timed stage.
+Legacy reports used caller-defined
 setup, remaining-adjudication and preparation-inclusive merge intervals; do not
 compare those values as if they used these native-derived definitions.
 

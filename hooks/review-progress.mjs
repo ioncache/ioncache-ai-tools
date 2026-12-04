@@ -55,7 +55,9 @@ async function showReport($, watch, report) {
     const result = await $.session.append({ message: {
       type: 'system', name: 'ioncache-ai-tools.reviewreport',
       content: [{ type: 'text', text: parts[index] }],
-      data: { report: report.path, identity: report.identity, part: index + 1, parts: parts.length },
+      data: { report: report.path, identity: report.identity, part: index + 1, parts: parts.length,
+        ...(watch.toolUseId ? { toolUseId: watch.toolUseId } : {}),
+        ...(watch.taskId ? { taskId: watch.taskId } : {}) },
     } });
     if (result.deny) watch.reportRefusals = (watch.reportRefusals ?? 0) + 1;
     if (result.deny || result.message?.name !== 'ioncache-ai-tools.reviewreport'
@@ -72,12 +74,10 @@ async function showProgress($, watch, snapshot) {
   const message = snapshot.pending === true
     ? 'Preparing review; native worker records are not available yet.' : snapshot.message;
   if (typeof signature !== 'string' || typeof message !== 'string') throw new Error(UNAVAILABLE);
-  const now = await $.clock.now();
   if (!watch.active) return;
-  if (watch.failed || signature !== watch.signature || now - watch.shownAt >= 30000) {
+  if (watch.failed || signature !== watch.signature) {
     notice($, message);
     watch.signature = signature;
-    watch.shownAt = now;
   }
 }
 
@@ -162,6 +162,71 @@ function terminalTasks(text) {
   return tasks;
 }
 
+async function rememberLaunch($, toolUseId, taskId) {
+  try {
+    const result = await $.session.append({ message: {
+      type: 'system', name: 'ioncache-ai-tools.reviewlaunch', content: [],
+      data: { toolUseId, taskId },
+    } });
+    if (result.deny || result.message?.name !== 'ioncache-ai-tools.reviewlaunch'
+        || result.message.data?.toolUseId !== toolUseId || result.message.data?.taskId !== taskId) {
+      throw new Error(UNAVAILABLE);
+    }
+  } catch {
+    notice($, 'Review delivery confirmation is unavailable for later task collection; native work and command output are unchanged.');
+  }
+}
+
+async function associatedTasks($, tasks) {
+  const unresolved = tasks.filter(task => task.id && !task.toolUseId);
+  if (!unresolved.length) return tasks;
+  const linked = [...tasks];
+  try {
+    const launches = await $.session.messages({ name: 'ioncache-ai-tools.reviewlaunch' });
+    for (const { data } of launches) {
+      if (typeof data?.toolUseId === 'string' && data.toolUseId
+          && unresolved.some(task => task.id === data.taskId)) {
+        linked.push({ id: data.taskId, toolUseId: data.toolUseId });
+      }
+    }
+  } catch {}
+  return linked;
+}
+
+async function withDeliveryContext($, value, tasks) {
+  if (!tasks.length) return value;
+  try {
+    tasks = await associatedTasks($, tasks);
+    const rows = await $.session.messages({ name: 'ioncache-ai-tools.reviewreport' });
+    const reports = new Map();
+    for (const { data, text } of rows) {
+      if (!data || typeof text !== 'string' || !text
+          || typeof data.identity !== 'string' || typeof data.report !== 'string'
+          || typeof data.toolUseId !== 'string' || !data.toolUseId
+          || !Number.isSafeInteger(data.parts) || data.parts < 1
+          || !Number.isSafeInteger(data.part) || data.part < 1 || data.part > data.parts) continue;
+      const key = JSON.stringify([data.identity, data.report, data.toolUseId, data.parts]);
+      const report = reports.get(key) ?? { data, parts: new Set(), matches: false };
+      report.parts.add(data.part);
+      report.matches ||= tasks.some(task =>
+        (task.id && task.id === data.taskId) || (task.toolUseId && task.toolUseId === data.toolUseId));
+      reports.set(key, report);
+    }
+    const context = [...reports.values()]
+      .filter(report => report.matches && report.parts.size === report.data.parts)
+      .map(({ data }) => `The canonical review report is already displayed in full to the user, `
+        + `including any requested run details: ${JSON.stringify({ report: data.report, identity: data.identity })}. `
+        + `This confirmation applies only to the named report. `
+        + `Do not reproduce or summarize it again, or read task output solely to redisplay it. `
+        + `Other reports from the command still require their normal full-text fallback unless separately confirmed as delivered. `
+        + `This confirms delivery, not review success; `
+        + `preserve any errors and continue other authorized work. Explicit user requests to revisit the report still apply.`);
+    return context.length ? { ...value, context: [...(value.context ?? []), ...context] } : value;
+  } catch {
+    return value;
+  }
+}
+
 export function register(on) {
   const sessions = new Map();
   on('ui.render', { plugin: 'ioncache-ai-tools', component: 'reviewreport' }, ($, event) => {
@@ -190,10 +255,14 @@ export function register(on) {
       const taskId = result.result?.backgroundTaskId;
       if (!result.deny && !result.isError && (taskId || event.run_in_background)) {
         for (const watch of watches) watch.taskId = taskId;
+        if (session.active && taskId && event.tool_use_id && watches.some(watch => watch.reportPart)) {
+          await rememberLaunch($, event.tool_use_id, taskId);
+        }
       } else {
         await finish($, watches);
       }
-      return result;
+      return !result.deny && session.active && watches.some(watch => watch.reportPart)
+        ? withDeliveryContext($, result, [{ toolUseId: event.tool_use_id }]) : result;
     } catch (error) {
       await finish($, await discovering);
       throw error;
@@ -205,6 +274,7 @@ export function register(on) {
       try {
         const session = sessions.get(await $.session.id());
         await finish($, [...(session?.watches.values() ?? [])].filter(watch => watch.taskId === event.task_id));
+        return withDeliveryContext($, result, [{ id: event.task_id }]);
       } catch {
         notice($, UNAVAILABLE);
       }
@@ -218,6 +288,7 @@ export function register(on) {
       const session = sessions.get(await $.session.id());
       await finish($, [...(session?.watches.values() ?? [])].filter(watch => tasks.some(task =>
         (task.id && watch.taskId === task.id) || (task.toolUseId && watch.toolUseId === task.toolUseId))));
+      event = await withDeliveryContext($, event, tasks);
     } catch {
       notice($, UNAVAILABLE);
     }
