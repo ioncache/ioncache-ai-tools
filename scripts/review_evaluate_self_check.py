@@ -322,6 +322,37 @@ def test_unknown_premise_and_ambiguous_match_remain_unscored(scenario):
     assert "unsupported_or_nonmaterial_reference" in row(result, case="native-observer")["exclusions"]
 
 
+@pytest.mark.parametrize("first_status,second_status", [
+    ("ambiguous", "ambiguous"), ("confirmed", "ambiguous"), ("ambiguous", "confirmed"),
+    ("unknown", "unknown"), ("confirmed", "unknown"), ("unknown", "confirmed"),
+    ("confirmed", "confirmed"),
+])
+def test_shared_occurrences_require_exclusivity_only_when_confirmed(scenario, first_status, second_status):
+    add_run(scenario)
+    first = scenario.manifest["observations"][0]
+    first["match"]["status"] = first_status
+    second = copy.deepcopy(first)
+    second["case"] = "snapshot-alias"
+    second["match"]["status"] = second_status
+    scenario.manifest["observations"].append(second)
+    if first_status == second_status == "confirmed":
+        with pytest.raises(ValueError, match="Occurrence matched to multiple reference cases"):
+            evaluated(scenario)
+        return
+    result = evaluated(scenario)
+    for observation in (first, second):
+        measured = row(result, case=observation["case"])
+        assert measured["match"] == observation["match"]
+        assert [item["ref"] for item in measured["trace"]] == observation["match"]["occurrences"]
+        assert measured["scoreable"] is (observation["match"]["status"] == "confirmed")
+        if observation["match"]["status"] != "confirmed":
+            assert measured["outcome"] == "unknown"
+            assert "matching_" + observation["match"]["status"] in measured["exclusions"]
+    summary = result["runs"]["run"]["summary"]
+    assert summary["end_to_end_retention"]["denominator"] == (first_status == "confirmed")
+    assert summary["negative_control_false_positives"]["denominator"] == (second_status == "confirmed")
+
+
 def test_unmatched_discoveries_remain_extras_not_false_positives(scenario):
     add_run(scenario)
     scenario.manifest["observations"] = []
@@ -477,6 +508,49 @@ def test_output_cannot_replace_or_change_historical_input_directory(scenario, ca
     assert evaluator.main(["evaluate", str(scenario.path), "--output",
                            str(scenario.folder / "new/result.json")]) == 2
     assert not (scenario.folder / "new").exists()
+
+
+@pytest.mark.parametrize("target", [
+    "inputs/evaluation.json", "inputs/result.json", "inputs/new/result.json", "result.json",
+])
+def test_output_parent_traversal_preserves_inputs_and_allows_safe_retry(scenario, target, monkeypatch, capsys):
+    add_run(scenario)
+    write_json(scenario.path, scenario.manifest)
+    scenario.folder.chmod(0o755)
+    base = scenario.folder.parent
+    (base / "detour").mkdir()
+    monkeypatch.chdir(base)
+    unsafe = Path("detour") / ".." / target
+    before = {path: (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+              for path in [base, *base.rglob("*")]}
+    assert evaluator.main(["evaluate", str(scenario.path), "--output", str(unsafe)]) == 2
+    after = {path: (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+             for path in [base, *base.rglob("*")]}
+    assert after == before
+    assert "Unsafe relative path" in capsys.readouterr().err
+    assert evaluator.main(["evaluate", str(scenario.path), "--output", str(scenario.output)]) == 0
+    assert row(json.loads(scenario.output.read_bytes()))["outcome"] == "retained"
+    assert evaluator.main(["evaluate", str(scenario.path), "--output", str(unsafe)]) == 2
+    assert "Unsafe relative path" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("component", ["parent", "file"])
+def test_symlinked_output_is_rejected_without_changing_inputs(scenario, component, capsys):
+    add_run(scenario)
+    write_json(scenario.path, scenario.manifest)
+    scenario.output.parent.mkdir()
+    alias = scenario.output.parent / "alias"
+    alias.symlink_to(scenario.folder if component == "parent" else scenario.path,
+                    target_is_directory=component == "parent")
+    output = alias / "result.json" if component == "parent" else alias
+    before = {path: (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+              for path in [scenario.folder, *scenario.folder.iterdir()]}
+    assert evaluator.main(["evaluate", str(scenario.path), "--output", str(output)]) == 2
+    assert "Symlink not allowed" in capsys.readouterr().err
+    after = {path: (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+             for path in [scenario.folder, *scenario.folder.iterdir()]}
+    assert after == before
+    assert not (scenario.output.parent / ".lock").exists()
 
 
 def test_conflicting_completion_and_incomplete_history_are_diagnostics(scenario):

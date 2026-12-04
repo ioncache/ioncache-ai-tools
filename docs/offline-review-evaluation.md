@@ -29,9 +29,10 @@ retained result as Markdown on stdout without changing it.
 
 Outputs must be outside every repository and in a separate directory from the
 input files, not within an input directory or its ancestors. Inputs are bounded
-regular files with explicit SHA-256 bindings. Symlinks and relative parent
-traversal are rejected. Input reads do not change permissions. Only the separate
-output directory receives the existing private-directory and writer-lock policy.
+regular files with explicit SHA-256 bindings. Symlinks and parent traversal are
+rejected for both input and output paths. Input reads do not change permissions.
+Only the separate output directory receives the existing private-directory and
+writer-lock policy.
 
 Missing files, changed hashes, malformed JSON, unsupported schemas and
 contradictory bindings produce an evaluator diagnostic and exit status 2. Fix
@@ -182,7 +183,9 @@ bot's verdict. Include every supported category sighting, even a rejection besid
 a retained finding. Inactive occurrences establish that the issue surfaced but
 do not count as an active proposal. Without an active match, failure-stage
 attribution stays unknown rather than becoming a discovery miss. Ambiguous
-matches are not confirmed misses.
+matches are not confirmed misses. Ambiguous and unknown matches may share
+occurrences with other observations but remain unscored. Only confirmed matches
+reserve an occurrence for one case.
 
 ## Results and denominators
 

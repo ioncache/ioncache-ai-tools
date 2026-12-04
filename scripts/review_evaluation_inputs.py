@@ -239,6 +239,8 @@ def load(path):
         pair = (row["case"], row["run"])
         records.require(pair not in observations, "Repeated case/run observation")
         observations[pair] = value
+        if value["match"]["status"] != "confirmed":
+            continue
         for occurrence in value["match"]["occurrences"]:
             key = (row["run"], occurrence_key(occurrence))
             records.require(key not in assigned,

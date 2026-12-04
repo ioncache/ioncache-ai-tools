@@ -314,6 +314,7 @@ def render(result):
 
 def publish(path, result):
     path = Path(path).absolute()
+    path = storage.safe_path(Path(path.anchor), str(path.relative_to(path.anchor)))
     source_paths = [Path(item["path"]) for item in (
         result["inputs"]["manifest"], result["inputs"]["definition"],
         *result["inputs"]["artifacts"].values())]
@@ -321,7 +322,6 @@ def publish(path, result):
                         not path.parent.is_relative_to(source.parent) for source in source_paths),
                     "Choose a separate output directory, not a historical input directory")
     storage.external_directory(path.parent)
-    storage.safe_path(path.parent, path.name)
     content = review_records.bounded_encode(result)
     review_records.private_directory(path.parent)
     with review_records.locked(path.parent):
