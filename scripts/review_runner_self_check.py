@@ -702,6 +702,8 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
         receipt = review_setup.read(directory / "receipt.json")
         assert receipt["worker"] == job["session"]
         assert receipt["status"] == "completed" and receipt["shutdown_confirmed"]
+        assert f"Edit(/{job['directory']}/**)" in review_process.command(job)
+        assert not Path(job["result_file"]).resolve().is_relative_to(directory.resolve())
         submissions = [review_setup.read(path) for path in sorted(directory.glob("submission-*.json"))]
         statuses = [row["status"] for row in submissions]
         if job["role"] == "category-reviewer":

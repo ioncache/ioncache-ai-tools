@@ -267,6 +267,7 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
         runtime.plan["request"]["review_options"]["configuration"]["native_report_correction_enabled"] = False
     directory = tmp_path / "job"
     job = review_process.prepare(directory, action, runtime, profile)
+    assert f"Edit(/{job['directory']}/**)" in review_process.command(job)
     if mode == "unavailable":
         Path(action["packet"]).unlink()
     review_process.supervise(directory)

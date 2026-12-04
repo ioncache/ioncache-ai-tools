@@ -122,7 +122,7 @@ def command(job):
             args += ["--deny-tool", f"write({folder}/**)"]
         elif host == "claude":
             args += ["--disallowedTools", f"Edit(/{folder}/**)"]
-    if job.get("report_correction"):
+    if host == "claude" and job.get("directory"):
         args += ["--disallowedTools", f"Edit(/{job['directory']}/**)"]
     return args
 
