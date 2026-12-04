@@ -57,6 +57,36 @@ records and separately bound scorer annotations, including reference cases with
 zero discovery occurrences. It does not change ordinary review execution or
 authorize a native trial.
 
+## Correctness failure-sequence guidance
+
+The correctness category instructs reviewers to follow relevant behavior from
+its initial state and owner, through an operation and its observable result, to
+the next supported read, retry or resume. It uses the existing candidate,
+rejection and progress records. `review-correctness` controls the category;
+disabling progress or claim-source helpers does not disable this investigation
+method. Resumed phases retain their frozen instructions rather than adopting
+the installed revision.
+
+Finding-quality improvement from this instruction change remains unmeasured.
+Packet and progress self-checks establish delivery and evidence preservation,
+not that a reviewer discovers a defect.
+
+Use the controlled procedure in
+[offline-review-evaluation.md](offline-review-evaluation.md) before claiming an
+improvement. Include revision-matched correctness defects, supported no-change
+cases, held-out cases and full-change reviews. The historical replay-mutation,
+early-persistence and optional-delivery examples are exposed calibration
+material, not held-out evidence. Keep their expected judgments out of discovery
+inputs. Compare with both the immediate predecessor and the initial plugin
+baseline recorded in [evaluations/pr-97.md](evaluations/pr-97.md).
+
+Separate surfaced and proposed findings from later assessment and output
+retention. Preserve correct detections, supported rejections and justified
+uncertainty; count actionable false positives separately and assess unmatched
+discoveries before claiming precision. Freeze the authorized finite trial
+budget, quality criteria and acceptable runtime/cost effects before launch.
+No new native quality trial or acceptance result is recorded here.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,

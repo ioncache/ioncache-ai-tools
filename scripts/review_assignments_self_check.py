@@ -101,15 +101,29 @@ class ReviewAssignmentTests(unittest.TestCase):
 
         for name in self.request["files"]:
             (self.root / name).write_text("first\nsecond\nthird\n")
+        self.request["review_options"]["effective_checks"] = "source"
         packet = assignments.prepare(self.request)["packets"]["correctness"]
-        candidate = {"key": "COR1", "evidence": "Retained draft, not yet a final candidate"}
+        candidate = {
+            "key": "COR1", "basis": "inferred",
+            "requirement": "Failed validation must leave the authoritative record replaceable.",
+            "trigger": "The caller submits an invalid first value.",
+            "behavior": "The producer pins that value before rejecting it; the next call reuses it.",
+            "consequence": "A corrected retry cannot replace the invalid record.",
+            "evidence": ["producer.py:1-3 pin before validation; consumer.py:1-3 reuse on retry"],
+            "uncertainty": ["Offline record fixture, not a model judgment or executed defect."],
+        }
+        rejected = {"key": "serialized", "reason":
+                    "The supplied caller serializes writes, so a second writer cannot interleave."}
+        notes = ["Trace the consumer after the failed first operation before deciding."]
         review_work.checkpoint(packet, {
             "reads": [{"path": "producer.py", "start": 1, "end": 2, "evidence": "view:1-2"}],
-            "candidates": [candidate], "notes": ["Trace the consumer before deciding."]})
+            "candidates": [candidate], "rejected_hypotheses": [rejected], "notes": notes})
         resumed = review_work.status(json.loads(json.dumps(packet)))
         self.assertEqual(resumed["pending"]["producer.py"], [[3, 3]])
         self.assertEqual(resumed["pending"]["consumer.py"], [[1, 3]])
         self.assertEqual(resumed["candidates"], [candidate])
+        self.assertEqual(resumed["rejected_hypotheses"], [rejected])
+        self.assertEqual(resumed["notes"], notes)
         self.assertEqual(resumed["read_log"], [])
         review_work.checkpoint(packet, {"reads": [
             {"path": "producer.py", "start": 3, "end": 3, "evidence": "view:3"},
@@ -119,6 +133,44 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual({row["path"] for row in resumed["read_log"]}, set(self.request["files"]))
         self.assertEqual(resumed["candidates"], [candidate])
         self.assertFalse(Path(packet["result_file"]).exists())
+        review_work.checkpoint(packet, {"claim_sources": [
+            {"key": key, "paths": self.request["files"], "status": "complete",
+             "reason": "Offline fixture retains both the first operation and the subsequent caller."}
+            for key in (candidate["key"], rejected["key"])]})
+        report = review_work.write_report(packet, self.attempt(packet)["result"])
+        self.assertEqual(report["candidates"], [candidate])
+        self.assertEqual(report["coverage"]["rejected_hypotheses"], [rejected])
+        self.assertEqual(packet["checks"], "source")
+
+    def test_correctness_guidance_does_not_depend_on_evidence_helpers(self):
+        self.request["review_options"]["effective_checks"] = "source"
+        expected = assignments.prepare(self.request)["packets"]["correctness"]["instruction_set"]
+        for progress, claims in ((False, True), (True, False), (False, False)):
+            with self.subTest(progress=progress, claims=claims):
+                self.request["review_options"]["configuration"].update(
+                    work_progress_enabled=progress, claim_sources_enabled=claims)
+                plan = assignments.prepare(self.request)
+                packet = plan["packets"]["correctness"]
+                self.assertEqual(packet["instruction_set"], expected)
+                self.assertEqual(packet["checks"], "source")
+                self.assertEqual(packet["progress_file"] is not None, progress)
+                self.assertEqual(packet["claim_sources_required"], claims)
+                attempt = self.attempt(packet)
+                attempt["result"]["candidates"] = [{
+                    "key": "sequence", "basis": "inferred",
+                    "trigger": "Optional observation fails after required work completes.",
+                    "behavior": "The failure escapes before the caller receives the result.",
+                    "consequence": "The caller cannot use the completed result.",
+                    "evidence": ["Offline source-only record fixture, not an executed defect."],
+                }]
+                if claims:
+                    self.claim_sources_fixture(attempt["result"])
+                checked = assignments.check_report(plan, attempt)
+                self.assertTrue(checked["structurally_complete"], checked)
+        self.request["review_options"]["configuration"]["review_features"]["review-correctness"] = False
+        disabled = assignments.prepare(self.request)
+        self.assertNotIn("correctness", disabled["packets"])
+        self.assertIn("integration", disabled["packets"])
 
     def test_progress_keeps_incomplete_reads_out_of_final_complete_report(self):
         import review_work
