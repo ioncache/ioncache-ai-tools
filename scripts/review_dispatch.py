@@ -305,7 +305,8 @@ class Dispatch:
             else:
                 report, repairs, identity = self.original(row)
                 bound = review_progress.bind_assessment(
-                    review_setup.read(job["packet"]), attempt, report, row["worker"])
+                    review_setup.read(job["packet"]), attempt, report, row["worker"],
+                    legacy=self.plan.get("assessment_contract", 0) == 0)
                 receipt = assignments.seal({"bound": bound, "json_repairs": repairs, "sha256": identity})
                 review_setup.retain(receipt_path, receipt)
             review_progress.checked_assessment(bound, attempt)

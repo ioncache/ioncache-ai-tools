@@ -10,7 +10,7 @@ import review_assignments as records
 import review_progress
 import review_options
 import review_assembly
-from review_dispatch_self_check import Fixture, decision
+from review_dispatch_self_check import Fixture, decision, legacy_review
 from review_setup_self_check import source
 
 
@@ -155,3 +155,32 @@ def test_opt_out_and_frozen_phases_keep_original_assessment_format(source, monke
     result = review.finish_assessment(job)
     bound = records.read_json(result["adjudication"])["reports"][0]
     assert bound["assessments"] == []
+
+
+@pytest.mark.parametrize("field", ["attempt", "packet_identity", "result_identity"])
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_legacy_assessments_require_the_original_report_identity(legacy_review, field, damage):
+    job = legacy_review.finish_review("security-initial")
+    packet = records.read_json(job["packet"])
+    assert "assessment_binding" not in packet
+    attempt = records.read_json(next(path for path in packet["inputs"] if "/attempt-" in path))
+    draft = {
+        **review_progress.assessment_binding(attempt), "worker": None,
+        "coverage": "complete", "evidence": ["Legacy coverage assessed"], "assessments": [],
+    }
+    if damage == "missing":
+        draft.pop(field)
+    else:
+        draft[field] = "different-report"
+    before = copy.deepcopy(draft)
+    with pytest.raises(ValueError, match="Assessment binding conflicts"):
+        review_progress.bind_assessment(packet, attempt, draft, "independent-judge", legacy=True)
+    assert draft == before
+
+
+def test_modern_assessment_cannot_silently_downgrade_a_missing_binding(assessment):
+    _, packet, attempt, draft = assessment
+    packet = records.seal({
+        key: value for key, value in packet.items() if key not in ("identity", "assessment_binding")})
+    with pytest.raises(ValueError, match="Assessment binding changed"):
+        review_progress.bind_assessment(packet, attempt, draft, "independent-judge")

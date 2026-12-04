@@ -419,7 +419,8 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
             "unavailable; inspect its reason and use an allowed alternative within this assignment. "
             "Never bypass a denial, change permissions or edit the reviewed source.")
     if native_profile["host"] == "claude" and launch["role"] in (
-            "category-reviewer", "report-adjudicator", "merge-adjudicator") and all(
+            "category-reviewer", "report-adjudicator", "merge-adjudicator") and (
+            launch["role"] != "report-adjudicator" or runtime.plan.get("assessment_contract", 0) == 1) and all(
             config.get("native_report_correction_enabled", False) for config in (frozen, current)):
         packet = review_setup.read(launch["packet"])
         records.verify_identity(packet)

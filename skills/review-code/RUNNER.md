@@ -111,6 +111,9 @@ Each checked draft's original bytes and each supplied correction are retained
 under the write-denied job directory. Checker unavailability or a native error
 ends correction without claiming a valid report. The normal collection checks
 still run. Disabling this feature does not disable those checks or other recovery.
+Legacy phases without assessment bindings keep their full assessment format
+and skip native report-adjudicator correction. Collection still requires their
+supplied report identities to match the original attempt.
 
 Claude receipts retain the observed permission mode, exposed tools, loaded
 plugin metadata, plugin errors and reported permission denials. Correction

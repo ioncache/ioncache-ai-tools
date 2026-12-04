@@ -20,7 +20,7 @@ import review_run
 import review_runner
 import review_setup
 import review_work
-from review_dispatch_self_check import Fixture, decision
+from review_dispatch_self_check import Fixture, decision, legacy_review, review
 from review_setup_self_check import source
 
 
@@ -663,9 +663,12 @@ def test_partial_category_keeps_settled_findings_without_claiming_complete_cover
 
 @pytest.mark.process
 @pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("fixture_name", ["review", "legacy_review"])
 def test_real_controller_processes_repair_malformed_assessments_and_merge_without_models(
-        source, native, tmp_path, capsys, partial):
-    review = Fixture(source)
+        request, native, tmp_path, capsys, partial, fixture_name):
+    review = request.getfixturevalue(fixture_name)
+    legacy = review.plan["assessment_contract"] == 0
+    frozen_plan = Path(review.manifest["plan"]).read_bytes()
     executable = tmp_path / "claude"
     fixture = Path(review_process.__file__).parent / "fixtures/claude_review_stream.py"
     executable.write_text("#!" + sys.executable + "\n" + fixture.read_text())
@@ -678,7 +681,11 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
         for row in review.manifest["launches"]
     }
     executable.with_suffix(".json").write_text(json.dumps({
-        "reports": reports, "judgment": decision({"key": "fixture"})["judgment"]}))
+        "reports": reports, "judgment": decision({"key": "fixture"})["judgment"],
+        "legacy_bindings": {
+            key: {"attempt": key, "packet_identity": value["packet_identity"],
+                  "result_identity": review_assignments.digest(value)}
+            for key, value in reports.items()}}))
     expected = "incomplete" if partial else "complete"
     assert review_runner.main(["run", review.path, "--host", "claude", "--concurrency", "2"]) == int(partial)
     assert f"Outcome: {expected}" in capsys.readouterr().out
@@ -699,6 +706,13 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
         statuses = [row["status"] for row in submissions]
         if job["role"] == "category-reviewer":
             assert statuses == ["valid"]
+        elif legacy and job["role"] == "report-adjudicator":
+            assert not statuses
+            assert "report_correction" not in job
+            assert "--input-format" not in review_process.command(job)
+            original = Path(job["result_file"])
+            assert review_setup.read(original)["worker"] is None
+            originals[original] = original.read_bytes()
         else:
             assert statuses == ["invalid", "valid"]
             error = ("Missing assessed coverage" if job["role"] == "report-adjudicator"
@@ -711,6 +725,7 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
     capsys.readouterr()
     assert sorted(private.glob("job-*")) == jobs
     assert all(path.read_bytes() == content for path, content in originals.items())
+    assert Path(review.manifest["plan"]).read_bytes() == frozen_plan
 
 
 def test_initial_report_rejection_keeps_run_open_and_resumes_without_rediscovery(

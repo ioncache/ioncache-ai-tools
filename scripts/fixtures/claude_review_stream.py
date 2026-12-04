@@ -11,6 +11,15 @@ def draft(packet, fixture, turn):
     if role == "category-reviewer":
         return fixture["reports"][packet["assignment"]]
     if role == "report-adjudicator":
+        if "assessment_binding" not in packet:
+            attempt = json.loads(Path(next(
+                path for path in packet["inputs"] if "/attempt-" in path)).read_text())
+            return {
+                **fixture["legacy_bindings"][attempt["id"]], "worker": None,
+                "coverage": "complete", "evidence": ["Offline legacy assessment fixture"],
+                "assessments": [{"key": candidate["key"], **fixture["judgment"]}
+                                for candidate in attempt["result"]["candidates"]],
+            }
         report = fixture["reports"][packet["assessment_binding"]["attempt"]]
         return {
             "coverage": {"status": "complete"} if turn == 0 else "complete",
