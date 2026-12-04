@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.4 (2026-12-04)
+
+### New
+
+* None.
+
+### Updated
+
+* None.
+
+### Fixed
+
+* avoid duplicate Claude review output and restore phase timings ([#151](https://github.com/ioncache/ioncache-ai-tools/issues/151)) ([ff4b7a8](https://github.com/ioncache/ioncache-ai-tools/commit/ff4b7a8e2a16c3314e742c62b056c34b27c11692))
+
 ## 1.16.3 (2026-12-04)
 
 ### New
