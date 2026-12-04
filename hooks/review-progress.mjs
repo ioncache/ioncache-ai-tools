@@ -1,4 +1,5 @@
 const UNAVAILABLE = 'Review display is unavailable; native work and its command output are unchanged.';
+const MAX_REPORT_REFUSALS = 3;
 
 function notice($, text) {
   try {
@@ -56,9 +57,11 @@ async function showReport($, watch, report) {
       content: [{ type: 'text', text: parts[index] }],
       data: { report: report.path, identity: report.identity, part: index + 1, parts: parts.length },
     } });
+    if (result.deny) watch.reportRefusals = (watch.reportRefusals ?? 0) + 1;
     if (result.deny || result.message?.name !== 'ioncache-ai-tools.reviewreport'
         || result.message.content?.length !== 1
         || result.message.content[0].text !== parts[index]) throw new Error(UNAVAILABLE);
+    watch.reportRefusals = 0;
     watch.reportPart = index + 1;
   }
 }
@@ -98,7 +101,10 @@ async function refresh($, watch) {
     watch.failed = false;
     if (snapshot.done) stop(watch);
   } catch {
-    if (watch.active && !watch.failed) notice($, UNAVAILABLE);
+    if (watch.active && watch.reportRefusals >= MAX_REPORT_REFUSALS) {
+      notice($, `Review report display stopped after ${MAX_REPORT_REFUSALS} consecutive append refusals; use the command output or replay the saved report. Native work is unchanged.`);
+      stop(watch);
+    } else if (watch.active && !watch.failed) notice($, UNAVAILABLE);
     watch.failed = true;
   }
 }

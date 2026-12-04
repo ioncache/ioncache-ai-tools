@@ -10,9 +10,9 @@ const RUNNING = {
 function backend(on) {
   const clock = mock.clock(on);
   const state = {
-    clock, notices: [], reports: [], reads: [], calls: [], delay: 0, refuseReport: false,
+    clock, notices: [], reports: [], appendCalls: [], reads: [], calls: [], delay: 0, refuseReport: false,
     reportLimit: Infinity, namedReports: true,
-    snapshot: { ...RUNNING }, failed: false, readDelay: 0, malformed: false, truncated: false,
+    snapshot: { ...RUNNING }, snapshots: {}, failed: false, readDelay: 0, malformed: false, truncated: false,
     manifests: [MANIFEST], sessionId: 'session-1',
     result: { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'task-1' } },
   };
@@ -24,7 +24,8 @@ function backend(on) {
     return { value: {
       exitCode: state.failed ? 1 : 0,
       stdout: state.malformed ? '{}' : JSON.stringify(
-        e.argv.includes('discover') ? { manifests: state.manifests } : state.snapshot),
+        e.argv.includes('discover') ? { manifests: state.manifests }
+          : state.snapshots[e.argv.at(-1)] ?? state.snapshot),
       stderr: '', isStdoutTruncated: state.truncated, isStderrTruncated: false,
     } };
   });
@@ -37,6 +38,7 @@ function backend(on) {
     return { value: [] };
   });
   on('session.append', async ($, e, next) => {
+    state.appendCalls.push(e);
     if (state.refuseReport || state.reports.length >= state.reportLimit) return { deny: 'Display unavailable' };
     const result = await next(e);
     if (!result.deny) state.reports.push(result.message);
@@ -103,7 +105,49 @@ test('a refused report display preserves native output and can recover on the ne
   expect(state.calls.length).toBe(1);
 });
 
-test('an interrupted multi-part display resumes without duplicating already delivered text', async ($, on) => {
+for (const deliveredParts of [0, 1]) {
+  test(`persistent refusals stop only the affected watch after ${deliveredParts} delivered parts and allow replay`, async ($, on) => {
+    const state = backend(on);
+    const other = '/other/reports/launches.json';
+    const text = '# Review report\n\n' + 'Full evidence.\n\n'.repeat(9000);
+    state.manifests = [MANIFEST, other];
+    state.snapshots[other] = { ...RUNNING };
+    state.snapshot = {
+      ...RUNNING, done: true, report_enabled: true,
+      report: { identity: 'report-identity', path: '/private/report.md', text },
+    };
+    state.reportLimit = deliveredParts;
+    state.result.result.stdout = 'Canonical report fallback';
+    const command = `${COMMAND} && python3 -B "/plugin/scripts/review_runner.py" run "${other}"`;
+    expect(await run($, { command })).toEqual(state.result);
+    expect(state.reports.length).toBe(deliveredParts);
+    await state.clock.advance(10000);
+    expect(state.appendCalls.length).toBe(deliveredParts + 3);
+
+    const readsFor = manifest => state.reads.filter(e => e.argv.at(-1) === manifest).length;
+    const stoppedReads = readsFor(MANIFEST);
+    const otherReads = readsFor(other);
+    const attempts = state.appendCalls.length;
+    state.reportLimit = Infinity;
+    await state.clock.advance(60000);
+    expect(readsFor(MANIFEST)).toBe(stoppedReads);
+    expect(readsFor(other)).toBeGreaterThan(otherReads);
+    expect(state.appendCalls.length).toBe(attempts);
+    expect(state.reports.length).toBe(deliveredParts);
+    expect(state.notices.filter(row => row.text.includes('stopped after 3 consecutive append refusals')).length).toBe(1);
+    expect(state.calls.length).toBe(1);
+
+    state.manifests = [MANIFEST];
+    expect(await run($, {
+      command: `python3 -B "/plugin/scripts/review_report.py" report "${MANIFEST}"`,
+      tool_use_id: 'replay-1',
+    })).toEqual(state.result);
+    expect(state.reports.slice(deliveredParts).map(row => row.content[0].text).join('')).toBe(text);
+    expect(state.calls.length).toBe(2);
+  });
+}
+
+test('successful parts reset consecutive refusals without duplicating already delivered text', async ($, on) => {
   const state = backend(on);
   state.reportLimit = 1;
   const text = '# Review report\n\n' + 'Full evidence.\n\n'.repeat(9000) + '### Recorded waits\n\nFinal section.\n';
@@ -113,6 +157,11 @@ test('an interrupted multi-part display resumes without duplicating already deli
   };
   await run($);
   expect(state.reports.length).toBe(1);
+  await state.clock.advance(5000);
+  state.reportLimit = 2;
+  await state.clock.advance(5000);
+  expect(state.reports.length).toBe(2);
+  await state.clock.advance(5000);
   state.reportLimit = Infinity;
   await state.clock.advance(5000);
   expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);

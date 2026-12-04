@@ -155,7 +155,10 @@ status-line settings, and does not alter the command or its result. It observes
 only root-session review commands, not a child's work or another session's runs.
 Automatic progress stops when disabled. The observer stays until any enabled
 canonical report is retained and displayed, the native command ends, or the
-session ends. Display failures report unavailability without stopping review work.
+session ends. Three consecutive report-append refusals also stop that observer;
+each successful append resets the refusal count. The command output remains
+available, and the report replay below can retry display without running workers.
+Display failures report unavailability without stopping review work.
 If the native display is unavailable, or another host buffers shell output,
 use `inspect` while the same command remains active and relay a concise update
 to the user about every 30 seconds. An update hidden in a task-output file is
