@@ -13,7 +13,7 @@
     "test:responses": "node --test hooks/response-validation/response.test.mjs && claude plugin test ."
   },
   "devDependencies": {
-    "@anthropic-ai/claude-code": "2.1.332",
+    "@anthropic-ai/claude-code": "2.1.334",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "conventional-changelog": "^8.1.3",

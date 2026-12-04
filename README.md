@@ -132,6 +132,12 @@ identify additional model calls, repeated review passes, and context overhead.
 `review-code` reports use shared private storage across CLIs, with observed harness
 and model metadata. See [review records](docs/workflows.md#review-records) for
 finding previous runs and disabling archival.
+Claude Code 2.1.332+ displays runner progress in the transcript while native
+workers run, including background reviews. These updates do not call a model.
+Disable them with the `review:live-progress` setting.
+Claude Code 2.1.334+ also displays the complete saved report directly in the
+transcript, including the tables and timeline requested by `--run-details`.
+The `review:canonical-output` setting controls this independently of progress.
 
 | Invocation | Default | Guidance |
 | --- | --- | --- |

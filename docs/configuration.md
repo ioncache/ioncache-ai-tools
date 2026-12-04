@@ -222,7 +222,7 @@ remain after synchronization finishes.
 | `review-auto-model-selection` | Automatic model choice for unspecified review roles; explicit choices still obey host restrictions |
 | `review-incremental-adjudication` | Assess reports as they arrive, then merge; disabling it retains aggregate adjudication without reducing coverage |
 | `review-report-assembly` | Assemble incremental review reports from explicit judge decisions; disabling retains full-assessment merge output without changing review coverage |
-| `review-canonical-output` | Render complete standalone startup and final reports from frozen records; disabling retains direct reporting without changing findings, timing collection or review coverage |
+| `review-canonical-output` | Render complete standalone startup and final reports from frozen records and display retained final reports directly in Claude Code 2.1.334+; independent of live progress, disabling retains direct reporting without changing findings, timing collection or review coverage |
 | `review-partial-consolidation` | Consolidate settled findings despite assessed coverage gaps, retaining an incomplete, non-postable outcome; disabling requires complete assessed coverage before assembly |
 | `review-targeted-checks` | Permit bounded claim-directed checks in isolated copies; disabling it selects source-only review, not automatic dependency setup |
 | `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
@@ -231,7 +231,7 @@ remain after synchronization finishes.
 | `review-input-reuse` | Reuse immutable inputs for matching ordinary review invocations when durable records are enabled; disabling prepares separate input definitions without changing review coverage or execution routing |
 | `review-dispatch` | Compose native-event collection, report checks, independent-assessment packets, binding and assembly in code; disabling it retains direct handoffs and never changes native dispatch authority |
 | `review-runner` | Execute a frozen standalone manifest through fresh native CLI sessions with code-owned scheduling, terminal collection and reporting; disabling retains direct native dispatch |
-| `review-live-progress` | Emit native worker state changes and 30-second heartbeats to stderr; disabling retains read-only inspection and canonical reporting |
+| `review-live-progress` | Show native worker state changes and 30-second heartbeats in Claude's transcript, including background runs, and emit them to stderr on every host; disabling retains read-only inspection, execution and canonical reporting |
 | `review-claude-auto-permissions` | Use Claude's native auto-mode classifier for new runner jobs instead of predicting shell commands; scoped record-helper approvals remain available after Manual fallback, disabling selects `dontAsk`, and retained jobs keep their stored mode |
 | `review-native-report-correction` | Check Claude category, report-adjudicator and merge-adjudicator drafts before closing their native session and send at most two correction turns to that same worker; legacy unbound report adjudicators skip correction, and disabling this feature retains caller-side checks and recovery |
 | `review-coverage-recovery` | In new incremental assembly phases, complete bounded named coverage gaps once with a same-category supplement and independent assessment; requires partial consolidation and preserves approved dispatch limits |

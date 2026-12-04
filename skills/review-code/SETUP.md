@@ -123,7 +123,15 @@ It writes the plan, purpose-only packets, run log, reservations and `launches.js
 then invokes [RUNNER.md](RUNNER.md). Code handles scheduling, assessment, collection
 and canonical output. Do not also launch workers, duplicate startup, rewrite the
 report, or treat a long-running shell as a reason to take over dispatch.
-Wait for its terminal result and display the generated report unchanged.
+Keep the same command running and display its generated report unchanged when
+it finishes. Waiting is not silent: the user must see progress while it runs.
+Claude's native progress display supplies updates for the runner, including
+background shell commands. If it is unavailable, or another host hides shell
+output, follow RUNNER.md's read-only inspection fallback and relay updates about
+every 30 seconds. Never launch a replacement controller to obtain progress.
+Claude Code 2.1.334+ displays the retained final report directly. Do not replace
+the full report or requested run details with a summary and a file pointer;
+use RUNNER.md's complete-text fallback if native delivery is unavailable.
 
 A disabled prerequisite or observed executable/flag failure returns `mode: direct`,
 the concrete reason and retained manifest. Only then use the following fallback.

@@ -147,14 +147,29 @@ processes, not agents in the caller's task-tool list. Terminal process counts do
 not establish complete review coverage; incomplete results and native failures
 remain visible. `inspect` returns observed worker identities, statuses, results
 and elapsed run time without launching or changing work.
-When the host buffers shell output, use `inspect` while the command remains
-active and report that evidence to the user. Do not infer inactivity from an
-empty task-tool list or start replacement workers.
+Claude Code 2.1.332+ also shows these updates directly in its transcript through
+the plugin's native mod, including while the launch command runs in the background.
+The display reads the existing lifecycle records every five seconds and shows
+state changes plus 30-second heartbeats. It starts no model turns, changes no
+status-line settings, and does not alter the command or its result. It observes
+only root-session review commands, not a child's work or another session's runs.
+Automatic progress stops when disabled. The observer stays until any enabled
+canonical report is retained and displayed, the native command ends, or the
+session ends. Three consecutive report-append refusals also stop that observer;
+each successful append resets the refusal count. The command output remains
+available, and the report replay below can retry display without running workers.
+Display failures report unavailability without stopping review work.
+If the native display is unavailable, or another host buffers shell output,
+use `inspect` while the same command remains active and relay a concise update
+to the user about every 30 seconds. An update hidden in a task-output file is
+not user-visible progress. Do not infer inactivity from an empty task-tool list
+or start replacement workers.
 `review-live-progress` independently disables automatic progress messages, not
 inspection, execution or canonical reporting. Progress is never appended to the
 canonical report or its stdout. An absent, closed or broken stderr suppresses
-progress output without interrupting collection or redirecting it to stdout.
-Snapshot errors report unavailability only when that diagnostic can be written.
+stderr output without interrupting collection or redirecting it to stdout.
+Claude's native display does not depend on stderr. Snapshot errors report
+unavailability through whichever display remains available.
 
 ## Resume, cancellation and reporting
 
@@ -196,11 +211,21 @@ Cancellation before publication still records a skip.
 
 Return the generated startup and final report text without rewriting its headings,
 findings or run-details sections. The exact final text is retained at the printed
-absolute report path. CLI stdout and the saved file are deterministic artifacts;
-host chat delivery still depends on the caller displaying that text unchanged.
+absolute report path. Claude Code 2.1.334+ displays that retained final text
+directly as native transcript entries, without asking a model to reproduce it.
+This includes the complete agent table, timeline and recorded waits when
+`--run-details` was requested. Large reports use consecutive entries rather
+than truncation; progress logging is not the final-report display.
+Do not repeat an already displayed report or replace it with a summary.
+`review-canonical-output` controls this delivery independently of live progress.
+On older Claude versions, other hosts, or a native-display failure, the caller
+must deliver the complete generated text. If a tool truncates it, read the
+retained file in bounded sections and include every section in the response;
+a file pointer alone does not satisfy `--run-details`.
 `review_report.py report` replays the same retained text; `--format json` returns
 its sealed document, including the runner's limitations and artifact links.
-JSON retrieval does not invoke Markdown rendering.
+The Markdown replay can also recover native display without running workers;
+JSON retrieval does not invoke Markdown rendering or automatic report display.
 Older saved reports retain their original formatting.
 An interrupted report save resumes under the runner's ownership. It checks any
 retained document against finalized run evidence and reuses it unchanged, even
