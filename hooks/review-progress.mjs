@@ -1,4 +1,4 @@
-const UNAVAILABLE = 'Review progress display is unavailable; native work and its command output are unchanged.';
+const UNAVAILABLE = 'Review display is unavailable; native work and its command output are unchanged.';
 
 function notice($, text) {
   try {
@@ -21,27 +21,79 @@ function stop(watch) {
   if (watch.session.watches.get(watch.manifest) === watch) watch.session.watches.delete(watch.manifest);
 }
 
+function reportChunks(text) {
+  const parts = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + 60000, text.length);
+    if (end < text.length) {
+      const paragraph = text.lastIndexOf('\n\n', end - 2);
+      const line = text.lastIndexOf('\n', end - 1);
+      if (paragraph >= start) end = paragraph + 2;
+      else if (line >= start) end = line + 1;
+      else if (/[\ud800-\udbff]/.test(text[end - 1])) end--;
+    }
+    parts.push(text.slice(start, end));
+    start = end;
+  }
+  return parts;
+}
+
+async function showReport($, watch, report) {
+  if (typeof report.identity !== 'string' || typeof report.path !== 'string'
+      || typeof report.text !== 'string' || !report.text.trim()) throw new Error(UNAVAILABLE);
+  if (watch.reportIdentity && watch.reportIdentity !== report.identity) throw new Error(UNAVAILABLE);
+  if (!watch.session.namedReports) {
+    const rows = await $.session.messages({ name: 'ioncache-ai-tools.reviewreport', last: 1 });
+    if (!Array.isArray(rows)) throw new Error(UNAVAILABLE);
+    watch.session.namedReports = true;
+  }
+  watch.reportIdentity = report.identity;
+  const parts = reportChunks(report.text);
+  for (let index = watch.reportPart ?? 0; index < parts.length; index++) {
+    if (!watch.active) return;
+    const result = await $.session.append({ message: {
+      type: 'system', name: 'ioncache-ai-tools.reviewreport',
+      content: [{ type: 'text', text: parts[index] }],
+      data: { report: report.path, identity: report.identity, part: index + 1, parts: parts.length },
+    } });
+    if (result.deny || result.message?.name !== 'ioncache-ai-tools.reviewreport'
+        || result.message.content?.length !== 1
+        || result.message.content[0].text !== parts[index]) throw new Error(UNAVAILABLE);
+    watch.reportPart = index + 1;
+  }
+}
+
+async function showProgress($, watch, snapshot) {
+  if (!snapshot.enabled) return;
+  const signature = snapshot.pending === true ? 'pending' : snapshot.signature;
+  const message = snapshot.pending === true
+    ? 'Preparing review; native worker records are not available yet.' : snapshot.message;
+  if (typeof signature !== 'string' || typeof message !== 'string') throw new Error(UNAVAILABLE);
+  const now = await $.clock.now();
+  if (!watch.active) return;
+  if (watch.failed || signature !== watch.signature || now - watch.shownAt >= 30000) {
+    notice($, message);
+    watch.signature = signature;
+    watch.shownAt = now;
+  }
+}
+
 async function refresh($, watch) {
   if (!watch.active) return;
   try {
     const snapshot = await helper($, watch.cwd, ['read', watch.manifest]);
     if (!watch.active) return;
-    if (snapshot.enabled === false) {
+    if (snapshot.enabled === false && snapshot.report_enabled !== true) {
       stop(watch);
       return;
     }
-    if (snapshot.enabled !== true) throw new Error(UNAVAILABLE);
-    const signature = snapshot.pending === true ? 'pending' : snapshot.signature;
-    const message = snapshot.pending === true
-      ? 'Preparing review; native worker records are not available yet.' : snapshot.message;
-    if (typeof signature !== 'string' || typeof message !== 'string'
+    if (typeof snapshot.enabled !== 'boolean'
         || (snapshot.pending !== true && typeof snapshot.done !== 'boolean')) throw new Error(UNAVAILABLE);
-    const now = await $.clock.now();
+    await showProgress($, watch, snapshot);
     if (!watch.active) return;
-    if (watch.failed || signature !== watch.signature || now - watch.shownAt >= 30000) {
-      notice($, message);
-      watch.signature = signature;
-      watch.shownAt = now;
+    if (snapshot.report_enabled) {
+      if (snapshot.done && !snapshot.report) throw new Error(UNAVAILABLE);
+      if (snapshot.report) await showReport($, watch, snapshot.report);
     }
     watch.failed = false;
     if (snapshot.done) stop(watch);
@@ -86,7 +138,7 @@ async function finish($, watches) {
     if (watch.polling) await watch.polling;
     await poll($, watch);
     if (watch.active && !watch.failed) {
-      notice($, 'Review command ended without a closed review lifecycle; consult its output for recovery.');
+      notice($, 'Review command ended without a retained final report or closed review lifecycle; consult its output for recovery.');
     }
     stop(watch);
   }));
@@ -106,7 +158,15 @@ function terminalTasks(text) {
 
 export function register(on) {
   const sessions = new Map();
-  on('tool.run', { tool: 'Bash', command: /review_(?:entry|runner)\.py/ }, async ($, event, next) => {
+  on('ui.render', { plugin: 'ioncache-ai-tools', component: 'reviewreport' }, ($, event) => {
+    const { Box, Markdown, Text } = $.ui.resolve(event);
+    const text = event.props.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+    const body = Markdown({ text });
+    return event.props.data?.parts > 1 ? Box({ flexDirection: 'column', children: [
+      Text({ children: [`Review report (${event.props.data.part}/${event.props.data.parts})`] }), body,
+    ] }) : body;
+  });
+  on('tool.run', { tool: 'Bash', command: /review_(?:entry|runner|report)\.py/ }, async ($, event, next) => {
     if (event.agentId !== undefined) return next(event);
     let session;
     try {

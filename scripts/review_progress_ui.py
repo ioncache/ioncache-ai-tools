@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read review progress for Claude's native UI without controlling review work."""
+"""Read review progress and retained reports for Claude's native UI."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ import re
 import sys
 
 import review_options
+import review_report
 import review_runner
 import review_setup
 
@@ -28,10 +29,14 @@ def discover(command, cwd):
             args = args[1:]
             while args and args[0] in ("-B", "-u"):
                 args = args[1:]
-        if len(args) < 3 or args[1] != "run":
+        if len(args) < 3:
             continue
         script = Path(args[0]).name
-        if script not in ("review_entry.py", "review_runner.py"):
+        action = {"review_entry.py": "run", "review_runner.py": "run", "review_report.py": "report"}.get(script)
+        if action is None or args[1] != action:
+            continue
+        if script == "review_report.py" and (
+                "--format=json" in args or any(args[i:i + 2] == ["--format", "json"] for i in range(3, len(args)))):
             continue
         path = (cwd / args[2]).absolute()
         if script == "review_entry.py":
@@ -41,6 +46,13 @@ def discover(command, cwd):
     return list(dict.fromkeys(manifests))
 
 
+def display_settings(config, frozen):
+    return {
+        "enabled": all(value.get("live_progress_enabled", False) for value in (config, frozen)),
+        "report_enabled": all(value.get("canonical_output_enabled", False) for value in (config, frozen)),
+    }
+
+
 def read(manifest):
     if not manifest.exists():
         state = review_setup.load(manifest.parent.parent / "setup.json")
@@ -48,19 +60,25 @@ def read(manifest):
             raise ValueError("Progress path does not belong to this setup")
         config = review_options.read_configuration("review-code", state["project"])
         frozen = state["review_options"]["configuration"]
-        return {"enabled": all(value.get("live_progress_enabled", False) for value in (config, frozen)),
-                "pending": True}
+        return {**display_settings(config, frozen), "pending": True}
     runner = review_runner.Runner(manifest)
     frozen = runner.runtime.plan["request"]["review_options"]["configuration"]
-    if not all(config.get("live_progress_enabled", False) for config in (runner.runtime.config, frozen)):
-        return {"enabled": False}
+    settings = display_settings(runner.runtime.config, frozen)
+    if not any(settings.values()):
+        return settings
     snapshot = runner.progress_snapshot()
+    report = None
+    if settings["report_enabled"] and snapshot["closed"] is not None:
+        saved = review_report.retained(runner.runtime, allow_pending=True)
+        if saved is not None:
+            report = {"identity": saved["document"]["identity"], "path": saved["report"], "text": saved["text"]}
     return {
-        "enabled": True,
-        "done": snapshot["closed"] is not None,
+        **settings,
+        "done": snapshot["closed"] is not None and (not settings["report_enabled"] or report is not None),
         "signature": review_runner.records.digest({"workers": snapshot["workers"], "closed": snapshot["closed"]}),
         "message": review_runner.progress_message(
             snapshot, f"{runner.runtime.setup['project']} ({runner.runtime.setup['target']})"),
+        "report": report,
     }
 
 
@@ -83,7 +101,7 @@ def main(argv=None):
         print(json.dumps(value))
         return 0
     except (OSError, ValueError, KeyError, TypeError, review_runner.storage.LedgerError):
-        print("Review progress unavailable; native work and its command output are unchanged.", file=sys.stderr)
+        print("Review display unavailable; native work and its command output are unchanged.", file=sys.stderr)
         return 1
 
 

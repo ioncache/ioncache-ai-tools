@@ -35,16 +35,20 @@ traffic is directed to a closed local endpoint.
 The Claude mod in `hooks/plugin-settings.mjs` is an ES module because the host
 requires that format; its native tests use `.test.ts`. Neither needs a build
 step. The native command routing and pane APIs are verified with Claude Code
-2.1.332. Other Node helpers remain CommonJS. After changing layout, also inspect
+2.1.334. Other Node helpers remain CommonJS. After changing layout, also inspect
 the pane in an interactive Claude session; the native test kit validates trees
 and callbacks, not terminal painting.
 
 The same suite exercises `hooks/review-progress.mjs` through native tool, timer,
-transcript-log and session events with a fake clock and process boundary.
+transcript-log, named transcript rows and session events with a fake clock and
+process boundary. Complete reports use named rows and Markdown rendering, not
+`ui.log`, whose terminal output is limited to 2000 characters. Large reports use
+consecutive entries within the native renderer's size limit.
 `scripts/review_progress_ui_self_check.py` checks its read-only Python bridge
 against real offline review records, including preparation, opt-outs and closure.
-Its process-tier case uses the pinned Claude CLI and a real background Bash task
-to check transcript-log delivery and notification cleanup without model traffic.
+Its process-tier cases use the pinned Claude CLI and a real background Bash task
+to check transcript-log delivery, notification cleanup and complete retained
+run-details text in the native transcript without model traffic.
 Neither suite proves interactive terminal painting or a real model's behavior.
 
 ### Python tests

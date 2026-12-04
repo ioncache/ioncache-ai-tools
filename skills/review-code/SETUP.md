@@ -129,6 +129,9 @@ Claude's native progress display supplies updates for the runner, including
 background shell commands. If it is unavailable, or another host hides shell
 output, follow RUNNER.md's read-only inspection fallback and relay updates about
 every 30 seconds. Never launch a replacement controller to obtain progress.
+Claude Code 2.1.334+ displays the retained final report directly. Do not replace
+the full report or requested run details with a summary and a file pointer;
+use RUNNER.md's complete-text fallback if native delivery is unavailable.
 
 A disabled prerequisite or observed executable/flag failure returns `mode: direct`,
 the concrete reason and retained manifest. Only then use the following fallback.

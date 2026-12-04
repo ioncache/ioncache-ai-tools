@@ -153,9 +153,9 @@ The display reads the existing lifecycle records every five seconds and shows
 state changes plus 30-second heartbeats. It starts no model turns, changes no
 status-line settings, and does not alter the command or its result. It observes
 only root-session review commands, not a child's work or another session's runs.
-It stops when the review closes, the native command ends, the session ends, or
-automatic progress is disabled. Display failures report unavailability without
-stopping review work.
+Automatic progress stops when disabled. The observer stays until any enabled
+canonical report is retained and displayed, the native command ends, or the
+session ends. Display failures report unavailability without stopping review work.
 If the native display is unavailable, or another host buffers shell output,
 use `inspect` while the same command remains active and relay a concise update
 to the user about every 30 seconds. An update hidden in a task-output file is
@@ -208,11 +208,21 @@ Cancellation before publication still records a skip.
 
 Return the generated startup and final report text without rewriting its headings,
 findings or run-details sections. The exact final text is retained at the printed
-absolute report path. CLI stdout and the saved file are deterministic artifacts;
-host chat delivery still depends on the caller displaying that text unchanged.
+absolute report path. Claude Code 2.1.334+ displays that retained final text
+directly as native transcript entries, without asking a model to reproduce it.
+This includes the complete agent table, timeline and recorded waits when
+`--run-details` was requested. Large reports use consecutive entries rather
+than truncation; progress logging is not the final-report display.
+Do not repeat an already displayed report or replace it with a summary.
+`review-canonical-output` controls this delivery independently of live progress.
+On older Claude versions, other hosts, or a native-display failure, the caller
+must deliver the complete generated text. If a tool truncates it, read the
+retained file in bounded sections and include every section in the response;
+a file pointer alone does not satisfy `--run-details`.
 `review_report.py report` replays the same retained text; `--format json` returns
 its sealed document, including the runner's limitations and artifact links.
-JSON retrieval does not invoke Markdown rendering.
+The Markdown replay can also recover native display without running workers;
+JSON retrieval does not invoke Markdown rendering or automatic report display.
 Older saved reports retain their original formatting.
 An interrupted report save resumes under the runner's ownership. It checks any
 retained document against finalized run evidence and reuses it unchanged, even

@@ -191,10 +191,13 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   and lifecycle behavior. Unknown readiness alone is not a direct-dispatch reason.
   Keep real native invocation checks distinct from offline runner fixtures.
   Claude's `hooks/review-progress.mjs` displays runner progress with native UI
-  logs and timers. `review_progress_ui.py` reads existing private lifecycle
-  records; neither component launches workers, rewrites tool calls, changes
-  host permissions or owns review state. Keep the `review-live-progress`
-  opt-out shared with stderr delivery and discard pending reads at session end.
+  logs and timers, and retained reports with named transcript rows and Markdown.
+  `review_progress_ui.py` reads existing private lifecycle records and verifies
+  retained report bytes; neither component launches workers, rewrites tool calls,
+  changes host permissions or owns review state. Keep `review-live-progress`
+  independent of `review-canonical-output`, wait for the final report receipt
+  rather than only lifecycle closure, and discard pending reads at session end.
+  Named report rows require Claude 2.1.334+; older hosts retain caller delivery.
 - `scripts/review_comments.py` publishes review-code findings for the
   `--post-comments` caller step in `skills/review-code/POSTING.md`. It checks
   eligibility, anchors comments to the merge-base diff, applies the sensitive

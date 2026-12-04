@@ -10,7 +10,8 @@ const RUNNING = {
 function backend(on) {
   const clock = mock.clock(on);
   const state = {
-    clock, notices: [], reads: [], calls: [], delay: 0,
+    clock, notices: [], reports: [], reads: [], calls: [], delay: 0, refuseReport: false,
+    reportLimit: Infinity, namedReports: true,
     snapshot: { ...RUNNING }, failed: false, readDelay: 0, malformed: false, truncated: false,
     manifests: [MANIFEST], sessionId: 'session-1',
     result: { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'task-1' } },
@@ -31,6 +32,16 @@ function backend(on) {
     state.notices.push(e);
     return { value: undefined };
   });
+  on('session.messages', () => {
+    if (!state.namedReports) throw new Error('Named transcript rows are unsupported');
+    return { value: [] };
+  });
+  on('session.append', async ($, e, next) => {
+    if (state.refuseReport || state.reports.length >= state.reportLimit) return { deny: 'Display unavailable' };
+    const result = await next(e);
+    if (!result.deny) state.reports.push(result.message);
+    return result;
+  });
   on('tool.run', async ($, e) => {
     state.calls.push(e);
     if (state.delay) await clock.sleep(state.delay);
@@ -45,6 +56,91 @@ function backend(on) {
 function run($, extra = {}) {
   return $.tool.run({ tool: 'Bash', tool_use_id: 'launch-1', command: COMMAND, ...extra });
 }
+
+test('the full canonical report reaches the transcript even with progress disabled', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = { enabled: false, report_enabled: true, done: false };
+  await run($);
+  const text = '# Review report\n\n' + 'Finding evidence stays intact.\n\n'.repeat(4000)
+    + '## Runtime\n\n### Agents\n\nAll agents\n\n### Timeline\n\nAll intervals\n\n### Recorded waits\n\nNone recorded.\n';
+  state.snapshot = {
+    enabled: false, report_enabled: true, done: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text },
+  };
+  await state.clock.advance(5000);
+  expect(state.reports.length).toBeGreaterThan(1);
+  expect(state.reports.every(row => row.type === 'system' && row.name === 'ioncache-ai-tools.reviewreport')).toBe(true);
+  expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);
+  expect(state.reports.every(row => row.content[0].text.length < 100000)).toBe(true);
+  for (const row of state.reports) {
+    const tree = await $.ui.render({
+      surface: 'terminal', plugin: 'ioncache-ai-tools', component: 'reviewreport',
+      requestId: `row:report-${row.data.part}`, props: { text: row.content[0].text, data: row.data },
+    });
+    expect(tree.children[1].props.text).toBe(row.content[0].text);
+  }
+  expect(state.notices).toEqual([]);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+  expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);
+  expect(state.calls.length).toBe(1);
+});
+
+test('a refused report display preserves native output and can recover on the next observation', async ($, on) => {
+  const state = backend(on);
+  state.refuseReport = true;
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Review report\n\n### Agents\n\nComplete.\n' },
+  };
+  expect(await run($)).toEqual(state.result);
+  expect(state.reports).toEqual([]);
+  expect(state.notices.at(-1).text).toMatch('unavailable');
+  state.refuseReport = false;
+  await state.clock.advance(5000);
+  expect(state.reports[0].content[0].text).toBe(state.snapshot.report.text);
+  expect(state.calls.length).toBe(1);
+});
+
+test('an interrupted multi-part display resumes without duplicating already delivered text', async ($, on) => {
+  const state = backend(on);
+  state.reportLimit = 1;
+  const text = '# Review report\n\n' + 'Full evidence.\n\n'.repeat(9000) + '### Recorded waits\n\nFinal section.\n';
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text },
+  };
+  await run($);
+  expect(state.reports.length).toBe(1);
+  state.reportLimit = Infinity;
+  await state.clock.advance(5000);
+  expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);
+});
+
+test('older native APIs leave execution intact without appending a silently collapsed report', async ($, on) => {
+  const state = backend(on);
+  state.namedReports = false;
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Review report\n\nAll details.\n' },
+  };
+  expect(await run($)).toEqual(state.result);
+  expect(state.reports).toEqual([]);
+  expect(state.notices.at(-1).text).toMatch('unavailable');
+});
+
+test('the canonical-output opt-out leaves live progress running without displaying a report', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = {
+    ...RUNNING, report_enabled: false,
+    report: { identity: 'ignored-report', path: '/private/report.md', text: '# Not enabled\n' },
+  };
+  await run($);
+  await state.clock.advance(30000);
+  expect(state.notices.length).toBe(2);
+  expect(state.reports).toEqual([]);
+});
 
 test('background review updates reach the transcript without another model turn or tool call', async ($, on) => {
   const state = backend(on);
@@ -169,7 +265,7 @@ test('terminal background task output stops observation even when the review log
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
   expect(state.calls.length).toBe(2);
-  expect(state.notices.at(-1).text).toMatch('without a closed review lifecycle');
+  expect(state.notices.at(-1).text).toMatch('without a retained final report or closed review lifecycle');
 });
 
 test('native task notifications stop only their own root review without rendering the notification', async ($, on) => {
@@ -193,14 +289,17 @@ test('native task notifications stop only their own root review without renderin
   const reads = state.reads.length;
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
-  expect(state.notices.at(-1).text).toMatch('without a closed review lifecycle');
+  expect(state.notices.at(-1).text).toMatch('without a retained final report or closed review lifecycle');
 });
 
 test('ending a session cancels timers, discards a late snapshot and allows a new session', async ($, on) => {
   const state = backend(on);
   await run($);
   state.readDelay = 1000;
-  state.snapshot = { ...RUNNING, signature: 'late', message: 'Must not reach the next session' };
+  state.snapshot = {
+    ...RUNNING, signature: 'late', message: 'Must not reach the next session', report_enabled: true, done: true,
+    report: { identity: 'late-report', path: '/private/report.md', text: '# Must not reach the next session\n' },
+  };
   await state.clock.advance(5000);
   await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } });
   const notices = state.notices.length;
@@ -208,6 +307,7 @@ test('ending a session cancels timers, discards a late snapshot and allows a new
   await state.clock.advance(60000);
   expect(state.notices.length).toBe(notices);
   expect(state.reads.length).toBe(reads);
+  expect(state.reports).toEqual([]);
   state.sessionId = 'session-2';
   state.readDelay = 0;
   state.snapshot = { ...RUNNING };

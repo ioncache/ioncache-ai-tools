@@ -6,7 +6,7 @@ factual support and returns edits. The mod applies those edits before the
 response reaches the display and conversation record. It does not ask the
 authoring agent to regenerate an answer.
 
-Use Claude Code 2.1.332 or later. The native mod checks run against 2.1.332.
+Use Claude Code 2.1.332 or later. The native mod checks run against 2.1.334.
 Copilot and Codex do not load this Claude-specific module.
 
 ## What it checks

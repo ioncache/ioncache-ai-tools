@@ -16,8 +16,8 @@ import review_progress_ui as display
 import review_run
 import review_runner
 import review_setup
-from review_dispatch_self_check import review
-from review_runner_self_check import install_launch, native
+from review_dispatch_self_check import Fixture, review
+from review_runner_self_check import install_launch, native, pending_report
 from review_setup_self_check import source, decisions_for
 
 
@@ -35,12 +35,16 @@ def test_discovers_only_invoked_review_commands_and_preserves_quoted_paths(revie
     assert display.discover(shlex.join(["printf", "%s", entry]), tmp_path) == []
     assert display.discover(f"cat <<'EOF'\n{entry}\nEOF", tmp_path) == []
     assert display.discover(runner.replace(" run ", " inspect "), tmp_path) == []
+    replay = command("review_report.py", review.path).replace(" run ", " report ")
+    assert display.discover(replay, tmp_path) == [review.path]
+    assert display.discover(replay + " --format=json", tmp_path) == []
+    assert display.discover(replay + " --format json", tmp_path) == []
 
 
 def test_preparation_transitions_to_observed_workers_without_writing_records(source):
     started = review_setup.start(source, "HEAD", "fixture", [])
     manifest = Path(started["setup_file"]).parent / "reports" / "launches.json"
-    assert display.read(manifest) == {"enabled": True, "pending": True}
+    assert display.read(manifest) == {"enabled": True, "report_enabled": True, "pending": True}
     before = {path: path.read_bytes() for path in manifest.parent.parent.rglob("*") if path.is_file()}
     display.read(manifest)
     assert before == {path: path.read_bytes() for path in manifest.parent.parent.rglob("*") if path.is_file()}
@@ -87,11 +91,14 @@ def test_live_progress_opt_out_applies_to_display_not_inspection(source, monkeyp
     if not frozen:
         monkeypatch.setattr(review_options.plugin_config, "defaults",
                             lambda: {**original(), "review-live-progress": False})
-    assert display.read(manifest) == {"enabled": False}
+    snapshot = display.read(manifest)
+    assert snapshot["enabled"] is False and snapshot["report_enabled"]
     assert review_runner.Runner(manifest).progress_snapshot()["workers"]
 
 
-def test_finished_runner_displays_closure_without_relaunching_workers(review, native, monkeypatch, capsys):
+@pytest.mark.parametrize("details", [False, True])
+def test_finished_runner_displays_closure_without_relaunching_workers(source, native, monkeypatch, capsys, details):
+    review = Fixture(source, ["--run-details"] if details else [])
     launches = install_launch(monkeypatch, review)
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     capsys.readouterr()
@@ -99,7 +106,37 @@ def test_finished_runner_displays_closure_without_relaunching_workers(review, na
     snapshot = display.read(Path(review.path))
     assert snapshot["done"] and "review ended: complete" in snapshot["message"]
     assert "0 active, 5/5 terminal, 0 queued" in snapshot["message"]
+    text = (review.private / "runner/report.md").read_text()
+    assert snapshot["report"]["text"] == text
+    assert ("### Agents" in text) is details
+    defaults = review_options.plugin_config.defaults
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-live-progress": False})
+        quiet = display.read(Path(review.path))
+        assert quiet["enabled"] is False and quiet["report_enabled"]
+        assert quiet["report"]["text"] == text
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-canonical-output": False})
+        disabled = display.read(Path(review.path))
+        assert disabled["enabled"] and disabled["report_enabled"] is False
+        assert disabled.get("report") is None
     assert launches == before
+
+
+def test_closed_lifecycle_waits_for_retained_report_and_never_displays_changed_bytes(pending_report, capsys):
+    review, launches = pending_report
+    snapshot = display.read(Path(review.path))
+    assert snapshot["report_enabled"] and not snapshot["done"]
+    assert snapshot.get("report") is None
+    before = list(launches)
+    assert review_runner.main(["run", review.path]) == 0
+    capsys.readouterr()
+    report = display.read(Path(review.path))["report"]
+    assert report["text"] == Path(report["path"]).read_text()
+    assert launches == before
+    Path(report["path"]).write_text("Changed after finalization\n")
+    assert display.main(["read", review.path]) == 1
+    assert not capsys.readouterr().out
 
 
 def test_invalid_or_missing_records_report_unavailability_without_repairing_them(review, capsys):
@@ -123,7 +160,14 @@ def test_bridge_cli_treats_command_as_data_and_rejects_oversized_input(review, m
 
 
 @pytest.mark.process
-def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(review, tmp_path):
+@pytest.mark.parametrize("details", [False, True])
+def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(
+        review, source, native, monkeypatch, capsys, tmp_path, details):
+    if details:
+        review = Fixture(source, ["--run-details"])
+        install_launch(monkeypatch, review)
+        assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+        capsys.readouterr()
     root = Path(__file__).resolve().parent.parent
     cli = root / "node_modules/.bin/claude"
     assert cli.exists(), "Install contributor tooling with npm ci"
@@ -131,7 +175,7 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(r
     for directory in (".claude-plugin", "hooks", "skills/progress"):
         (plugin / directory).mkdir(parents=True)
     (plugin / ".claude-plugin/plugin.json").write_text(json.dumps({
-        "name": "ioncache-progress-probe", "version": "1.0.0",
+        "name": "ioncache-ai-tools", "version": "1.0.0",
         "description": "Offline progress delivery fixture",
     }))
     (plugin / "hooks/hooks.json").write_text('{"modules":["./register.mjs"],"hooks":{}}')
@@ -140,7 +184,7 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(r
     (plugin / "scripts").symlink_to(root / "scripts", target_is_directory=True)
     shutil.copyfile(root / "hooks/review-progress.mjs", plugin / "hooks/review-progress.mjs")
     update = tmp_path / "update.py"
-    update.write_text(
+    update.write_text("pass\n" if details else
         f"import sys\nsys.path.insert(0, {str(root / 'scripts')!r})\nimport review_dispatch\n"
         f"review_dispatch.operate({review.path!r}, " + repr({
             "id": "native-progress-fixture", "type": "register",
@@ -148,6 +192,7 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(r
                      "source": "Offline native display fixture, not a real worker"},
         }) + ")\n")
     release = tmp_path / "release"
+    capture = tmp_path / "displayed-reports.json"
     controller = tmp_path / "review_runner.py"
     controller.write_text(
         "from pathlib import Path\nimport time\n"
@@ -157,18 +202,21 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(r
 import { register as registerDisplay } from './review-progress.mjs';
 export function register(on) {
   registerDisplay(on);
-  on('command.run', { command: 'ioncache-progress-probe:progress' }, async ($) => {
+  on('command.run', { command: 'ioncache-ai-tools:progress' }, async ($) => {
     try {
       const launched = await $.tool.call({ tool: 'Bash', command: FIXTURE_COMMAND, run_in_background: true });
       if (!launched.result?.backgroundTaskId) throw new Error('Background Bash did not start');
       const updated = await $.process.run(['python3', '-B', FIXTURE_UPDATE], { timeoutMs: 4000 });
       if (updated.exitCode !== 0) throw new Error(updated.stderr);
-      await $.clock.sleep(5500);
+      await $.clock.sleep(FIXTURE_WAIT);
+      const reports = await $.session.messages({ name: 'ioncache-ai-tools.reviewreport' });
+      const wire = await $.session.messages({ as: 'api' });
+      await $.fs.write(FIXTURE_CAPTURE, JSON.stringify({ reports, wire }));
     } finally {
       await $.fs.write(FIXTURE_RELEASE, 'done');
     }
     return { text: 'PROBE_DONE', isTextDisplayOnly: true };
-  }).catch(() => ({ text: 'PROBE_FAILED', isTextDisplayOnly: true }));
+  }).catch(($, event, next) => ({ text: 'PROBE_FAILED ' + JSON.stringify(next.error), isTextDisplayOnly: true }));
   on('turn.step', async function* ($, event) {
     yield { kind: 'text', index: 0, text: 'OFFLINE_NOTIFICATION' };
     return {
@@ -179,6 +227,8 @@ export function register(on) {
 }
 """.replace("FIXTURE_COMMAND", json.dumps(shlex.join(["python3", "-B", str(controller), "run", review.path])))
         .replace("FIXTURE_UPDATE", json.dumps(str(update)))
+        .replace("FIXTURE_WAIT", str(100 if details else 5500))
+        .replace("FIXTURE_CAPTURE", json.dumps(str(capture)))
         .replace("FIXTURE_RELEASE", json.dumps(str(release))))
     home = tmp_path / "native-home"
     (home / ".claude").mkdir(parents=True)
@@ -200,16 +250,27 @@ export function register(on) {
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-chrome",
             "--output-format", "stream-json", "--verbose", "--max-turns", "1",
             "--debug-file", str(debug),
-            "-p", "/ioncache-progress-probe:progress",
+            "-p", "/ioncache-ai-tools:progress",
         ], cwd=review.started["scope"]["root"], env=env, text=True, capture_output=True, timeout=20)
     except subprocess.TimeoutExpired as error:
         pytest.fail("Native display probe timed out:\n" + (error.stdout or b"").decode()[-8000:]
                     + "\n" + debug.read_text()[-8000:])
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "PROBE_DONE" in result.stdout, result.stdout
     events = [json.loads(line) for line in result.stdout.splitlines()]
     messages = [json.dumps(row) for row in events if row.get("type") == "ui_log" or row.get("subtype") == "ui_log"]
-    assert any("0 active, 0/2 terminal, 2 queued" in text for text in messages), result.stdout
-    assert any("1 active, 0/2 terminal, 1 queued" in text for text in messages), result.stdout
-    assert any("without a closed review lifecycle" in text for text in messages), result.stdout
-    assert "PROBE_DONE" in result.stdout
+    if details:
+        captured = json.loads(capture.read_text())
+        rows = captured["reports"]
+        expected = (review.private / "runner/report.md").read_text()
+        assert "".join(row["text"] for row in rows) == expected, rows
+        assert "### Agents" in expected and "### Timeline" in expected and "### Recorded waits" in expected
+        assert len(expected) > 2000
+        wire_text = "\n".join(block["text"] for message in captured["wire"]
+                              for block in message["content"] if block.get("type") == "text")
+        assert "### Agents" not in wire_text
+    else:
+        assert any("0 active, 0/2 terminal, 2 queued" in text for text in messages), result.stdout
+        assert any("1 active, 0/2 terminal, 1 queued" in text for text in messages), result.stdout
+        assert any("without a retained final report or closed review lifecycle" in text for text in messages), result.stdout
     assert "[API REQUEST]" not in debug.read_text()
