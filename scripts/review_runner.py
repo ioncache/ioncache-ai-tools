@@ -21,6 +21,30 @@ import review_run
 import review_setup
 
 
+def progress_message(snapshot, label=None):
+    workers = snapshot["workers"]
+    active = [row for row in workers if row["status"] in ("registered", "launching")]
+    finished = sum(row["status"] in review_run.TERMINAL for row in workers)
+    failed = [row["assignment"] for row in workers if row["status"] in ("failed", "cancelled")]
+    incomplete = [row["assignment"] for row in workers if row["result"] == "incomplete"]
+    elapsed = snapshot["elapsed_seconds"]
+    heading = f"[review {elapsed // 60:02d}:{elapsed % 60:02d}] "
+    message = (heading + (f"{label}: " if label else "") + "Native CLI workers: "
+               f"{len(active)} active, {finished}/{len(workers)} terminal, "
+               f"{sum(row['status'] == 'reserved' for row in workers)} queued")
+    if active:
+        message += "; " + ", ".join(
+            f"{row['role']}:{row['category'] or row['assignment']} ({row['status']})" +
+            (f" supplement for {row['coverage_for']}" if row["coverage_for"] else "") for row in active)
+    if failed:
+        message += "; failed/cancelled: " + ", ".join(failed)
+    if incomplete:
+        message += "; incomplete results: " + ", ".join(incomplete)
+    if snapshot["closed"] is not None:
+        message += "; review ended: " + snapshot["closed"]["outcome"]
+    return message
+
+
 class Runner:
     def __init__(self, manifest):
         self.runtime = review_dispatch.Dispatch(manifest)
@@ -64,24 +88,7 @@ class Runner:
             if signature == self.last_progress and self.last_progress_at is not None and (
                     now - self.last_progress_at < 30):
                 return
-            workers = snapshot["workers"]
-            active = [row for row in workers if row["status"] in ("registered", "launching")]
-            finished = sum(row["status"] in review_run.TERMINAL for row in workers)
-            failed = [row["assignment"] for row in workers if row["status"] in ("failed", "cancelled")]
-            incomplete = [row["assignment"] for row in workers if row["result"] == "incomplete"]
-            elapsed = snapshot["elapsed_seconds"]
-            message = (f"[review {elapsed // 60:02d}:{elapsed % 60:02d}] Native CLI workers: "
-                       f"{len(active)} active, {finished}/{len(workers)} terminal, "
-                       f"{sum(row['status'] == 'reserved' for row in workers)} queued")
-            if active:
-                message += "; " + ", ".join(
-                    f"{row['role']}:{row['category'] or row['assignment']} ({row['status']})" +
-                    (f" supplement for {row['coverage_for']}" if row["coverage_for"] else "") for row in active)
-            if failed:
-                message += "; failed/cancelled: " + ", ".join(failed)
-            if incomplete:
-                message += "; incomplete results: " + ", ".join(incomplete)
-            print(message, file=sys.stderr, flush=True)
+            print(progress_message(snapshot), file=sys.stderr, flush=True)
             self.last_progress, self.last_progress_at = signature, now
         except (OSError, ValueError, KeyError, TypeError) as error:
             if self.last_progress != "unavailable":

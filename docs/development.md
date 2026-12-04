@@ -39,6 +39,14 @@ step. The native command routing and pane APIs are verified with Claude Code
 the pane in an interactive Claude session; the native test kit validates trees
 and callbacks, not terminal painting.
 
+The same suite exercises `hooks/review-progress.mjs` through native tool, timer,
+transcript-log and session events with a fake clock and process boundary.
+`scripts/review_progress_ui_self_check.py` checks its read-only Python bridge
+against real offline review records, including preparation, opt-outs and closure.
+Its process-tier case uses the pinned Claude CLI and a real background Bash task
+to check transcript-log delivery and notification cleanup without model traffic.
+Neither suite proves interactive terminal painting or a real model's behavior.
+
 ### Python tests
 
 Install the pinned contributor-only dependencies in each worktree:

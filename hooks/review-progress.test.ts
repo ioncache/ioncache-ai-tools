@@ -1,0 +1,240 @@
+import { expect, mock, test } from 'claude-code/testing';
+
+const COMMAND = 'python3 -B "/plugin/scripts/review_entry.py" run "/private/setup.json"';
+const MANIFEST = '/private/reports/launches.json';
+const RUNNING = {
+  enabled: true, done: false, signature: 'running',
+  message: '[review 00:05] Native CLI workers: 1 active, 0/2 terminal, 1 queued',
+};
+
+function backend(on) {
+  const clock = mock.clock(on);
+  const state = {
+    clock, notices: [], reads: [], calls: [], delay: 0,
+    snapshot: { ...RUNNING }, failed: false, readDelay: 0, malformed: false, truncated: false,
+    manifests: [MANIFEST], sessionId: 'session-1',
+    result: { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'task-1' } },
+  };
+  on('session.id', () => ({ value: state.sessionId }));
+  on('session.cwd', () => ({ value: '/project with spaces' }));
+  on('process.run', async ($, e) => {
+    state.reads.push(e);
+    if (state.readDelay) await clock.sleep(state.readDelay);
+    return { value: {
+      exitCode: state.failed ? 1 : 0,
+      stdout: state.malformed ? '{}' : JSON.stringify(
+        e.argv.includes('discover') ? { manifests: state.manifests } : state.snapshot),
+      stderr: '', isStdoutTruncated: state.truncated, isStderrTruncated: false,
+    } };
+  });
+  on('ui.log', ($, e) => {
+    state.notices.push(e);
+    return { value: undefined };
+  });
+  on('tool.run', async ($, e) => {
+    state.calls.push(e);
+    if (state.delay) await clock.sleep(state.delay);
+    return state.result;
+  });
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }));
+  on('prompt.submit', ($, e) => ({ text: e.text }));
+  on('model.complete', () => { throw new Error('Progress must not call a model'); });
+  return state;
+}
+
+function run($, extra = {}) {
+  return $.tool.run({ tool: 'Bash', tool_use_id: 'launch-1', command: COMMAND, ...extra });
+}
+
+test('background review updates reach the transcript without another model turn or tool call', async ($, on) => {
+  const state = backend(on);
+  expect(await run($)).toEqual(state.result);
+  await state.clock.advance(5000);
+  expect(state.notices.some(row => row.text === RUNNING.message && row.to === 'transcript')).toBe(true);
+  expect(state.calls.length).toBe(1);
+
+  state.snapshot = {
+    enabled: true, done: true, signature: 'closed',
+    message: '[review 00:10] Review ended: complete; 2/2 native workers terminal',
+  };
+  await state.clock.advance(5000);
+  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+});
+
+test('foreground work gets state updates and 30-second heartbeats before the tool returns', async ($, on) => {
+  const state = backend(on);
+  state.delay = 40000;
+  state.result = { result: { stdout: 'Canonical report', stderr: '', interrupted: false } };
+  let returned = false;
+  const running = run($).then(result => { returned = true; return result; });
+  await state.clock.settle();
+  expect(state.notices.length).toBe(1);
+  await state.clock.advance(25000);
+  expect(state.notices.length).toBe(1);
+  await state.clock.advance(5000);
+  expect(state.notices.length).toBe(2);
+  expect(returned).toBe(false);
+  state.snapshot = { ...RUNNING, signature: 'assessing', message: 'Independent assessment: 1 active' };
+  await state.clock.advance(5000);
+  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
+  await state.clock.advance(5000);
+  expect(await running).toEqual(state.result);
+  const reads = state.reads.length;
+  await state.clock.advance(30000);
+  expect(state.reads.length).toBe(reads);
+});
+
+test('child calls and unrelated commands do not discover or display review progress', async ($, on) => {
+  const state = backend(on);
+  await run($, { agentId: 'child-1' });
+  await run($, { command: 'git status' });
+  expect(state.reads).toEqual([]);
+  expect(state.notices).toEqual([]);
+  expect(state.calls.length).toBe(2);
+  state.manifests = [];
+  await run($, { command: 'echo "review_entry.py"' });
+  expect(state.reads.length).toBe(1);
+  expect(state.notices).toEqual([]);
+});
+
+test('display opt-out stops polling without altering the native command or result', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = { enabled: false };
+  expect(await run($)).toEqual(state.result);
+  expect(state.calls[0].command).toBe(COMMAND);
+  expect(state.notices).toEqual([]);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+});
+
+test('a running review can disable automatic messages without interrupting its work', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  const notices = state.notices.length;
+  state.snapshot = { enabled: false };
+  await state.clock.advance(5000);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+  expect(state.notices.length).toBe(notices);
+  expect(state.calls.length).toBe(1);
+});
+
+test('snapshot failures are visible once, do not block work, and recover on the next read', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.failed = true;
+  await state.clock.advance(15000);
+  expect(state.notices.length).toBe(2);
+  expect(state.notices.at(-1).text).toMatch('unavailable');
+  state.failed = false;
+  await state.clock.advance(5000);
+  expect(state.notices.at(-1).text).toBe(RUNNING.message);
+  expect(state.calls.length).toBe(1);
+});
+
+test('malformed or truncated discovery never changes the native tool result', async ($, on) => {
+  const state = backend(on);
+  state.malformed = true;
+  expect(await run($)).toEqual(state.result);
+  expect(state.notices.at(-1).text).toMatch('unavailable');
+  state.malformed = false;
+  state.truncated = true;
+  expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+});
+
+test('concurrent calls for the same manifest do not duplicate or stop an existing display', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.result = { result: { stdout: '', stderr: 'Controller already running', interrupted: false }, isError: true };
+  expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
+  expect(state.notices.length).toBe(1);
+  await state.clock.advance(30000);
+  expect(state.notices.length).toBe(2);
+});
+
+test('terminal background task output stops observation even when the review log remains open', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.result = { result: { task: { status: 'failed' } } };
+  await $.tool.run({ tool: 'TaskOutput', tool_use_id: 'wait-1', task_id: 'task-1', block: true, timeout: 1000 });
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+  expect(state.calls.length).toBe(2);
+  expect(state.notices.at(-1).text).toMatch('without a closed review lifecycle');
+});
+
+test('native task notifications stop only their own root review without rendering the notification', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  const notify = (id, extra = {}) => $.prompt.submit({
+    text: `<task-notification>\n<task-id>${id}</task-id>\n<status>failed</status>\n</task-notification>`,
+    origin: { kind: 'task-notification' }, ...extra,
+  });
+  for (const [id, extra] of [
+    ['other-task', {}],
+    ['task-1', { origin: { kind: 'human' } }],
+    ['task-1', { agentId: 'child-1' }],
+  ]) {
+    const reads = state.reads.length;
+    await notify(id, extra);
+    await state.clock.advance(5000);
+    expect(state.reads.length).toBeGreaterThan(reads);
+  }
+  await notify('task-1');
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+  expect(state.notices.at(-1).text).toMatch('without a closed review lifecycle');
+});
+
+test('ending a session cancels timers, discards a late snapshot and allows a new session', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.readDelay = 1000;
+  state.snapshot = { ...RUNNING, signature: 'late', message: 'Must not reach the next session' };
+  await state.clock.advance(5000);
+  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } });
+  const notices = state.notices.length;
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.notices.length).toBe(notices);
+  expect(state.reads.length).toBe(reads);
+  state.sessionId = 'session-2';
+  state.readDelay = 0;
+  state.snapshot = { ...RUNNING };
+  await run($);
+  expect(state.notices.length).toBe(notices + 1);
+});
+
+test('a native refusal is preserved and does not leave a background display running', async ($, on) => {
+  const state = backend(on);
+  state.result = { deny: 'Native refusal' };
+  expect(await run($, { run_in_background: true })).toEqual(state.result);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+});
+
+test('session end during discovery prevents late timers for every command in the batch', async ($, on) => {
+  const state = backend(on);
+  state.manifests = [MANIFEST, '/other/reports/launches.json'];
+  state.readDelay = 1000;
+  const running = run($);
+  await state.clock.advance(1000);
+  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } });
+  await state.clock.advance(2000);
+  expect(await running).toEqual(state.result);
+  const reads = state.reads.length;
+  await state.clock.advance(60000);
+  expect(state.reads.length).toBe(reads);
+  expect(state.notices).toEqual([]);
+});

@@ -190,6 +190,11 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   Check CLI availability/flags in code; actual worker receipts establish access
   and lifecycle behavior. Unknown readiness alone is not a direct-dispatch reason.
   Keep real native invocation checks distinct from offline runner fixtures.
+  Claude's `hooks/review-progress.mjs` displays runner progress with native UI
+  logs and timers. `review_progress_ui.py` reads existing private lifecycle
+  records; neither component launches workers, rewrites tool calls, changes
+  host permissions or owns review state. Keep the `review-live-progress`
+  opt-out shared with stderr delivery and discard pending reads at session end.
 - `scripts/review_comments.py` publishes review-code findings for the
   `--post-comments` caller step in `skills/review-code/POSTING.md`. It checks
   eligibility, anchors comments to the merge-base diff, applies the sensitive

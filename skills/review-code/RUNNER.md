@@ -147,14 +147,26 @@ processes, not agents in the caller's task-tool list. Terminal process counts do
 not establish complete review coverage; incomplete results and native failures
 remain visible. `inspect` returns observed worker identities, statuses, results
 and elapsed run time without launching or changing work.
-When the host buffers shell output, use `inspect` while the command remains
-active and report that evidence to the user. Do not infer inactivity from an
-empty task-tool list or start replacement workers.
+Claude Code 2.1.332+ also shows these updates directly in its transcript through
+the plugin's native mod, including while the launch command runs in the background.
+The display reads the existing lifecycle records every five seconds and shows
+state changes plus 30-second heartbeats. It starts no model turns, changes no
+status-line settings, and does not alter the command or its result. It observes
+only root-session review commands, not a child's work or another session's runs.
+It stops when the review closes, the native command ends, the session ends, or
+automatic progress is disabled. Display failures report unavailability without
+stopping review work.
+If the native display is unavailable, or another host buffers shell output,
+use `inspect` while the same command remains active and relay a concise update
+to the user about every 30 seconds. An update hidden in a task-output file is
+not user-visible progress. Do not infer inactivity from an empty task-tool list
+or start replacement workers.
 `review-live-progress` independently disables automatic progress messages, not
 inspection, execution or canonical reporting. Progress is never appended to the
 canonical report or its stdout. An absent, closed or broken stderr suppresses
-progress output without interrupting collection or redirecting it to stdout.
-Snapshot errors report unavailability only when that diagnostic can be written.
+stderr output without interrupting collection or redirecting it to stdout.
+Claude's native display does not depend on stderr. Snapshot errors report
+unavailability through whichever display remains available.
 
 ## Resume, cancellation and reporting
 
