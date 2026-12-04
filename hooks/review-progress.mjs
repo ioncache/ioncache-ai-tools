@@ -162,9 +162,41 @@ function terminalTasks(text) {
   return tasks;
 }
 
+async function rememberLaunch($, toolUseId, taskId) {
+  try {
+    const result = await $.session.append({ message: {
+      type: 'system', name: 'ioncache-ai-tools.reviewlaunch', content: [],
+      data: { toolUseId, taskId },
+    } });
+    if (result.deny || result.message?.name !== 'ioncache-ai-tools.reviewlaunch'
+        || result.message.data?.toolUseId !== toolUseId || result.message.data?.taskId !== taskId) {
+      throw new Error(UNAVAILABLE);
+    }
+  } catch {
+    notice($, 'Review delivery confirmation is unavailable for later task collection; native work and command output are unchanged.');
+  }
+}
+
+async function associatedTasks($, tasks) {
+  const unresolved = tasks.filter(task => task.id && !task.toolUseId);
+  if (!unresolved.length) return tasks;
+  const linked = [...tasks];
+  try {
+    const launches = await $.session.messages({ name: 'ioncache-ai-tools.reviewlaunch' });
+    for (const { data } of launches) {
+      if (typeof data?.toolUseId === 'string' && data.toolUseId
+          && unresolved.some(task => task.id === data.taskId)) {
+        linked.push({ id: data.taskId, toolUseId: data.toolUseId });
+      }
+    }
+  } catch {}
+  return linked;
+}
+
 async function withDeliveryContext($, value, tasks) {
   if (!tasks.length) return value;
   try {
+    tasks = await associatedTasks($, tasks);
     const rows = await $.session.messages({ name: 'ioncache-ai-tools.reviewreport' });
     const reports = new Map();
     for (const { data, text } of rows) {
@@ -184,8 +216,10 @@ async function withDeliveryContext($, value, tasks) {
       .filter(report => report.matches && report.parts.size === report.data.parts)
       .map(({ data }) => `The canonical review report is already displayed in full to the user, `
         + `including any requested run details: ${JSON.stringify({ report: data.report, identity: data.identity })}. `
+        + `This confirmation applies only to the named report. `
         + `Do not reproduce or summarize it again, or read task output solely to redisplay it. `
-        + `A brief completion notice is sufficient. This confirms delivery, not review success; `
+        + `Other reports from the command still require their normal full-text fallback unless separately confirmed as delivered. `
+        + `This confirms delivery, not review success; `
         + `preserve any errors and continue other authorized work. Explicit user requests to revisit the report still apply.`);
     return context.length ? { ...value, context: [...(value.context ?? []), ...context] } : value;
   } catch {
@@ -221,6 +255,9 @@ export function register(on) {
       const taskId = result.result?.backgroundTaskId;
       if (!result.deny && !result.isError && (taskId || event.run_in_background)) {
         for (const watch of watches) watch.taskId = taskId;
+        if (session.active && taskId && event.tool_use_id && watches.some(watch => watch.reportPart)) {
+          await rememberLaunch($, event.tool_use_id, taskId);
+        }
       } else {
         await finish($, watches);
       }

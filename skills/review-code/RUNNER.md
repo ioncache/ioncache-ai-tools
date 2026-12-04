@@ -219,8 +219,11 @@ than truncation; progress logging is not the final-report display.
 Do not repeat an already displayed report or replace it with a summary.
 After every part is present in the native transcript, the matching command result
 or background completion notification carries model-visible confirmation of delivery.
-Respond briefly to that confirmation instead of reading the output merely to
-print it again. This confirms delivery only, not a successful review outcome;
+Apply each confirmation only to its named report, retaining full-text fallback
+for other reports in the same command that have not been confirmed. A report
+displayed before its background task ID arrives retains that association in
+the native transcript so later task collection can identify it without replay.
+This confirms delivery only, not a successful review outcome;
 preserve errors and continue any other authorized work. Missing or partial
 delivery never supplies that confirmation.
 `review-canonical-output` controls this delivery independently of live progress.

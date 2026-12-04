@@ -10,7 +10,8 @@ const RUNNING = {
 function backend(on) {
   const clock = mock.clock(on);
   const state = {
-    clock, notices: [], reports: [], appendCalls: [], reads: [], calls: [], delay: 0, refuseReport: false,
+    clock, notices: [], reports: [], rows: [], appendCalls: [], reads: [], calls: [], delay: 0,
+    refuseReport: false, refuseLink: false, linkReadFailure: false,
     reportLimit: Infinity, namedReports: true,
     snapshot: { ...RUNNING }, snapshots: {}, failed: false, readDelay: 0, malformed: false, truncated: false,
     manifests: [MANIFEST], sessionId: 'session-1',
@@ -35,14 +36,24 @@ function backend(on) {
   });
   on('session.messages', ($, e) => {
     if (!state.namedReports) throw new Error('Named transcript rows are unsupported');
-    const rows = state.reports.map(row => ({ text: row.content[0].text, data: row.data }));
+    if (state.linkReadFailure && e.name === 'ioncache-ai-tools.reviewlaunch') {
+      throw new Error('Task association unavailable');
+    }
+    const rows = state.rows.filter(row => row.sessionId === state.sessionId && row.message.name === e.name)
+      .map(({ message }) => ({ text: message.content.map(block => block.text).join(''), data: message.data }));
     return { value: e.last ? rows.slice(-e.last) : rows };
   });
   on('session.append', async ($, e, next) => {
-    state.appendCalls.push(e);
-    if (state.refuseReport || state.reports.length >= state.reportLimit) return { deny: 'Display unavailable' };
+    const report = e.message.name === 'ioncache-ai-tools.reviewreport';
+    if (report) state.appendCalls.push(e);
+    if (report ? state.refuseReport || state.reports.length >= state.reportLimit : state.refuseLink) {
+      return { deny: 'Display unavailable' };
+    }
     const result = await next(e);
-    if (!result.deny) state.reports.push(result.message);
+    if (!result.deny) {
+      state.rows.push({ sessionId: state.sessionId, message: result.message });
+      if (report) state.reports.push(result.message);
+    }
     return result;
   });
   on('tool.run', async ($, e) => {
@@ -59,6 +70,100 @@ function backend(on) {
 function run($, extra = {}) {
   return $.tool.run({ tool: 'Bash', tool_use_id: 'launch-1', command: COMMAND, ...extra });
 }
+
+for (const background of [false, true]) {
+  for (const missing of [false, true]) {
+    test(`${background ? 'background' : 'foreground'} confirmation keeps fallback for a ${missing ? 'missing' : 'partial'} second report`, async ($, on) => {
+      const state = backend(on);
+      const other = '/other/reports/launches.json';
+      state.manifests = [MANIFEST, other];
+      const extra = { command: `${COMMAND} && python3 -B "/plugin/scripts/review_runner.py" run "${other}"` };
+      if (background) await run($, extra);
+      else state.result = { result: { stdout: 'Both canonical reports', stderr: '', interrupted: false } };
+      state.snapshot = {
+        ...RUNNING, done: true, report_enabled: true,
+        report: { identity: 'first-report', path: '/private/report.md', text: '# Complete first report\n' },
+      };
+      state.snapshots[other] = {
+        ...RUNNING, done: true, report_enabled: true,
+        report: missing ? null : {
+          identity: 'second-report', path: '/other/report.md', text: 'Second report evidence.\n\n'.repeat(4000),
+        },
+      };
+      state.reportLimit = 2;
+      let result;
+      if (background) {
+        await state.clock.advance(5000);
+        state.result = { result: { task: { status: 'completed' } } };
+        result = await $.tool.run({
+          tool: 'TaskOutput', task_id: 'task-1', tool_use_id: 'wait-1', block: true, timeout: 1000,
+        });
+      } else result = await run($, extra);
+      expect(result.result).toEqual(state.result.result);
+      expect(state.reports.length).toBe(missing ? 1 : 2);
+      const contexts = [result.context];
+      if (background) contexts.push((await $.prompt.submit({
+        text: '<task-notification>\n<task-id>task-1</task-id>\n<status>completed</status>\n</task-notification>',
+        origin: { kind: 'task-notification' },
+      })).context);
+      for (const context of contexts) {
+        const text = context.join('\n');
+        expect(text).toMatch('/private/report.md');
+        expect(text).not.toMatch('/other/report.md');
+        expect(text).not.toMatch('A brief completion notice is sufficient');
+        expect(text).toMatch('only to the named report');
+        expect(text).toMatch('Other reports from the command');
+        expect(text).toMatch('full-text fallback');
+      }
+    });
+  }
+}
+
+test('an already completed background report stays associated with its task after collection and resume', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'early-report', path: '/private/report.md', text: '# Completed before registration\n' },
+  };
+  const launched = await run($);
+  expect(launched.context.join('\n')).toMatch('already displayed in full');
+  state.result = { result: { task: { status: 'completed' } }, context: ['Host context'] };
+  const collect = extra => $.tool.run({
+    tool: 'TaskOutput', task_id: 'task-1', tool_use_id: 'wait-1', block: true, timeout: 1000, ...extra,
+  });
+  for (const resume of [false, true]) {
+    if (resume) await $.session.end({
+      sessionId: state.sessionId, reason: 'other', resume: { id: state.sessionId },
+    });
+    const collected = await collect({});
+    expect(collected.result).toEqual(state.result.result);
+    expect(collected.context[0]).toBe('Host context');
+    expect(collected.context.join('\n')).toMatch('already displayed in full');
+  }
+  expect(await collect({ agentId: 'child-1' })).toEqual(state.result);
+  expect(await collect({ task_id: 'unrelated-task' })).toEqual(state.result);
+  state.sessionId = 'another-session';
+  expect(await collect({})).toEqual(state.result);
+  expect(state.reports.length).toBe(1);
+});
+
+test('a refused task association preserves the displayed report and native output', async ($, on) => {
+  const state = backend(on);
+  state.refuseLink = true;
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'early-report', path: '/private/report.md', text: '# Complete report\n' },
+  };
+  const launched = await run($);
+  expect(launched.result).toEqual(state.result.result);
+  expect(launched.context.join('\n')).toMatch('already displayed in full');
+  expect(state.notices.at(-1).text).toMatch('confirmation is unavailable for later task collection');
+  state.result = { result: { task: { status: 'completed' } } };
+  expect(await $.tool.run({
+    tool: 'TaskOutput', task_id: 'task-1', tool_use_id: 'wait-1', block: true, timeout: 1000,
+  })).toEqual(state.result);
+  expect(state.reports.map(row => row.content[0].text).join('')).toBe(state.snapshot.report.text);
+});
 
 test('a completed background report gives the model a receipt without repeating the report', async ($, on) => {
   const state = backend(on);
@@ -85,6 +190,7 @@ test('a completed background report gives the model a receipt without repeating 
   expect(delivered.context.join('\n')).toMatch('already displayed in full');
   expect(delivered.context.join('\n')).toMatch('/private/report.md');
   expect(delivered.context.join('\n')).not.toMatch('Complete findings.');
+  state.linkReadFailure = true;
   state.result = { result: { task: { status: 'completed' } }, context: ['Existing tool context'] };
   const collected = await $.tool.run({
     tool: 'TaskOutput', tool_use_id: 'wait-1', task_id: 'task-1', block: true, timeout: 1000,
@@ -93,7 +199,7 @@ test('a completed background report gives the model a receipt without repeating 
   expect(collected.context[0]).toBe('Existing tool context');
   expect(collected.context.join('\n')).toMatch('already displayed in full');
   expect(state.reports.length).toBe(1);
-  await $.session.end({ sessionId: state.sessionId, reason: 'clear' });
+  await $.session.end({ sessionId: state.sessionId, reason: 'other', resume: { id: state.sessionId } });
   const resumed = await $.prompt.submit(notification);
   expect(resumed.context.join('\n')).toMatch('already displayed in full');
   state.namedReports = false;
@@ -268,6 +374,7 @@ test('the canonical-output opt-out leaves live progress running without displayi
   await state.clock.advance(30000);
   expect(state.notices.length).toBe(1);
   expect(state.reports).toEqual([]);
+  expect(state.rows).toEqual([]);
 });
 
 test('background review updates reach the transcript without another model turn or tool call', async ($, on) => {
@@ -331,6 +438,7 @@ test('display opt-out stops polling without altering the native command or resul
   expect(await run($)).toEqual(state.result);
   expect(state.calls[0].command).toBe(COMMAND);
   expect(state.notices).toEqual([]);
+  expect(state.rows).toEqual([]);
   const reads = state.reads.length;
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);

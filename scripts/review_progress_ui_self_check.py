@@ -160,11 +160,17 @@ def test_bridge_cli_treats_command_as_data_and_rejects_oversized_input(review, m
 
 
 @pytest.mark.process
-@pytest.mark.parametrize("details", [False, True])
+@pytest.mark.parametrize(("details", "state_directory"), [
+    (False, None), (True, None), (True, 'r\u00e9sum\u00e9 "quoted" \\space'),
+])
 def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(
-        review, source, native, monkeypatch, capsys, tmp_path, details):
+        review, source, native, monkeypatch, capsys, tmp_path, details, state_directory):
     if details:
+        if state_directory:
+            monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / state_directory))
         review = Fixture(source, ["--run-details"])
+        if state_directory:
+            assert review.private.is_relative_to(tmp_path / state_directory)
         install_launch(monkeypatch, review)
         assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
         capsys.readouterr()
@@ -202,6 +208,13 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(
     (plugin / "hooks/register.mjs").write_text("""
 import { register as registerDisplay } from './review-progress.mjs';
 export function register(on) {
+  let launchReads = 0;
+  on('session.messages', { name: 'ioncache-ai-tools.reviewlaunch' }, ($, event, next) => {
+    launchReads++;
+    return next(event);
+  });
+  on('prompt.submit', { origin: { kind: 'task-notification' } }, ($, event, next) =>
+    next({ ...event, text: event.text.replace(new RegExp('<tool-use-id>[^<]*</tool-use-id>', 'g'), '') }));
   registerDisplay(on);
   on('command.run', { command: 'ioncache-ai-tools:progress' }, async ($) => {
     try {
@@ -211,15 +224,18 @@ export function register(on) {
       if (updated.exitCode !== 0) throw new Error(updated.stderr);
       await $.clock.sleep(FIXTURE_WAIT);
       const reports = await $.session.messages({ name: 'ioncache-ai-tools.reviewreport' });
+      const launches = await $.session.messages({ name: 'ioncache-ai-tools.reviewlaunch' });
       const wire = await $.session.messages({ as: 'api' });
-      await $.fs.write(FIXTURE_CAPTURE, JSON.stringify({ reports, wire }));
+      await $.fs.write(FIXTURE_CAPTURE, JSON.stringify({ reports, launches, taskId: launched.result.backgroundTaskId, wire }));
     } finally {
       await $.fs.write(FIXTURE_RELEASE, 'done');
     }
     return { text: 'PROBE_DONE', isTextDisplayOnly: true };
   }).catch(($, event, next) => ({ text: 'PROBE_FAILED ' + JSON.stringify(next.error), isTextDisplayOnly: true }));
   on('turn.step', async function* ($, event) {
-    await $.fs.write(FIXTURE_COMPLETION, JSON.stringify(await $.session.messages({ as: 'api' })));
+    await $.fs.write(FIXTURE_COMPLETION, JSON.stringify({
+      wire: await $.session.messages({ as: 'api' }), launchReads,
+    }));
     yield { kind: 'text', index: 0, text: 'OFFLINE_NOTIFICATION' };
     return {
       turnId: event.turnId, index: event.index, answer: 'OFFLINE_NOTIFICATION',
@@ -267,14 +283,24 @@ export function register(on) {
         rows = captured["reports"]
         expected = (review.private / "runner/report.md").read_text()
         assert "".join(row["text"] for row in rows) == expected, rows
+        assert all(not row["data"].get("taskId") for row in rows)
+        assert len(captured["launches"]) == 1
+        launch = captured["launches"][0]
+        assert launch["text"] == ""
+        assert launch["data"]["taskId"] == captured["taskId"]
+        assert all(row["data"]["toolUseId"] == launch["data"]["toolUseId"] for row in rows)
         assert "### Agents" in expected and "### Timeline" in expected and "### Recorded waits" in expected
         assert len(expected) > 2000
         wire_text = "\n".join(block["text"] for message in captured["wire"]
                               for block in message["content"] if block.get("type") == "text")
         assert "### Agents" not in wire_text
-        completion_text = json.dumps(json.loads(completion.read_text()))
+        completed = json.loads(completion.read_text())
+        assert completed["launchReads"] >= 2
+        completion_text = "\n".join(block["text"] for message in completed["wire"]
+                                    for block in message["content"] if block.get("type") == "text")
         assert "already displayed in full" in completion_text
-        assert str(review.private / "runner/report.md") in completion_text
+        receipt, _ = json.JSONDecoder().raw_decode(completion_text[completion_text.index('{"report":'):])
+        assert receipt["report"] == str(review.private / "runner/report.md")
         assert "### Agents" not in completion_text
     else:
         assert any("0 active, 0/2 terminal, 2 queued" in text for text in messages), result.stdout

@@ -156,6 +156,61 @@ class ReviewTimingTests(unittest.TestCase):
         stages = review_run.timing_stages(state, agents)
         self.assertEqual(stages, [stage])
 
+    def collision_document(self, kind):
+        document = self.document()
+        def stamp(seconds):
+            return {"at": f"2026-11-28T12:00:{seconds:02d}Z", "source": "Collision fixture", "kind": kind}
+        document["started"] = stamp(0)
+        document["agents"] = [
+            {"id": key, "role": role, "started": stamp(start), "finished": stamp(end)}
+            for key, role, start, end in (
+                ("reviewer", "category-reviewer", 2, 12),
+                ("setup", "report-adjudicator", 13, 23),
+                ("merge", "merge-adjudicator", 24, 28),
+            )
+        ]
+        state = {"stages": {}, "started": document["started"], "posting_requested": False,
+                 "posting": {"data": {"outcome": "skipped"}}}
+        return document, state
+
+    def test_worker_named_setup_cannot_invalidate_other_phase_timings(self):
+        for kind in ("native", "observation"):
+            with self.subTest(kind=kind):
+                document, state = self.collision_document(kind)
+                document["stages"] = review_run.timing_stages(state, document["agents"])
+                report = timing.project(document, finalization_verified=True)
+                for phase, seconds in (("setup", 2), ("adjudication", 10), ("final_merge", 4)):
+                    self.assertEqual(report["summary"][phase]["seconds"], seconds)
+                self.assertEqual(report["summary"]["posting"]["status"], "skipped")
+
+    def test_generated_stage_ids_leave_colliding_explicit_stages_unchanged(self):
+        for kind in ("native", "observation"):
+            document, state = self.collision_document(kind)
+            document["agents"][1]["id"] = "judge"
+            generated = review_run.timing_stages(state, document["agents"])
+            for stage in generated:
+                with self.subTest(kind=kind, stage=stage["name"]):
+                    owner = "posting" if stage["name"] != "posting" else "adjudication"
+                    agents = [row for row in document["agents"]
+                              if stage["name"] != "posting" or row["role"] != "report-adjudicator"]
+                    retained = {stage["id"] + suffix: {
+                        "id": stage["id"] + suffix, "name": owner, "status": "complete",
+                        "started": document["agents"][1]["started"], "finished": document["agents"][1]["finished"],
+                    } for suffix in ("", "-2")}
+                    state["stages"] = retained
+                    state["posting_requested"] = owner == "posting"
+                    before = json.dumps(state, sort_keys=True)
+                    stages = review_run.timing_stages(state, agents)
+                    self.assertEqual(json.dumps(state, sort_keys=True), before)
+                    self.assertEqual(stages, review_run.timing_stages(state, agents))
+                    self.assertEqual(len({row["id"] for row in stages}), len(stages))
+                    self.assertTrue(all(row in stages for row in retained.values()))
+                    report = timing.project({**document, "agents": agents, "stages": stages},
+                                            finalization_verified=True)
+                    self.assertEqual(report["summary"][owner]["seconds"], 10)
+                    self.assertEqual(report["summary"]["setup"]["seconds"], 2)
+                    self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

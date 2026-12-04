@@ -136,7 +136,7 @@ class RunFixture(unittest.TestCase):
 class ReviewRunTests(RunFixture):
     def test_finalized_run_recovers_phase_timings_from_registration_and_terminal_observations(self):
         for key, role in (("correctness", "category-reviewer"), ("security", "category-reviewer"),
-                          ("judge", "report-adjudicator"), ("merge", "merge-adjudicator")):
+                          ("setup", "report-adjudicator"), ("merge", "merge-adjudicator")):
             self.reserve(key, role=role)
             assignment = key + "-initial" if role == "category-reviewer" else key
             self.register(assignment)
@@ -149,7 +149,7 @@ class ReviewRunTests(RunFixture):
         self.assertTrue(report["finalization_verified"])
         self.assertEqual(report["run_outcome"], "complete")
         for name in ("setup", "adjudication", "final_merge"):
-            self.assertIsNotNone(report["summary"][name]["seconds"])
+            assert report["summary"][name]["seconds"] is not None, name
             self.assertTrue(report["summary"][name]["observed"])
         self.assertIn("Posting: not run", review_timing.render(report))
 
