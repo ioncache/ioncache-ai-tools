@@ -3,10 +3,12 @@
 import io
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
 import review_assignments
+import review_assembly
 import review_compare
 import review_dispatch
 import review_dispatch_self_check
@@ -31,7 +33,7 @@ def native(monkeypatch):
 
 
 def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False, model="fixture-model",
-                   coverage_gap=False):
+                   coverage_gap=False, partial=False):
     launches = []
 
     def launch(runner, action, configuration):
@@ -46,7 +48,10 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
                 "summary": "Invalid values pass through.", "locations": ["app.txt:1"], "basis": "inferred",
                 "introduced": True, "sensitive": False, "next_step": "Reject invalid values.",
                 "done_when": "Exercise invalid inputs.", "effort": "quick", "public": None}
-            value = review.report(action["assignment"], candidate=candidate)
+            value = review.report(action["assignment"], candidate=candidate,
+                                  partial=partial and action["assignment"] == "security-initial")
+            if value["outcome"] == "partial":
+                value["limitations"] = ["Native helper denied; source inspection retained"]
         elif action["role"] == "report-adjudicator":
             packet = review_setup.read(action["packet"])
             attempt_id = packet["assessment_binding"]["attempt"]
@@ -624,6 +629,88 @@ def test_failure_finishes_incomplete_and_preserves_original_reports(source, nati
     assert "Outcome: systemic" in capsys.readouterr().out
     assert len(launches) == 2
     assert all(Path(row["result_file"]).exists() for row in review.manifest["launches"])
+
+
+@pytest.mark.parametrize("partial_enabled", [True, False])
+def test_partial_category_keeps_settled_findings_without_claiming_complete_coverage(
+        source, native, monkeypatch, capsys, partial_enabled):
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults", lambda: {
+        **defaults(), "review-partial-consolidation": partial_enabled})
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, partial=True, claims=True)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    output = capsys.readouterr().out
+    assert "Outcome: incomplete" in output
+    report = review_setup.read(review.private / "runner/report.json")
+    assert len(launches) == (5 if partial_enabled else 4)
+    handback = report["handback"]
+    if partial_enabled:
+        assert handback["assessments"], report
+        assert "Invalid values pass through." in output
+        assert handback["outcome"] == "incomplete"
+        assert handback["merge"]["outcome"] == "incomplete"
+        assert "Native helper denied; source inspection retained" in output
+        assert not review_setup.read(report["artifacts"]["checks"])["structurally_complete"]
+        with pytest.raises(ValueError, match="Incomplete"):
+            review_assembly.post_input(handback, {})
+    else:
+        assert "No consolidated findings" in output
+    original = review_setup.read(review.jobs["security-initial"]["result_file"])
+    assert original["outcome"] == "partial"
+    assert original["limitations"] == ["Native helper denied; source inspection retained"]
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("partial", [False, True])
+def test_real_controller_processes_repair_malformed_assessments_and_merge_without_models(
+        source, native, tmp_path, capsys, partial):
+    review = Fixture(source)
+    executable = tmp_path / "claude"
+    fixture = Path(review_process.__file__).parent / "fixtures/claude_review_stream.py"
+    executable.write_text("#!" + sys.executable + "\n" + fixture.read_text())
+    executable.chmod(0o700)
+    native["executable"] = str(executable)
+    reports = {
+        row["assignment"]: review.report(
+            row["assignment"], candidate={"key": row["assignment"], "origin": "specialist"},
+            partial=partial and row["assignment"] == "security-initial")
+        for row in review.manifest["launches"]
+    }
+    executable.with_suffix(".json").write_text(json.dumps({
+        "reports": reports, "judgment": decision({"key": "fixture"})["judgment"]}))
+    expected = "incomplete" if partial else "complete"
+    assert review_runner.main(["run", review.path, "--host", "claude", "--concurrency", "2"]) == int(partial)
+    assert f"Outcome: {expected}" in capsys.readouterr().out
+    private = review.private / "runner"
+    report = review_setup.read(private / "report.json")
+    assert report["outcome"] == expected
+    assert len(report["handback"]["assessments"]) == 2
+    assert report["handback"]["merge"]["outcome"] == expected
+    jobs = sorted(private.glob("job-*"))
+    assert len(jobs) == 5
+    originals = {}
+    for directory in jobs:
+        job = review_setup.read(directory / "job.json")
+        receipt = review_setup.read(directory / "receipt.json")
+        assert receipt["worker"] == job["session"]
+        assert receipt["status"] == "completed" and receipt["shutdown_confirmed"]
+        submissions = [review_setup.read(path) for path in sorted(directory.glob("submission-*.json"))]
+        statuses = [row["status"] for row in submissions]
+        if job["role"] == "category-reviewer":
+            assert statuses == ["valid"]
+        else:
+            assert statuses == ["invalid", "valid"]
+            error = ("Missing assessed coverage" if job["role"] == "report-adjudicator"
+                     else "Decision needs record and reason")
+            assert error in submissions[0]["error"]
+            originals[Path(submissions[0]["original"])] = Path(submissions[0]["original"]).read_bytes()
+        assert not review_process.active(directory)
+    assert len(originals) == 3
+    assert review_runner.main(["run", review.path]) == int(partial)
+    capsys.readouterr()
+    assert sorted(private.glob("job-*")) == jobs
+    assert all(path.read_bytes() == content for path, content in originals.items())
 
 
 def test_initial_report_rejection_keeps_run_open_and_resumes_without_rediscovery(

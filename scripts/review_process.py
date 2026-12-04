@@ -69,13 +69,17 @@ def command(job):
     executable = job["profile"]["executable"]
     choice = job["selection"]
     if host == "claude":
+        permission_mode = job.get("permission_mode", "dontAsk")
+        records.require(permission_mode in ("auto", "dontAsk"), "Unsupported Claude worker permission mode")
         args = [executable, "--output-format", "stream-json", "--verbose",
-                "--permission-mode", "dontAsk", "--session-id", job["session"],
+                "--permission-mode", permission_mode, "--session-id", job["session"],
                 "--add-dir", job["private"], "--strict-mcp-config",
                 "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
                 "--disallowedTools", f"Agent,Task,Edit(/{job['root']}/**)"]
-        for rule in [f"Edit(/{job['private']}/**)", "WebFetch",
-                     *claude_helper_rules(job.get("helpers", {}))]:
+        rules = [f"Edit(/{job['private']}/**)"]
+        if permission_mode == "dontAsk":
+            rules += ["WebFetch", *claude_helper_rules(job.get("helpers", {}))]
+        for rule in rules:
             args += ["--allowedTools", rule]
         for rule in job["profile"]["allow_tools"]:
             args += ["--allowedTools", rule]
@@ -405,22 +409,41 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
     correction = {}
     frozen = runtime.plan["request"].get("review_options", {}).get("configuration", {})
     current = getattr(runtime, "config", frozen)
-    if native_profile["host"] == "claude" and launch["role"] == "category-reviewer" and all(
+    permissions = {}
+    if native_profile["host"] == "claude":
+        permissions["permission_mode"] = ("auto" if all(
+            config.get("claude_auto_permissions_enabled", False) for config in (frozen, current)) else "dontAsk")
+        prompt += (
+            "\nNative permission mode: " + permissions["permission_mode"] + ". "
+            "Native deny rules remain in force. A denied command is not evidence that all Bash is "
+            "unavailable; inspect its reason and use an allowed alternative within this assignment. "
+            "Never bypass a denial, change permissions or edit the reviewed source.")
+    if native_profile["host"] == "claude" and launch["role"] in (
+            "category-reviewer", "report-adjudicator", "merge-adjudicator") and all(
             config.get("native_report_correction_enabled", False) for config in (frozen, current)):
         packet = review_setup.read(launch["packet"])
         records.verify_identity(packet)
-        prompt += ("\nReport identity fields (copy these literal values, not research.run_id): " +
-                   json.dumps(review_correction.report_binding(packet)))
+        if launch["role"] == "category-reviewer":
+            prompt += ("\nReport identity fields (copy these literal values, not research.run_id): " +
+                       json.dumps(review_correction.report_binding(packet)))
         correction = {"report_correction": {
             "packet": launch["packet"], "packet_identity": packet["identity"], "limit": 2,
             "json_recovery": current.get("report_json_recovery_enabled", False)}}
+        if launch["role"] == "report-adjudicator":
+            correction["report_correction"]["attempt"] = str(
+                runtime.path("attempt", packet["assessment_binding"]["attempt"]))
+        if launch["role"] == "merge-adjudicator":
+            merge_input = review_setup.read(packet["inputs"][0])
+            records.verify_identity(merge_input)
+            correction["report_correction"].update(
+                merge_input=packet["inputs"][0], input_identity=merge_input["identity"])
     job = records.seal({
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},
         "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
         "session": str(uuid4()), "profile": native_profile, "root": runtime.plan["request"]["root"],
         "private": str(runtime.private), "selection": runtime.manifest["selection"]["roles"][role],
         "plugin_root": str(Path(__file__).resolve().parents[1]),
-        "directory": str(directory), **correction,
+        "directory": str(directory), **permissions, **correction,
     })
     review_setup.retain(target, job)
     return job

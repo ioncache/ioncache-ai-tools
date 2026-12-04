@@ -110,6 +110,36 @@ and resumed work through the relevant adapters, including failure and lifecycle
 cases. When changing a fixture or bridge, deliberately break the behavior it
 claims to cover and confirm the relevant test fails.
 
+#### Review-runner coverage and manual verification
+
+The automated suite must not invoke AI models or consume tokens. Controller
+tests use simulated native outcomes; process-tier tests also run the real
+Python supervisor against isolated fake Claude executables. The streaming
+fixture replays malformed assessment coverage and merge-decision fields through
+correction, collection and canonical report generation. Both complete and
+partial outcomes retain the original drafts, and resume must not launch another
+worker. These are protocol and recovery checks, not evidence that a model can
+follow the skill.
+
+Changes to native review execution also need a separate manual PR check using
+real Claude. This consumes tokens and is not part of pytest, npm tests or CI:
+
+1. Prepare a small disposable Git repository and normal review manifest with
+   the changed checkout's `review_setup.py`, using the setup contract in
+   [../skills/review-code/SETUP.md](../skills/review-code/SETUP.md).
+2. Execute the actual `review_runner.py run MANIFEST --host claude`, not just
+   `review_process.py` or the helper-access probe. Use configured model defaults,
+   no publication, and retain the source snapshot.
+3. Inspect the canonical report, terminal receipts and permission observations.
+   Confirm category collection, independent adjudication and final assembly
+   completed, source bytes stayed unchanged, and every owned process stopped.
+   Preserve any malformed outputs for offline regression fixtures.
+
+Record the exact manual scope and outcome in PR verification evidence. A small
+fixture does not establish every category or project works. Passing offline
+tests or an isolated worker probe is not a substitute for this full-run check,
+and a failed live run is not successful verification.
+
 #### Intake instruction scenarios
 
 `scripts/fixtures/development_intake.json` contains semantic examples for the

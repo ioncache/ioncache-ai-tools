@@ -167,8 +167,44 @@ def test_claude_approves_packet_helper_commands_without_approving_arbitrary_pyth
     assert "--dangerously-skip-permissions" not in command
 
 
+@pytest.mark.parametrize("disabled", [None, "current", "frozen"])
+def test_claude_auto_mode_does_not_require_a_shell_allowlist(source, tmp_path, disabled):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    if disabled == "current":
+        runtime.config["claude_auto_permissions_enabled"] = False
+    if disabled == "frozen":
+        runtime.plan["request"]["review_options"]["configuration"]["claude_auto_permissions_enabled"] = False
+    profile = {"host": "claude", "executable": "/offline/claude", "version": "fixture", "allow_tools": []}
+    job = review_process.prepare(tmp_path / "job", review.manifest["launches"][0], runtime, profile)
+    command = review_process.command(job)
+    assert command[command.index("--permission-mode") + 1] == ("dontAsk" if disabled else "auto")
+    rules = [command[index + 1] for index, value in enumerate(command) if value == "--allowedTools"]
+    assert any(rule.startswith("Bash(") for rule in rules) is bool(disabled)
+    assert "Bash" not in rules and "Bash(*)" not in rules
+    assert "--dangerously-skip-permissions" not in command
+    assert f"Edit(/{job['root']}/**)" in command[command.index("--disallowedTools") + 1]
+    assert f"Edit(/{job['directory']}/**)" in command
+    assert f"Edit(/{job['plugin_root']}/**)" in command
+
+
 @pytest.mark.process
-@pytest.mark.parametrize("mode", ["correct", "claim", "partial", "exhaust", "disabled",
+def test_isolated_python_helpers_execute_real_packet_operations(source):
+    review = Fixture(source)
+    action = review.manifest["launches"][0]
+    review.write(action["assignment"], review.report(action["assignment"]))
+    for name, arguments in (
+            ("review_work", ["status", action["packet"]]),
+            ("review_assignments", ["check-result", action["packet"], action["result_file"]])):
+        helper = Path(review_process.__file__).with_name(name + ".py")
+        result = subprocess.run([sys.executable, "-I", str(helper), *arguments],
+                                cwd=source, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        assert isinstance(json.loads(result.stdout), dict)
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("mode", ["correct", "claim", "partial", "assessment", "merge", "exhaust", "disabled",
                                  "frozen-disabled", "unavailable", "error"])
 def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
         source, tmp_path, monkeypatch, mode):
@@ -180,6 +216,25 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
         valid["outcome"] = "partial"
         valid["limitations"] = ["Source evidence unavailable in this fixture"]
     invalid = {**valid, "run_id": "incorrect-phase-id"}
+    if mode == "assessment":
+        action = review.finish_review(action["assignment"])
+        runtime = review_dispatch.Dispatch(review.path)
+        valid = {"coverage": "complete", "evidence": ["Retained assessment"], "decisions": []}
+        invalid = {**valid, "coverage": {"status": "complete", "coverage": [], "notes": []}}
+    if mode == "merge":
+        for key in ("security-initial", "correctness-initial"):
+            judge = review.finish_review(key, candidate={"key": key, "origin": "specialist"})
+            completed = review.finish_assessment(judge, assessments=[{"key": key}])
+        action = next(row for row in completed["actions"] if row.get("role") == "merge-adjudicator")
+        runtime = review_dispatch.Dispatch(review.path)
+        merge_input = review_setup.read(completed["merge_input"])
+        valid = {
+            "schema": 1, "input_identity": merge_input["identity"], "worker": None,
+            "outcome": "complete", "summary": "Retained merge decisions", "evidence": ["Fixture evidence"],
+            "decisions": [{"record": row["ref"], "reason": "Retained judgment"}
+                          for row in merge_input["records"]],
+        }
+        invalid = {**valid, "decisions": [{**row, "reason_code": "duplicate"} for row in valid["decisions"]]}
     if mode == "claim":
         valid["coverage"].update(
             rejected_hypotheses=[{"key": "existing-claim", "reason": "Fixture disproves the hypothesis"}],
@@ -199,7 +254,7 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
         "inputs = sys.stdin if '--input-format' in sys.argv else ['{}']\n"
         "for index, line in enumerate(inputs):\n"
         "    message = json.loads(line)\n"
-        "    output.write_text(json.dumps(valid if mode in ('correct', 'claim', 'partial') and index else invalid))\n"
+        "    output.write_text(json.dumps(valid if mode in ('correct', 'claim', 'partial', 'assessment', 'merge') and index else invalid))\n"
         "    print(json.dumps({'type':'result','session_id':session,'uuid':str(index),\n"
         "     'user_message_uuid':message.get('uuid'), 'num_turns':1,\n"
         "     'subtype':'error_during_execution' if mode == 'error' else 'success',\n"
@@ -219,11 +274,13 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
     assert receipt["worker"] == job["session"]
     assert receipt["status"] == ("failed" if mode == "error" else "completed")
     inputs = sorted(directory.glob("input-*.json"))
-    assert len(inputs) == {"correct": 2, "claim": 2, "partial": 2, "exhaust": 3,
+    assert len(inputs) == {"correct": 2, "claim": 2, "partial": 2, "assessment": 2, "merge": 2, "exhaust": 3,
                            "disabled": 0, "frozen-disabled": 0, "unavailable": 1, "error": 1}[mode]
-    if mode in ("correct", "claim", "partial", "exhaust"):
+    if mode in ("correct", "claim", "partial", "assessment", "merge", "exhaust"):
         first = review_setup.read(directory / "submission-0.json")
-        assert ("invented-topic" if mode == "claim" else "identity mismatch") in first["error"]
+        expected = {"claim": "invented-topic", "assessment": "Missing assessed coverage",
+                    "merge": "Decision needs record and reason"}
+        assert expected.get(mode, "identity mismatch") in first["error"]
         assert Path(first["original"]).read_bytes() == json.dumps(invalid).encode()
         correction = review_setup.read(inputs[1])["message"]["content"]
         assert "Never restart discovery" in correction
@@ -235,7 +292,16 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
     if mode == "unavailable":
         assert review_setup.read(directory / "submission-0.json")["status"] == "unavailable"
     result = review_setup.read(Path(action["result_file"]))
-    assert result == (valid if mode in ("correct", "claim", "partial") else invalid)
+    assert result == (valid if mode in ("correct", "claim", "partial", "assessment", "merge") else invalid)
+    if mode in ("assessment", "merge"):
+        review.register(action["assignment"], worker=job["session"])
+        collected = review.terminal(action["assignment"])
+        assert not any(row["action"] == "recover-report" for row in collected["actions"])
+        if mode == "assessment":
+            assert len(review_setup.read(collected["adjudication"])["reports"]) == 1
+        else:
+            final = next(row for row in collected["actions"] if row["action"] == "finalize")
+            assert final["outcome"] == "complete"
 
 
 @pytest.mark.parametrize("initial_error", [None, "Original prompt failure"])

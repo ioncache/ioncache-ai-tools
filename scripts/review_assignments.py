@@ -11,6 +11,8 @@ import shlex
 import sys
 from uuid import uuid4
 
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 RESOURCES = Path(__file__).resolve().parent.parent / "skills" / "review-code"
 PROJECT_ID = re.compile(r"project:[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -825,12 +827,13 @@ def attempt_index(plan, records, errors, assessments):
     return indexed, workers, rounds
 
 
-def active_coverage(plan, active, indexed, errors, limitations):
+def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True):
     require(isinstance(active, dict), "Active map must be a caller-owned object")
     require(set(active) <= set(plan["required"]), "Active map contains an unrequired category")
     missing = []
     for category in plan["required"]:
         files, complete = set(), bool(active.get(category))
+        partial = False
         if not complete:
             errors.append(f"No active report for {category}; recover retained output before "
                           "considering new review work")
@@ -854,11 +857,15 @@ def active_coverage(plan, active, indexed, errors, limitations):
                 continue
             if result["outcome"] != "complete" and assessment is None and not attempt["packet"].get(
                     "coverage_recovery"):
-                errors.append(f"Active attempt {key}: reported {result['outcome']} work; "
-                              "inspect the preserved coverage and limitations")
-                limitations.extend(result["limitations"])
-                complete = False
-                continue
+                message = (f"Active attempt {key}: reported {result['outcome']} work; "
+                           "inspect the preserved coverage and limitations")
+                if require_complete or result["outcome"] != "partial":
+                    errors.append(message)
+                    limitations.extend(result["limitations"])
+                    complete = False
+                    continue
+                partial = True
+                limitations.append(message)
             coverage = result["coverage"]
             files.update(coverage["files"])
             complete &= coverage["isolation"] != "contaminated" or assessment is not None
@@ -877,7 +884,7 @@ def active_coverage(plan, active, indexed, errors, limitations):
                 limitations.append(f"{category}: project references read as evidence, not review instructions: " +
                                    ", ".join(coverage["reference_sources"]))
             limitations.extend(result["limitations"])
-        if not complete or files != set(plan["request"]["files"]):
+        if not complete or files != set(plan["request"]["files"]) and not partial:
             missing.append(category)
             if complete:
                 errors.append(f"Active reports for {category} omit required files: "
@@ -1040,7 +1047,10 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         "merge-adjudicator": (
             "Write the supplied merge assignment's JSON judgment, not a Markdown findings report. "
             "When ASSEMBLY.md is supplied, use its input_identity-bound judgment envelope and only "
-            "necessary field changes. Otherwise return the final assessments and snapshot-bound "
+            "necessary field changes. Each decision has record and reason, with only optional changes, "
+            "duplicate_of and related. Assessment fields such as reason_code belong inside changes, "
+            "never beside record; duplicate_of alone records a duplicate. "
+            "Otherwise return the final assessments and snapshot-bound "
             "merge receipt. Never rewrite unchanged evidence or invent public finding IDs."),
     }
     if binding is not None:
@@ -1058,7 +1068,8 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
         from review_assessment import CORRECTIONS, JUDGMENTS, REASONS
 
         contracts[role] = (
-            "Write coverage (complete/incomplete), evidence (nonempty text list) and decisions, not "
+            "Write coverage (the JSON string \"complete\" or \"incomplete\", never an object), "
+            "evidence (nonempty text list) and decisions, not "
             "copied assessments. Each decision has key (original candidate key), judgment and optional "
             "changes. Include exactly one decision per result.candidates entry, not coverage.rejected_hypotheses; no candidates "
             "means decisions: []. Independently supply every judgment field: " +

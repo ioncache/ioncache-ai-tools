@@ -118,8 +118,9 @@ def progress(plan, handoff, state):
                 declared.add(worker)
             else:
                 workers.add(worker)
-    missing = records.active_coverage(plan, handoff["active"], indexed, errors, diagnostics)
     partial = records.partial_consolidation_enabled(plan["request"])
+    missing = records.active_coverage(plan, handoff["active"], indexed, errors, diagnostics,
+                                     require_complete=not partial)
     active = {key for keys in handoff["active"].values() for key in keys}
     selected = {key: attempt for key, attempt in indexed.items() if key in active}
     complete, checked_reports = {}, []
@@ -142,6 +143,10 @@ def progress(plan, handoff, state):
     incomplete = sorted(record["attempt"] for record in state["reports"]
                         if isinstance(record, dict) and record.get("attempt") in complete and
                         record.get("coverage") != "complete")
+    incomplete = sorted(set(incomplete) | {
+        key for key, attempt in selected.items()
+        if attempt["normalized_result"] is not None and attempt["normalized_result"]["outcome"] != "complete"
+        and attempt["isolation_assessment"] is None})
     resolutions = []
     if plan.get("coverage_contract", 0) == 1:
         from review_coverage import resolved

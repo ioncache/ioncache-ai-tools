@@ -63,11 +63,18 @@ write-denied plugin tree, outside the private worker-write grant. Copilot rules 
 the exact unquoted, single-quoted and double-quoted helper spellings because
 native shell permission matching distinguishes them. The plugin source is also
 readable for helper schemas, with native file-write denial retained.
-Claude rules also cover `python3 HELPER` and `python3 -B HELPER`, including quoted
-paths, as the packet examples require. They do not approve arbitrary Python
-programs or `python3 -c`. Claude pre-approves WebFetch for reference lookups;
-native deny/ask rules and domain safety checks still apply. Tool availability
-alone is not permission. Retained jobs with older private aliases also receive explicit
+New Claude runs use `--permission-mode auto`: Claude's native classifier evaluates
+commands and reference requests instead of requiring a predetermined shell allowlist.
+The parent session's mode is not inherited by these separate CLI processes.
+Native deny/ask rules, managed policy and domain safety checks still apply; auto
+mode is not permission bypass or an OS sandbox. If auto mode is unavailable,
+Claude may fall back to Manual; retain the observed mode and actual denials,
+never retry with bypass flags or blanket approvals.
+The independent `review-claude-auto-permissions` opt-out retains `dontAsk` with
+scoped helper approvals for exact direct, `python3 HELPER` and `python3 -B HELPER`
+invocations, plus WebFetch. Older frozen phases and retained jobs keep that
+profile; a resume does not silently change their permissions.
+Tool availability alone is not permission. Retained jobs with older private aliases also receive explicit
 native file-write denials for their helper directories.
 `--allow-tool RULE` retains a caller-authorized native permission rule for additional
 evidence access; never add blanket shell/write approvals to make a failure disappear.
@@ -90,10 +97,14 @@ Ordinary success and failure also require the entire owned process group to
 end. Surviving descendants receive the bounded cleanup described below;
 unconfirmed shutdown prevents terminal acceptance.
 With `review-native-report-correction` enabled in both the frozen and current
-configuration, new Claude category jobs use native streaming input. After each
-successful turn, code checks that worker's draft against its frozen packet.
+configuration, new Claude category, report-adjudicator and merge-adjudicator jobs use native streaming
+input. After each successful turn, code checks that worker's draft against its
+frozen packet. Adjudicator drafts use the same original-report binding and
+assessment checker as collection, not the category result checker.
+Merge drafts use the same identity-bound assembly checker as collection.
 An invalid draft receives at most two correction turns in the same native
-session, with the exact error and report identity fields. This is continuation
+session, with the exact error and role-specific contract. Category corrections
+also supply report identity fields. This is continuation
 of the same assignment, not another worker, discovery pass, or Stop-hook gate.
 No permissions change and no check is waived. Partial reports remain partial.
 Each checked draft's original bytes and each supplied correction are retained
@@ -113,6 +124,10 @@ Each pending claim receives at most one independent validation assignment.
 Named coverage gaps may receive one same-category supplement and a separate
 assessment before merge. Failed or unresolved recovery stays incomplete; it
 does not launch another roster or recursively add recovery workers.
+With partial consolidation enabled, structurally valid partial category reports
+can contribute independently settled findings even when the assessor calls its
+own coverage complete. Original partial outcomes and limitations remain in the
+consolidated report; it cannot establish complete coverage, posting or acceptance.
 An unrecoverable completion-evidence gap retains the rejected supplement and
 merges the original findings as incomplete. Rejected initial, supplemental and
 assessment output with no collected result keeps the run open for PACKETS.md
