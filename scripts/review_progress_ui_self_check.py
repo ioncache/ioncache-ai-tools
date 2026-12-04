@@ -193,6 +193,7 @@ def test_real_claude_delivers_background_progress_as_ui_events_without_a_model(
         }) + ")\n")
     release = tmp_path / "release"
     capture = tmp_path / "displayed-reports.json"
+    completion = tmp_path / "completion-wire.json"
     controller = tmp_path / "review_runner.py"
     controller.write_text(
         "from pathlib import Path\nimport time\n"
@@ -218,6 +219,7 @@ export function register(on) {
     return { text: 'PROBE_DONE', isTextDisplayOnly: true };
   }).catch(($, event, next) => ({ text: 'PROBE_FAILED ' + JSON.stringify(next.error), isTextDisplayOnly: true }));
   on('turn.step', async function* ($, event) {
+    await $.fs.write(FIXTURE_COMPLETION, JSON.stringify(await $.session.messages({ as: 'api' })));
     yield { kind: 'text', index: 0, text: 'OFFLINE_NOTIFICATION' };
     return {
       turnId: event.turnId, index: event.index, answer: 'OFFLINE_NOTIFICATION',
@@ -229,6 +231,7 @@ export function register(on) {
         .replace("FIXTURE_UPDATE", json.dumps(str(update)))
         .replace("FIXTURE_WAIT", str(100 if details else 5500))
         .replace("FIXTURE_CAPTURE", json.dumps(str(capture)))
+        .replace("FIXTURE_COMPLETION", json.dumps(str(completion)))
         .replace("FIXTURE_RELEASE", json.dumps(str(release))))
     home = tmp_path / "native-home"
     (home / ".claude").mkdir(parents=True)
@@ -269,6 +272,10 @@ export function register(on) {
         wire_text = "\n".join(block["text"] for message in captured["wire"]
                               for block in message["content"] if block.get("type") == "text")
         assert "### Agents" not in wire_text
+        completion_text = json.dumps(json.loads(completion.read_text()))
+        assert "already displayed in full" in completion_text
+        assert str(review.private / "runner/report.md") in completion_text
+        assert "### Agents" not in completion_text
     else:
         assert any("0 active, 0/2 terminal, 2 queued" in text for text in messages), result.stdout
         assert any("1 active, 0/2 terminal, 1 queued" in text for text in messages), result.stdout

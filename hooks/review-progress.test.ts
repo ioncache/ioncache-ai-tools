@@ -33,9 +33,10 @@ function backend(on) {
     state.notices.push(e);
     return { value: undefined };
   });
-  on('session.messages', () => {
+  on('session.messages', ($, e) => {
     if (!state.namedReports) throw new Error('Named transcript rows are unsupported');
-    return { value: [] };
+    const rows = state.reports.map(row => ({ text: row.content[0].text, data: row.data }));
+    return { value: e.last ? rows.slice(-e.last) : rows };
   });
   on('session.append', async ($, e, next) => {
     state.appendCalls.push(e);
@@ -50,7 +51,7 @@ function backend(on) {
     return state.result;
   });
   on('session.end', ($, e) => ({ sessionId: e.sessionId }));
-  on('prompt.submit', ($, e) => ({ text: e.text }));
+  on('prompt.submit', ($, e) => ({ text: e.text, context: e.context, origin: e.origin }));
   on('model.complete', () => { throw new Error('Progress must not call a model'); });
   return state;
 }
@@ -58,6 +59,77 @@ function backend(on) {
 function run($, extra = {}) {
   return $.tool.run({ tool: 'Bash', tool_use_id: 'launch-1', command: COMMAND, ...extra });
 }
+
+test('a completed background report gives the model a receipt without repeating the report', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Review report\n\nComplete findings.\n' },
+  };
+  await state.clock.advance(5000);
+  const notification = {
+    text: '<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>launch-1</tool-use-id>\n<status>completed</status>\n</task-notification>',
+    origin: { kind: 'task-notification' }, context: ['Existing host context'],
+  };
+  const child = await $.prompt.submit({ ...notification, agentId: 'child-1' });
+  expect(child.context).toEqual(notification.context);
+  const unrelated = await $.prompt.submit({
+    ...notification, text: notification.text.replace('task-1', 'other-task').replace('launch-1', 'other-launch'),
+  });
+  expect(unrelated.context).toEqual(notification.context);
+  const delivered = await $.prompt.submit(notification);
+  expect(delivered.text).toBe(notification.text);
+  expect(delivered.origin).toEqual(notification.origin);
+  expect(delivered.context[0]).toBe('Existing host context');
+  expect(delivered.context.join('\n')).toMatch('already displayed in full');
+  expect(delivered.context.join('\n')).toMatch('/private/report.md');
+  expect(delivered.context.join('\n')).not.toMatch('Complete findings.');
+  state.result = { result: { task: { status: 'completed' } }, context: ['Existing tool context'] };
+  const collected = await $.tool.run({
+    tool: 'TaskOutput', tool_use_id: 'wait-1', task_id: 'task-1', block: true, timeout: 1000,
+  });
+  expect(collected.result).toEqual(state.result.result);
+  expect(collected.context[0]).toBe('Existing tool context');
+  expect(collected.context.join('\n')).toMatch('already displayed in full');
+  expect(state.reports.length).toBe(1);
+  await $.session.end({ sessionId: state.sessionId, reason: 'clear' });
+  const resumed = await $.prompt.submit(notification);
+  expect(resumed.context.join('\n')).toMatch('already displayed in full');
+  state.namedReports = false;
+  const unavailable = await $.prompt.submit(notification);
+  expect(unavailable.context).toEqual(notification.context);
+});
+
+test('foreground delivery retains tool output and gives the model the same delivery receipt', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Review report\n\nComplete findings.\n' },
+  };
+  state.result = { result: { stdout: state.snapshot.report.text, stderr: '', interrupted: false } };
+  const result = await run($);
+  expect(result.result).toEqual(state.result.result);
+  expect(result.context.join('\n')).toMatch('already displayed in full');
+  expect(state.reports.length).toBe(1);
+});
+
+test('partial delivery never claims the full report reached the transcript', async ($, on) => {
+  const state = backend(on);
+  state.reportLimit = 1;
+  state.snapshot = {
+    ...RUNNING, done: true, report_enabled: true,
+    report: { identity: 'report-identity', path: '/private/report.md',
+      text: '# Review report\n\n' + 'Full evidence.\n\n'.repeat(9000) },
+  };
+  await run($);
+  const delivered = await $.prompt.submit({
+    text: '<task-notification>\n<task-id>task-1</task-id>\n<tool-use-id>launch-1</tool-use-id>\n<status>completed</status>\n</task-notification>',
+    origin: { kind: 'task-notification' },
+  });
+  expect(delivered.context ?? []).toEqual([]);
+  expect(state.reports.length).toBe(1);
+});
 
 test('the full canonical report reaches the transcript even with progress disabled', async ($, on) => {
   const state = backend(on);
@@ -87,6 +159,12 @@ test('the full canonical report reaches the transcript even with progress disabl
   expect(state.reads.length).toBe(reads);
   expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);
   expect(state.calls.length).toBe(1);
+  const completion = await $.prompt.submit({
+    text: '<task-notification>\n<task-id>task-1</task-id>\n<status>completed</status>\n</task-notification>',
+    origin: { kind: 'task-notification' },
+  });
+  expect(completion.context.join('\n')).toMatch('already displayed in full');
+  expect(state.reports.map(row => row.content[0].text).join('')).toBe(text);
 });
 
 test('a refused report display preserves native output and can recover on the next observation', async ($, on) => {
@@ -138,10 +216,11 @@ for (const deliveredParts of [0, 1]) {
     expect(state.calls.length).toBe(1);
 
     state.manifests = [MANIFEST];
-    expect(await run($, {
+    const replay = await run($, {
       command: `python3 -B "/plugin/scripts/review_report.py" report "${MANIFEST}"`,
       tool_use_id: 'replay-1',
-    })).toEqual(state.result);
+    });
+    expect(replay.result).toEqual(state.result.result);
     expect(state.reports.slice(deliveredParts).map(row => row.content[0].text).join('')).toBe(text);
     expect(state.calls.length).toBe(2);
   });
@@ -187,7 +266,7 @@ test('the canonical-output opt-out leaves live progress running without displayi
   };
   await run($);
   await state.clock.advance(30000);
-  expect(state.notices.length).toBe(2);
+  expect(state.notices.length).toBe(1);
   expect(state.reports).toEqual([]);
 });
 
@@ -209,7 +288,7 @@ test('background review updates reach the transcript without another model turn 
   expect(state.reads.length).toBe(reads);
 });
 
-test('foreground work gets state updates and 30-second heartbeats before the tool returns', async ($, on) => {
+test('foreground work shows changed progress without repeating unchanged heartbeats', async ($, on) => {
   const state = backend(on);
   state.delay = 40000;
   state.result = { result: { stdout: 'Canonical report', stderr: '', interrupted: false } };
@@ -219,8 +298,9 @@ test('foreground work gets state updates and 30-second heartbeats before the too
   expect(state.notices.length).toBe(1);
   await state.clock.advance(25000);
   expect(state.notices.length).toBe(1);
+  state.snapshot = { ...RUNNING, message: RUNNING.message.replace('00:05', '00:30') };
   await state.clock.advance(5000);
-  expect(state.notices.length).toBe(2);
+  expect(state.notices.length).toBe(1);
   expect(returned).toBe(false);
   state.snapshot = { ...RUNNING, signature: 'assessing', message: 'Independent assessment: 1 active' };
   await state.clock.advance(5000);
@@ -301,8 +381,10 @@ test('concurrent calls for the same manifest do not duplicate or stop an existin
   state.result = { result: { stdout: '', stderr: 'Controller already running', interrupted: false }, isError: true };
   expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
   expect(state.notices.length).toBe(1);
+  state.snapshot = { ...RUNNING, signature: 'assessing', message: 'Independent assessment: 1 active' };
   await state.clock.advance(30000);
   expect(state.notices.length).toBe(2);
+  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
 });
 
 test('terminal background task output stops observation even when the review log remains open', async ($, on) => {

@@ -150,7 +150,7 @@ and elapsed run time without launching or changing work.
 Claude Code 2.1.332+ also shows these updates directly in its transcript through
 the plugin's native mod, including while the launch command runs in the background.
 The display reads the existing lifecycle records every five seconds and shows
-state changes plus 30-second heartbeats. It starts no model turns, changes no
+state changes without repeating unchanged heartbeats. It starts no model turns, changes no
 status-line settings, and does not alter the command or its result. It observes
 only root-session review commands, not a child's work or another session's runs.
 Automatic progress stops when disabled. The observer stays until any enabled
@@ -160,8 +160,8 @@ each successful append resets the refusal count. The command output remains
 available, and the report replay below can retry display without running workers.
 Display failures report unavailability without stopping review work.
 If the native display is unavailable, or another host buffers shell output,
-use `inspect` while the same command remains active and relay a concise update
-to the user about every 30 seconds. An update hidden in a task-output file is
+use `inspect` while the same command remains active and relay concise state changes
+to the user, without repeating unchanged worker lists. An update hidden in a task-output file is
 not user-visible progress. Do not infer inactivity from an empty task-tool list
 or start replacement workers.
 `review-live-progress` independently disables automatic progress messages, not
@@ -217,6 +217,12 @@ This includes the complete agent table, timeline and recorded waits when
 `--run-details` was requested. Large reports use consecutive entries rather
 than truncation; progress logging is not the final-report display.
 Do not repeat an already displayed report or replace it with a summary.
+After every part is present in the native transcript, the matching command result
+or background completion notification carries model-visible confirmation of delivery.
+Respond briefly to that confirmation instead of reading the output merely to
+print it again. This confirms delivery only, not a successful review outcome;
+preserve errors and continue any other authorized work. Missing or partial
+delivery never supplies that confirmation.
 `review-canonical-output` controls this delivery independently of live progress.
 On older Claude versions, other hosts, or a native-display failure, the caller
 must deliver the complete generated text. If a tool truncates it, read the

@@ -134,6 +134,25 @@ class RunFixture(unittest.TestCase):
 
 
 class ReviewRunTests(RunFixture):
+    def test_finalized_run_recovers_phase_timings_from_registration_and_terminal_observations(self):
+        for key, role in (("correctness", "category-reviewer"), ("security", "category-reviewer"),
+                          ("judge", "report-adjudicator"), ("merge", "merge-adjudicator")):
+            self.reserve(key, role=role)
+            assignment = key + "-initial" if role == "category-reviewer" else key
+            self.register(assignment)
+            self.event("terminal", assignment=assignment, status="completed",
+                       source="Observed terminal notice", native_at=None, work_started=None,
+                       evidence_file=self.evidence("notice-" + assignment), failure_kind=None)
+            self.result(assignment)
+        self.finish()
+        report = review_timing.load_report(self.log)
+        self.assertTrue(report["finalization_verified"])
+        self.assertEqual(report["run_outcome"], "complete")
+        for name in ("setup", "adjudication", "final_merge"):
+            self.assertIsNotNone(report["summary"][name]["seconds"])
+            self.assertTrue(report["summary"][name]["observed"])
+        self.assertIn("Posting: not run", review_timing.render(report))
+
     def test_torn_first_init_recovers_only_with_valid_frozen_inputs(self):
         self.log.unlink()
         tail = b'{"schema":1,"seq":0,"event":'

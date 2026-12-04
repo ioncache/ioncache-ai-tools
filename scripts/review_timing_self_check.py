@@ -110,6 +110,52 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIsNone(report["agents"][0]["elapsed_seconds"])
         self.assertIn("legacy/unspecified", timing.render(report, details=True))
 
+    def test_observed_phase_intervals_are_measured_without_claiming_native_precision(self):
+        document = self.document()
+        def stamp(seconds):
+            return {"at": f"2026-11-28T12:00:{seconds:02d}Z",
+                    "source": "Coordinator observation fixture", "kind": "observation"}
+        state = {"stages": {}, "started": stamp(0), "posting_requested": False,
+                 "posting": {"data": {"outcome": "skipped"}}}
+        document["agents"] = [
+            {"id": key, "role": role, "started": stamp(start), "finished": stamp(end)}
+            for key, role, start, end in (
+                ("reviewer", "category-reviewer", 2, 12),
+                ("judge-one", "report-adjudicator", 10, 20),
+                ("judge-two", "finding-validator", 15, 25),
+                ("merge", "merge-adjudicator", 26, 30),
+            )
+        ]
+        document["stages"] = review_run.timing_stages(state, document["agents"])
+        report = timing.project(document, finalization_verified=True)
+        self.assertEqual(report["summary"]["setup"]["seconds"], 2)
+        self.assertEqual(report["summary"]["adjudication"]["seconds"], 15)
+        self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+        self.assertEqual(report["summary"]["posting"]["status"], "skipped")
+        self.assertIn("Posting: not run", timing.render(report))
+        self.assertIn("observation", timing.render(report).lower())
+        for row in document["stages"]:
+            if row["status"] != "skipped":
+                self.assertEqual(row["finished"]["kind"], "observation")
+
+        document["agents"][1]["finished"] = None
+        document["stages"] = review_run.timing_stages(state, document["agents"])
+        report = timing.project(document, finalization_verified=True)
+        self.assertIsNone(report["summary"]["adjudication"]["seconds"])
+        self.assertEqual(report["summary"]["final_merge"]["seconds"], 4)
+
+    def test_observed_fallback_preserves_explicit_stages_and_attempted_posting(self):
+        document = self.document()
+        stage = {"id": "caller-merge", "name": "final_merge", "status": "complete",
+                 "started": document["started"], "finished": document["finished"]}
+        state = {"stages": {"caller-merge": stage}, "started": document["started"],
+                 "posting_requested": True, "posting": {"data": {"outcome": "skipped"}}}
+        agents = [{"id": "merge", "role": "merge-adjudicator",
+                   "started": {**document["started"], "kind": "observation"},
+                   "finished": {**document["finished"], "kind": "observation"}}]
+        stages = review_run.timing_stages(state, agents)
+        self.assertEqual(stages, [stage])
+
 
 if __name__ == "__main__":
     unittest.main()

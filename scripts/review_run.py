@@ -789,17 +789,27 @@ def timing_stages(state, agents):
               "final_merge": ("merge-adjudicator",)}
     for name, roles in groups.items():
         selected = [row for row in agents if row["role"] in roles]
-        if not selected or any(not isinstance(row[field], dict) or row[field]["kind"] != "native"
+        if not selected or any(not isinstance(row[field], dict) or
+                               row[field].get("kind") not in ("native", "observation")
                                for row in selected for field in ("started", "finished")):
             continue
+        native = all(row[field]["kind"] == "native"
+                     for row in selected for field in ("started", "finished"))
+        if not native and any(row["name"] == name for row in stages):
+            continue
+        prefix = "native-" if native else "observed-"
         stages = [row for row in stages if row["name"] != name]
         if name == "setup":
             first = min(selected, key=lambda row: instant(row["started"]["at"]))
-            stages.append({"id": "native-setup", "name": name, "status": "complete",
+            stages.append({"id": prefix + "setup", "name": name, "status": "complete",
                            "started": state["started"], "finished": first["started"]})
         else:
-            stages.extend({"id": "native-" + row["id"], "name": name, "status": "complete",
+            stages.extend({"id": prefix + row["id"], "name": name, "status": "complete",
                            "started": row["started"], "finished": row["finished"]} for row in selected)
+    posting = state.get("posting") or {}
+    if (state.get("posting_requested") is False and posting.get("data", {}).get("outcome") == "skipped"
+            and not any(row["name"] == "posting" for row in stages)):
+        stages.append({"id": "posting-not-requested", "name": "posting", "status": "skipped"})
     return stages
 
 

@@ -91,6 +91,8 @@ def stage_record(record, limitations, bounds):
     require(name in STAGES, "Unknown timing stage")
     return {"id": text(record.get("id"), "Stage id"), "name": name,
             "status": record.get("status", "unknown"),
+            "observed": any(time_basis(record.get(field)) == "observation"
+                            for field in ("started", "finished")),
             **interval(record, name, limitations, bounds)}
 
 
@@ -137,7 +139,8 @@ def stage_duration(stages, name):
         return {"seconds": 0, "status": "skipped"}
     if any(row["seconds"] is None for row in active):
         return {"seconds": None, "status": "unavailable"}
-    return {"seconds": union_seconds((row["start"], row["end"]) for row in active), "status": "measured"}
+    return {"seconds": union_seconds((row["start"], row["end"]) for row in active), "status": "measured",
+            "observed": any(row["observed"] for row in active)}
 
 
 def project(document, *, finalization_verified=False):
@@ -270,9 +273,19 @@ def render(report, *, details=False):
         return "Total elapsed: unavailable (timing reporting disabled)"
     stages = report["summary"]
     measures = [f"{label}: " + ("not run" if stages[name]["status"] == "skipped" else
-                              duration(stages[name]["seconds"])) for name, label in zip(STAGES, LABELS)]
-    measures.insert(1, "Longest reviewer: " + duration(report["longest_reviewer_seconds"]))
+                              duration(stages[name]["seconds"]) +
+                              (" (observed)" if stages[name].get("observed") else ""))
+                for name, label in zip(STAGES, LABELS)]
+    longest_observed = report["longest_reviewer_seconds"] is not None and any(
+        row["role"] in ("reviewer", "category-reviewer") and row["elapsed_basis"] == "interval"
+        and row["elapsed_seconds"] == report["longest_reviewer_seconds"]
+        and any(time_basis(row[field]) == "observation" for field in ("started_evidence", "finished_evidence"))
+        for row in report["agents"])
+    measures.insert(1, "Longest reviewer: " + duration(report["longest_reviewer_seconds"]) +
+                    (" (observed)" if longest_observed else ""))
     lines = ["Total elapsed: " + duration(report["seconds"], total=True), " \u00b7 ".join(measures)]
+    if longest_observed or any(row.get("observed") for row in stages.values()):
+        lines.append("Observed intervals use coordinator observations where native timestamps are unavailable.")
     if report.get("run_outcome") not in (None, "complete"):
         lines.append("Review outcome: " + plain(report["run_outcome"]) +
                      " (timing finalized after terminal cleanup, not review completion)")
