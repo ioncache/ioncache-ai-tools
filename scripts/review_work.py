@@ -11,6 +11,9 @@ import stat
 import sys
 import tempfile
 
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from review_assignments import (
     check_result, claim_source_rows, private_result, require, seal, strings, text, verify_identity,
 )

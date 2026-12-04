@@ -13,14 +13,18 @@ def assessment_binding(attempt):
             "result_identity": records.digest(attempt["result"])}
 
 
-def bind_assessment(packet, attempt, draft, worker):
+def bind_assessment(packet, attempt, draft, worker, *, legacy=False):
     records.verify_identity(packet)
     records.verify_identity(packet["instruction_set"])
     records.verify_identity(attempt["packet"])
     records.require(packet.get("role") == "report-adjudicator", "Bind only a report-adjudicator result")
     binding = assessment_binding(attempt)
-    records.require(packet.get("assessment_binding") == binding,
-                    "Assessment binding changed; retain the original assigned report and packet")
+    if legacy:
+        records.require("assessment_binding" not in packet and not packet.get("decision_contract"),
+                        "Legacy assessment contract changed; retain the original assigned packet")
+    else:
+        records.require(packet.get("assessment_binding") == binding,
+                        "Assessment binding changed; retain the original assigned report and packet")
     if "report_input" in packet:
         reference = packet["report_input"]
         records.require(reference["path"] in packet["inputs"] and
@@ -28,7 +32,7 @@ def bind_assessment(packet, attempt, draft, worker):
                         "Assessment input no longer delivers the original report")
     records.require(isinstance(draft, dict), "Assessment result must be an object")
     for key, value in binding.items():
-        records.require(key not in draft or draft[key] == value,
+        records.require((not legacy and key not in draft) or draft.get(key) == value,
                         f"Assessment binding conflicts at {key}; establish which report was assessed")
     records.require(worker is None or isinstance(worker, str) and bool(worker.strip()),
                     "Supply an observed native adjudicator identity or --unknown-worker")
@@ -118,8 +122,9 @@ def progress(plan, handoff, state):
                 declared.add(worker)
             else:
                 workers.add(worker)
-    missing = records.active_coverage(plan, handoff["active"], indexed, errors, diagnostics)
     partial = records.partial_consolidation_enabled(plan["request"])
+    missing = records.active_coverage(plan, handoff["active"], indexed, errors, diagnostics,
+                                     require_complete=not partial)
     active = {key for keys in handoff["active"].values() for key in keys}
     selected = {key: attempt for key, attempt in indexed.items() if key in active}
     complete, checked_reports = {}, []
@@ -142,6 +147,10 @@ def progress(plan, handoff, state):
     incomplete = sorted(record["attempt"] for record in state["reports"]
                         if isinstance(record, dict) and record.get("attempt") in complete and
                         record.get("coverage") != "complete")
+    incomplete = sorted(set(incomplete) | {
+        key for key, attempt in selected.items()
+        if attempt["normalized_result"] is not None and attempt["normalized_result"]["outcome"] != "complete"
+        and attempt["isolation_assessment"] is None})
     resolutions = []
     if plan.get("coverage_contract", 0) == 1:
         from review_coverage import resolved

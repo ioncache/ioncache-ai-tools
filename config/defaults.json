@@ -60,6 +60,7 @@
     "review-comparison": true,
     "review-canonical-output": true,
     "review-runner": true,
+    "review-claude-auto-permissions": true,
     "review-live-progress": true,
     "review-native-report-correction": true,
     "review-assessment-decisions": true,

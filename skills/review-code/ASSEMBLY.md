@@ -105,7 +105,10 @@ judged action; an ignored disposition alone does not hide them. `pending`
 findings require `outcome: incomplete`, never invented completion.
 
 For duplicates, add `duplicate_of: {attempt, key}` pointing directly to the
-selected canonical record. The target must remain a valid or uncertain material
+selected canonical record. Decision entries allow only `record`, `reason`,
+`changes`, `duplicate_of` and `related`. Do not add assessment fields such as
+`reason_code` beside `record`; `duplicate_of` already records the relationship.
+The target must remain a valid or uncertain material
 finding. No self-reference, chains or cycles. The helper unions the group's
 discovery references, retains every original assessment, and gives the duplicate
 entry a private unique key. It does not concatenate evidence or decide that

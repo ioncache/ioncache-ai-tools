@@ -1,4 +1,4 @@
-"""Check category drafts between turns of the same native Claude process."""
+"""Check review and assessment drafts between turns of the same native Claude process."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,9 @@ from uuid import uuid4
 
 import report_json
 import review_assignments as records
+import review_assembly
 import review_ledger as storage
+import review_progress
 import review_setup
 
 
@@ -44,6 +46,17 @@ class Correction:
                             packet["assignment"] == self.job["assignment"] and
                             packet["result_file"] == self.job["result_file"],
                             "Frozen report-check packet changed")
+            attempt = merge_input = None
+            if self.job["role"] == "report-adjudicator":
+                attempt = review_setup.read(configuration["attempt"])
+                records.require(review_progress.assessment_binding(attempt) == packet["assessment_binding"],
+                                "Frozen assessment input changed")
+            if self.job["role"] == "merge-adjudicator":
+                merge_input = review_setup.read(configuration["merge_input"])
+                records.verify_identity(merge_input)
+                records.require(merge_input["identity"] == configuration["input_identity"] and
+                                configuration["merge_input"] in packet["inputs"],
+                                "Frozen merge input changed")
             try:
                 original = report_json.read_bytes(Path(self.job["result_file"]))
             except FileNotFoundError:
@@ -54,12 +67,19 @@ class Correction:
                 value.update(original=str(path), sha256=storage.digest(original))
                 try:
                     result, repairs = report_json.decode(original, recover=configuration["json_recovery"])
-                    checked = records.checked_report_result({
-                        "packet": packet, "worker": self.job["session"], "result": result})
+                    if merge_input is not None:
+                        records.require(result.get("worker") in (None, self.job["session"]),
+                                        "Merge reports a different worker identity")
+                        checked = review_assembly.assemble(merge_input, {**result, "worker": self.job["session"]})
+                    elif attempt is None:
+                        checked = records.checked_report_result({
+                            "packet": packet, "worker": self.job["session"], "result": result})
+                    else:
+                        checked = review_progress.bind_assessment(packet, attempt, result, self.job["session"])
                     value.update(status="valid", check=checked, json_repairs=repairs)
                 except (ValueError, KeyError, TypeError) as error:
                     value.update(status="invalid", error=str(error))
-            if value["status"] == "invalid":
+            if value["status"] == "invalid" and self.job["role"] == "category-reviewer":
                 value["binding"] = report_binding(packet)
         except (OSError, ValueError, KeyError, TypeError) as error:
             value.update(status="unavailable", error=f"Report checker unavailable: {error}")
@@ -83,18 +103,38 @@ class Correction:
         if checked["status"] != "invalid" or self.turn >= self.job["report_correction"]["limit"]:
             process.stdin.close()
             return
+        if self.job["role"] == "merge-adjudicator":
+            instructions = (
+                "Follow this merge packet's output_contract and frozen ASSEMBLY.md. Preserve the original "
+                "input_identity, evidence and judgment. The envelope contains exactly schema, input_identity, "
+                "worker, outcome, summary, evidence and decisions. Each decision contains record and reason, "
+                "with only optional changes, duplicate_of and related. Assessment fields such as reason_code "
+                "belong inside changes, not beside record; duplicate_of alone records a duplicate. "
+                "Do not discard candidates or invent evidence to satisfy the checker. The controller binds "
+                "your native worker identity and rechecks the complete assembly. ")
+        elif self.job["role"] == "report-adjudicator":
+            instructions = (
+                "Follow this assessment packet's output_contract. coverage is the JSON string "
+                "\"complete\" or \"incomplete\", never an object. Put coverage explanations in evidence. "
+                "Preserve every candidate decision and substantive observation; do not copy identities "
+                "from the original reviewer. The controller binds and checks this assessment. "
+                "Do not run the category check-result helper on an assessment. "
+                "Report genuinely missing evidence as incomplete coverage or unresolved claim judgments. ")
+        else:
+            instructions = (
+                "Use these exact top-level packet bindings: " + json.dumps(checked["binding"]) + ". "
+                "The research.run_id identifies the evidence cache, not the report's run_id. "
+                "Keep every finding, rejected hypothesis and actual source observation. Claim-source keys "
+                "must name those existing claims, not new topic names. Do not invent evidence, rename a "
+                "claim by guesswork or remove it to pass. Finish only missing work within this assignment; "
+                "if evidence is genuinely unavailable, report that limitation and a partial outcome. "
+                "Run the supplied check-result helper before returning. ")
         prompt = (
-            "Continue this same category assignment from your own retained context and progress. "
+            "Continue this same assignment from your own retained context and progress. "
             "The report checker rejected your draft: " + checked["error"] + "\n"
-            "Correct the same assigned draft at " + self.job["result_file"] + ". "
-            "Use these exact top-level packet bindings: " + json.dumps(checked["binding"]) + ". "
-            "The research.run_id identifies the evidence cache, not the report's run_id. "
-            "Keep every finding, rejected hypothesis and actual source observation. Claim-source keys "
-            "must name those existing claims, not new topic names. Do not invent evidence, rename a "
-            "claim by guesswork or remove it to pass. Finish only missing work within this assignment; "
-            "if evidence is genuinely unavailable, report that limitation and a partial outcome. "
+            "Correct the same assigned draft at " + self.job["result_file"] + ". " + instructions +
             "Never restart discovery, launch workers, read sibling reports or change permissions. "
-            "Run the supplied check-result helper before returning. Original draft bytes were retained "
+            "Original draft bytes were retained "
             "by the controller; do not modify those copies.")
         self.turn += 1
         self.send(process, prompt)

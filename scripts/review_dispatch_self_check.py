@@ -122,6 +122,26 @@ def review(source):
     return Fixture(source)
 
 
+@pytest.fixture
+def legacy_review(source, monkeypatch):
+    prepare = review_assignments.prepare
+
+    def resumed_plan(request):
+        original = prepare(request)
+        legacy = review_assignments.seal({
+            key: value for key, value in original.items()
+            if key not in ("identity", "assessment_contract", "decision_contract")})
+        return prepare(request, legacy)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_assignments, "prepare", resumed_plan)
+        result = Fixture(source)
+    assert result.plan["assessment_contract"] == 0
+    assert result.plan["decision_contract"] == 0
+    assert result.plan["request"]["review_options"]["configuration"]["native_report_correction_enabled"]
+    return result
+
+
 def decision(assessment):
     judgment = {
         "validation": "invalid", "severity": "Low", "priority_level": None, "report_action": "None",
