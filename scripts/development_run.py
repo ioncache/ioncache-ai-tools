@@ -27,6 +27,8 @@ import development_progress as monitoring
 import development_models as models
 import development_dispatch as dispatches
 import development_jobs as jobs
+import development_finish as finishing
+import development_replan as replanning
 import development_operations as operations
 import development_rebase as rebases
 import development_followups as followups
@@ -123,10 +125,12 @@ def locked(folder):
         yield
 
 
-def initialize(args):
+def initialize(args, *, continuation=None):
     source = Path(args.manifest).resolve()
     validated = plan.read(source)
     manifest = validated["manifest"]
+    retained = replanning.approved_payload(manifest, source.parent)
+    plan.require(retained == continuation, "Use replan for an approved continuation; do not reset its accounting with init")
     plan.require_stacked_dependencies(manifest)
     plan.require_provider(manifest, args.provider)
     plan.require(args.approved == validated["identity"], "Approval must identify this exact manifest")
@@ -174,6 +178,8 @@ def initialize(args):
                  "history": [], "prs": {item["id"]: {"position": 0, "waiting": False,
                                                     "accepted": None, "url": None}
                                        for item in manifest["prs"]}}
+        if continuation is not None:
+            state["continuation"] = copy.deepcopy(continuation)
         (temporary / "reports").mkdir(mode=0o700)
         save(temporary, state)
         os.rename(temporary, folder)
@@ -203,6 +209,8 @@ def steps(manifest, pr_id):
 
 
 def current_target(state):
+    if state.get("finish"):
+        return finishing.target(state)
     if lifecycle.enabled(state):
         return lifecycle.target(state)
     if not state["preflight"]:
@@ -226,12 +234,17 @@ def sequence(state, pr):
 
 
 def requires_review(state, assignment):
+    if finishing.active(state, assignment):
+        return False
     if lifecycle.enabled(state):
         return lifecycle.requires_review(state, assignment)
     return assignment["role"] in REVIEW_DEPENDENT_ROLES
 
 
 def require_assignment_evidence(state, assignment):
+    if finishing.active(state, assignment):
+        finishing.require_evidence(state, assignment)
+        return
     progress = state["prs"][assignment["pr"]]
     root = Path(assignment["root"])
     if requires_review(state, assignment):
@@ -428,6 +441,8 @@ def abandoned_pre_review_effect(state, target):
 
 
 def reservation_target(state, settings):
+    if state.get("finish"):
+        return finishing.target(state) if finishing.reserve_once(state) else None
     while True:
         target = current_target(state)
         if target is None or not lifecycle.enabled(state) or target[0] is None:
@@ -437,7 +452,7 @@ def reservation_target(state, settings):
         key = f"{pr}:{role}:{target[2] or 'pr'}"
         exhausted = state["attempts"].get(key, 0) >= limits["attempts"]
         if role in lifecycle.REPORTING_ROLES:
-            if len(state["history"]) < limits["assignments"] and not exhausted:
+            if replanning.consumed(state) < limits["assignments"] and not exhausted:
                 return target
             progress = state["prs"][pr]
             progress.setdefault("reporting_errors", {})[role] = "Assignment allowance exhausted; not published"
@@ -463,7 +478,7 @@ def reservation_target(state, settings):
                 continue
         prospective = pr if role == "draft" else None
         reserve = lifecycle.reporting_allowance(state, prospective)
-        if len(state["history"]) + 1 + reserve > limits["assignments"]:
+        if replanning.consumed(state) + 1 + reserve > limits["assignments"]:
             lifecycle.incomplete(state, pr, role, "Assignment capacity reserved for incomplete reporting")
             continue
         return target
@@ -471,6 +486,7 @@ def reservation_target(state, settings):
 
 def reserve(state, settings, launch_models=None):
     feature(Path(state["root"]), settings)
+    replanning.require_execution(state)
     plan.require(state["outcome"] == "running", "Run is stopped; inspect it before resuming")
     plan.require(state["active"] is None, "An assignment is outstanding; collect or reconcile it first")
     if launch_models is not None:
@@ -479,6 +495,9 @@ def reserve(state, settings, launch_models=None):
         plan.require(set(launch_models) == set(models.ROLES), "Provide launch choices for every worker role")
     target = reservation_target(state, settings)
     if target is None:
+        if state.get("finish"):
+            state["outcome"] = "incomplete"
+            return
         if lifecycle.enabled(state):
             state["outcome"] = lifecycle.outcome(state)
             return
@@ -487,8 +506,13 @@ def reserve(state, settings, launch_models=None):
         return
     pr_id, role, task_id = target
     key = f"{pr_id or 'run'}:{role}:{task_id or 'pr'}"
+    if state.get("finish"):
+        key = f"{pr_id}:finish:{role}"
     limits = state["manifest"]["limits"]
-    if len(state["history"]) >= limits["assignments"] or state["attempts"].get(key, 0) >= limits["attempts"]:
+    if replanning.consumed(state) >= limits["assignments"] or state["attempts"].get(key, 0) >= limits["attempts"]:
+        if state.get("finish"):
+            state.update(outcome="incomplete", reason="Controlled-finish allowance exhausted; preserve retained work")
+            return
         if lifecycle.enabled(state) and pr_id is not None:
             lifecycle.incomplete(state, pr_id, role, f"Assignment allowance exhausted: {key}")
             if role in lifecycle.REPORTING_ROLES:
@@ -501,6 +525,8 @@ def reserve(state, settings, launch_models=None):
     root = (roots(state, pr_id) if role in ("preflight", "prepare")
             else check_worktree(state, pr_id))
     probe = {"role": role, "task": task_id, "pr": pr_id, "root": str(root)}
+    if state.get("finish"):
+        probe["controlled_finish"] = True
     if pr_id is not None:
         require_assignment_evidence(state, probe)
     before = None if role in ("preflight", "prepare") else capture(root)
@@ -529,6 +555,8 @@ def reserve(state, settings, launch_models=None):
     assignment = {"id": f"A{len(state['history']) + 1:04d}", "key": key, "role": role,
                   "pr": pr_id, "task": task_id, "root": str(root), "before": before,
                   "attempt": state["attempts"][key], "worker": None, "outcome": "reserved"}
+    if state.get("finish"):
+        assignment["controlled_finish"] = True
     assignment["launch_models"] = launch_models or {}
     assignment["model_selection"] = model_policy(state, settings)
     if role == "review":
@@ -884,7 +912,9 @@ def complete(state, report, settings):
 
                 guards.enter_context(review_locked(check_worktree(state, active["pr"])))
             complete_role(state, active, report["data"], settings)
-            if lifecycle.enabled(state) and active["role"] in lifecycle.REPORTING_ROLES:
+            if finishing.active(state, active):
+                pass
+            elif lifecycle.enabled(state) and active["role"] in lifecycle.REPORTING_ROLES:
                 state["prs"][active["pr"]]["reporting_position"] += 1
             elif active["role"] == "refresh":
                 pass
@@ -935,6 +965,9 @@ def complete_role(state, assignment, data, settings):
     role = assignment["role"]
     if assignment["pr"] and role != "prepare":
         check_worktree(state, assignment["pr"])
+    if finishing.active(state, assignment):
+        finishing.complete(state, assignment, data, settings)
+        return
     if assignment["pr"] and role != "prepare":
         require_assignment_evidence(state, assignment)
     if role == "preflight":
@@ -1006,6 +1039,8 @@ def request(state, settings):
                   else progress.get("base"))
     recoveries = assignment.get("storage_recoveries", [])
     return {**assignment, "before": before_identity, "comparison_base": comparison,
+            **replanning.assignment_context(state, assignment),
+            **({"controlled_finish": finishing.context(state)} if finishing.active(state, assignment) else {}),
             **({"dependency_refresh": refresh_summary(assignment["dependency_refresh"])}
                if "dependency_refresh" in assignment else {}),
             "requires_dispatch_claim": requires_review(state, assignment),
@@ -1136,7 +1171,9 @@ def summary(state, settings=None):
                           "models": state["manifest"]["configuration"]["execution"].get("models", {})},
             "model_selection": model_policy(state, settings),
             "input_error": input_error(state),
-            "consumed_assignments": len(state["history"]), "limits": state["manifest"]["limits"],
+            "consumed_assignments": replanning.consumed(state), "limits": state["manifest"]["limits"],
+            "controlled_finish": finishing.audit_summary(state, state.get("finish", {}).get("pr")),
+            "successor": state.get("successor"),
             "prs": {key: progress_summary(value, settings) for key, value in state["prs"].items()},
             "assignment": request(state, settings),
             "usage": "Model tokens, cost, and native retries are not measured by this ledger"}
@@ -1160,7 +1197,7 @@ def reconcile(state, args, settings):
     plan.require(state["attempts"].get(key, 0) < state["manifest"]["limits"]["attempts"],
                  "No review attempts remain; acceptance was preserved. For an unchanged target rebase use "
                  "rebase-review; otherwise retain the incomplete work without resetting allowances.")
-    plan.require(len(state["history"]) < state["manifest"]["limits"]["assignments"],
+    plan.require(replanning.consumed(state) < state["manifest"]["limits"]["assignments"],
                  "No assignment allowance remains; acceptance was preserved. Do not reset the run.")
     check_worktree(state, args.pr)
     progress.update(position=index, accepted=None, waiting=False, reconciliation=args.reason)
@@ -1185,7 +1222,7 @@ def rebase_delivery_position(state, pr, commit, settings):
     if position < progress["position"]:
         remaining = stages[position:]
         limits = state["manifest"]["limits"]
-        plan.require(len(state["history"]) + len(remaining) <= limits["assignments"],
+        plan.require(replanning.consumed(state) + len(remaining) <= limits["assignments"],
                      "Not enough assignment allowance to refresh rebased delivery evidence and finish this PR; "
                      "preserve the accepted review and incomplete work without resetting allowances")
         for role, task in remaining:
@@ -1310,8 +1347,12 @@ def mutate(args, folder):
             plan.text(args.reason)
             state["outcome"], state["reason"] = "blocked", args.reason
             state["stop_kind"] = "interrupted"
+        elif args.command == "finish-review":
+            feature(Path(state["root"]), settings)
+            finishing.start(state, args, settings)
         elif args.command == "resume":
             feature(Path(state["root"]), settings)
+            replanning.require_execution(state)
             plan.require(state["outcome"] in ("blocked", "waiting"), "Run cannot resume from this outcome")
             plan.require(state["active"] is None, "Collect the outstanding result or retire it after native worker shutdown")
             plan.text(args.reason)
@@ -1367,6 +1408,7 @@ def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
     monitoring.add_commands(commands)
+    replanning.add_commands(commands)
     models.add_command(commands)
     validate = commands.add_parser("validate")
     validate.add_argument("manifest")
@@ -1378,7 +1420,7 @@ def parser():
         initialize.add_argument("--" + name, required=True)
     for name in ("status", "next", "record", "interrupt", "resume", "retire", "reconcile", "rebase-review",
                  "model-fallback", "recover-review-storage", "resume-review", "claim-review", "review-checkpoint",
-                 "claim-dispatch"):
+                 "claim-dispatch", "finish-review"):
         command = commands.add_parser(name)
         command.add_argument("store")
         if name != "status":
@@ -1393,9 +1435,9 @@ def parser():
         if name == "record":
             command.add_argument("--report", required=True)
         if name in ("interrupt", "resume", "retire", "reconcile", "rebase-review", "model-fallback",
-                    "recover-review-storage", "resume-review"):
+                    "recover-review-storage", "resume-review", "finish-review"):
             command.add_argument("--reason", required=True)
-        if name in ("retire", "model-fallback", "recover-review-storage", "resume-review"):
+        if name in ("retire", "model-fallback", "recover-review-storage", "resume-review", "finish-review"):
             command.add_argument("--shutdown-evidence", required=True)
         if name in ("recover-review-storage", "resume-review"):
             command.add_argument("--ledger", required=True)
@@ -1405,8 +1447,10 @@ def parser():
         if name == "model-fallback":
             command.add_argument("--key", required=True)
             command.add_argument("--role", choices=models.ROLES, required=True)
-        if name in ("reconcile", "rebase-review"):
+        if name in ("reconcile", "rebase-review", "finish-review"):
             command.add_argument("--pr", required=True)
+        if name == "finish-review":
+            command.add_argument("--authorization", required=True)
         if name == "rebase-review":
             command.add_argument("--new-base", required=True)
     return cli
@@ -1427,7 +1471,13 @@ def main():
             if args.command == "summary":
                 print(monitoring.summary(load(folder), as_json=args.json))
                 return 0
-            if args.command == "model-report":
+            if args.command == "replan-export":
+                result = replanning.export_file(folder, args)
+            elif args.command == "replan":
+                result = replanning.continue_run(folder, args)
+            elif args.command == "replan-cancel":
+                result = replanning.cancel_intent(folder, args)
+            elif args.command == "model-report":
                 path = models.write(load(folder), args)
                 result = {"model_report": str(path)}
             elif args.command == "progress":

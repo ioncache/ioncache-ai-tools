@@ -57,6 +57,11 @@ def data_contract(assignment, role):
         return {name: ("text", "Copy unchanged from the audit helper's validated receipt")
                 for name in ("stage", "code_commit", "bundle", "wiki_commit", "url", "data_url", "index_url", "pr_url")}
     fields = dict(DATA_CONTRACTS.get("draft" if role in ("publish", "draft-status") else role, {}))
+    if assignment.get("controlled_finish") and role == "adjudicator":
+        fields.update(sources=("list", "Every retained source, its evidence and limitations"),
+                      decisions=("list", "Every candidate's independent fix/defer/reject/needs-input decision"))
+    if assignment.get("controlled_finish") and role == "fixer":
+        fields["fixes"] = ("list", "One fixed or unresolved result per confirmed fix decision")
     if role == "verify":
         fields["commit"] = ("text", "Exact published head whose approved task/PR checks passed")
     if role == "refresh":
@@ -217,6 +222,8 @@ def validate_data(assignment, role, data):
             valid = isinstance(value, str) and bool(value.strip())
         elif kind == "object":
             valid = isinstance(value, dict)
+        elif kind == "list":
+            valid = isinstance(value, list)
         elif kind == "commit-map":
             valid = (isinstance(value, dict) and all(
                 isinstance(key, str) and bool(key.strip()) and isinstance(commit, str) and
@@ -586,6 +593,12 @@ def selection(assignment, role):
 
 def instructions(assignment, request, executor):
     role = request["role"]
+    if assignment.get("controlled_finish"):
+        from development_finish import instructions as finish_instructions
+
+        return (finish_instructions(assignment) + verification_instructions(assignment) +
+                writing_guidance.job_guidance(assignment, request, executor) +
+                report_contract(assignment, role) + "\nAssignment data: " + json.dumps(assignment))
     if role == "reviewer":
         return (
             "Perform only the category in this frozen packet. Do not load writing skills, the full catalog, "
@@ -782,6 +795,7 @@ def job(assignment, request, executor):
     scratch = (str(development_scratch.directory(assignment, request))
                if assignment.get("worker_scratch_enabled") else None)
     return {**request, "options": selection(assignment, request["role"]),
+            **({"controlled_finish": True} if assignment.get("controlled_finish") else {}),
             **({"scratch_directory": scratch} if scratch else {}),
             "prompt": (development_scratch.instructions(scratch) if scratch else "") +
                       instructions(assignment, request, executor),
@@ -857,7 +871,7 @@ def validate(assignment, job, report):
             plan.require(report["requests"] == [] and report["result_file"] == assignment["result_file"],
                          "Owner completion must reference the assigned development report with no requests")
         return
-    if role not in LEAVES:
+    if role not in LEAVES or assignment.get("controlled_finish"):
         development_report(assignment, report)
         if report["outcome"] == "complete":
             data = report["data"]
@@ -892,7 +906,7 @@ def validate(assignment, job, report):
 def candidate_report(assignment, job, candidate):
     if job["role"] == "reviewer" and assignment.get("review_report_envelope_enabled", False):
         return reviewer_candidate(assignment, job, candidate)
-    if job["role"] in LEAVES or job["role"] == "review-owner":
+    if (job["role"] in LEAVES or job["role"] == "review-owner") and not assignment.get("controlled_finish"):
         return candidate
     report_fields(candidate, {"outcome", "summary", "evidence", "data"}, {"worker", "model_report"}, "Candidate")
     return {"assignment": assignment["id"], "worker": None,

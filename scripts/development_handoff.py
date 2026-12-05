@@ -453,7 +453,8 @@ def selected_job(record, number):
 
 
 def progress(state, record, job, event, settings):
-    if job["role"] not in run.monitoring.ROLES or not run.monitoring.enabled(settings):
+    if (state["active"].get("controlled_finish") or
+            job["role"] not in run.monitoring.ROLES or not run.monitoring.enabled(settings)):
         return
     args = SimpleNamespace(assignment=record["assignment"], dispatch=job["dispatch"], role=job["role"],
                            category=job.get("packet", {}).get("review_type"), event=event, loop=None, cycle=None)
@@ -852,7 +853,8 @@ def collect(folder, args):
                 raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error
             except (ValueError, KeyError, TypeError) as error:
                 previous = batch_record(original, args.batch)
-                if len(reports) != 1 or previous["spec"]["jobs"][0]["role"] in jobs.LEAVES:
+                if len(reports) != 1 or (previous["spec"]["jobs"][0]["role"] in jobs.LEAVES and
+                                        not assignment.get("controlled_finish")):
                     raise
                 failure = report_failure(previous, 1, error, settings, receipt=reports[0]["receipt"])
                 persist(folder, original)

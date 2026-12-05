@@ -262,13 +262,22 @@ def build(state, assignment, public, *, model_snapshot=None, publication_snapsho
     public = public_narrative(public, records)
     projection.add_public_findings(records, public)
     publication = publication_snapshot or default_publication(state, assignment)
+    from development_finish import audit_summary
+    from development_replan import consumed
+
+    controlled = audit_summary(state, assignment["pr"])
+    continuation = state.get("continuation")
     return {"schema": 2, "run": state["id"], "pr": assignment["pr"], "assignment": assignment["id"],
             "stage": assignment["role"], "approval": state["approval"],
             "inputs": [{"role": item["role"], "digest": item["sha256"]}
                        for item in state["manifest"]["artifacts"]],
             "code_commit": snapshot["head"], "snapshot": identity(snapshot),
             **projection.lifecycle_details(state, assignment, snapshot),
-            "limits": state["manifest"]["limits"], "consumed_assignments": len(state["history"]),
+            **({"controlled_finish": controlled, "review_status": "incomplete"} if controlled else {}),
+            **({"continuation": {key: continuation[key] for key in (
+                "source_run", "approval", "consumed_assignments", "acceptance_transferred")}}
+               if continuation else {}),
+            "limits": state["manifest"]["limits"], "consumed_assignments": consumed(state),
             "history": history, "reviews": records, "public": public,
             "publication": publication, "requested_models": projection.requested_models(state, assignment["pr"]),
             "models": model_records, "models_unavailable": models_unavailable,
@@ -316,6 +325,9 @@ def archive_assignment(state, pr):
     saved = next((item for item in reversed(state["history"])
                   if item["pr"] == pr and item.get("before") is not None), None)
     plan.require(saved is not None, "No saved PR snapshot is available")
+    controlled = state.get("finish", {})
+    if controlled.get("pr") == pr and controlled.get("final_snapshot"):
+        return {**saved, "role": "archive", "before": controlled["final_snapshot"]}
     return {**saved, "role": "archive", "before": state["prs"][pr]["accepted"] or saved["before"]}
 
 

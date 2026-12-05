@@ -128,7 +128,7 @@ def job_guidance(assignment, request, executor):
     if not settings["enabled"]:
         return ""
     reference = request.get("writing_plan")
-    phase = read_phase(reference, root) if request["role"] == "fixer" else None
+    phase = read_phase(reference, root) if request["role"] == "fixer" and not assignment.get("controlled_finish") else None
     if phase is not None:
         assignments.require(phase["request"]["base"] == assignment["comparison_base"],
                             "Writing plan has another comparison base; supply this assignment's saved phase")

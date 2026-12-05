@@ -66,6 +66,14 @@ When handing back a development report, return `result_file` and the same
 
 ## Script-owned handoffs
 
+Controlled-finish assignments use the bounded contracts in
+[FINISH_AND_REPLAN.md](FINISH_AND_REPLAN.md), not the ordinary review-owner loop.
+Their adjudicator assesses retained findings only; their fixer has one checked
+pass; their committer cannot push or claim review acceptance. A successor
+assignment supplies the approved source mapping in `continuation`. Replay only
+the task's planned slice from recorded source commits; never overwrite original
+branches or treat earlier review as acceptance of new scopes.
+
 There is no bookkeeping model role in the packaged executor.
 `development_handoff.py` prepares and claims batches, records review dispatch
 accounting, validates original files, and invokes controller acceptance.

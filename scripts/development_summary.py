@@ -4,6 +4,7 @@ from pathlib import Path
 
 import development_manifest as plan
 import development_lifecycle as lifecycle
+import development_replan as replanning
 import review_reporting
 
 
@@ -20,6 +21,9 @@ ROLE_NAMES = {
     "adjudicator": "Independent adjudicators", "validator": "Independent validators",
     "fixer": "Fixer",
 }
+
+FINISH_NAMES = {"adjudicator": "Adjudicate retained findings", "fixer": "Fix confirmed findings once",
+                "commit": "Commit locally without re-review"}
 
 
 def role_name(role):
@@ -114,6 +118,12 @@ def pr_steps(state, pr, current):
     stages = sequence(state, pr)
     position = progress["position"]
     done = [step_name(state["manifest"], item) for item in stages[:position]]
+    controlled = state.get("finish")
+    if controlled and controlled["pr"] == pr:
+        names = list(FINISH_NAMES.values())
+        position = controlled["position"]
+        remaining = position + bool(current and state["active"] and current["pr"] == pr)
+        return done + names[:position], names[remaining:]
     remaining = stages[position:]
     if current and current["pr"] == pr and remaining and (
             current["role"], current["task"]) == remaining[0]:
@@ -170,11 +180,16 @@ def budget(state):
         history[state["active"]["id"]] = state["active"]
     reviews = [item for item in history.values() if item["role"] == "review"]
     calls = [item.get("review_dispatch", {}).get("calls") for item in reviews]
+    carry = state.get("continuation")
+    while carry:
+        calls.extend(carry["review_dispatches"].values())
+        carry = carry.get("previous_continuation")
     observed = [count for count in calls if type(count) is int and count >= 0]
     limits = state["manifest"]["limits"]
     active = state["active"]
     return {
-        "assignments": {"consumed": len(state["history"]), "limit": limits["assignments"]},
+        "assignments": {"consumed": replanning.consumed(state),
+                        "limit": limits["assignments"]},
         "review_calls": {"observed": sum(observed), "unobserved_reviews": len(calls) - len(observed),
                          "limit_per_review": limits["review_dispatches"],
                          "current": active.get("review_dispatch", {}).get("calls")
@@ -211,6 +226,8 @@ def project(state, observed):
             in_progress["reported_categories"] = review_observations(
                 state, active, observed["review_progress"])
             in_progress["review_acceptance"] = "Current review not accepted"
+        if state.get("finish", {}).get("pr") == current["pr"] and current["role"] in FINISH_NAMES:
+            in_progress["stage"] = FINISH_NAMES[current["role"]]
     diagnostics = {"run": str(Path(state["store"]) / "RUN.json"), **problems(state, observed)}
     return {"objective": manifest["objective"], "condition": observed["condition"],
             "preflight_complete": bool(state["preflight"]), "done": done,

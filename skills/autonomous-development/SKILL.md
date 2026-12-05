@@ -353,6 +353,12 @@ evidence before using the matching recovery in [RECOVERY.md](RECOVERY.md).
 Retain readable reviews with `resume-review`, rather than retiring them by default.
 Never reset the run to regain allowances.
 
+When the user explicitly requests stopping review, fixing retained findings and
+committing without another review, use [FINISH_AND_REPLAN.md](FINISH_AND_REPLAN.md).
+It preserves partial evidence and schedules bounded adjudication, one checked
+fix pass and a local commit, without acceptance or publication. A replacement
+stack requires a separately approved successor plan with cumulative spending.
+
 Cancellation stops scheduling and owned native work, not implementation files,
 issues, commits or evidence. Rollback is a separate destructive action. Clarify an
 ambiguous "undo" before modifying either the target work or durable history.
