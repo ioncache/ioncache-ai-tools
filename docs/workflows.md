@@ -145,8 +145,10 @@ Independent increments can be handed over early. Dependent increments branch
 from and target their predecessor's verified published draft branch, so the whole
 chain can be prepared unmerged for separate human review. Each PR is reviewed
 against its pinned predecessor commit, not the combined stack diff.
-Use available `gh stack` support to link existing PRs; otherwise retain ordinary
-dependent PRs. Neither linking nor dependency completion requires a merge.
+Use GitHub's native Stacks REST API to link existing PRs through the owned
+publication assignment; do not install or invoke the `gh stack` extension.
+If native stacks are unavailable, retain ordinary dependent PRs and explain the
+missing stack navigation. Neither linking nor dependency completion requires a merge.
 Lifecycle 2 commits verified task implementation and publishes eligible drafts
 before independent PR review. A draft does not claim review acceptance.
 Legacy lifecycle-1 runs retain task review before commit. Independent PR review,

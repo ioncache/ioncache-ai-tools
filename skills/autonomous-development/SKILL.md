@@ -149,10 +149,12 @@ installed skill directory:
 
 ```sh
 python3 "/absolute/plugin/scripts/development_run.py" validate "/private/bundle/manifest.json" \
-  --provider PROVIDER
+  --provider PROVIDER --root "/absolute/consuming/project" --store "/private/intended-run"
 ```
 
-Replace `PROVIDER` with the selected packaged provider above.
+Replace `PROVIDER` with the selected packaged provider above. Pass the consuming
+project root so validation resolves its settings, and the intended private run
+store so run-scoped model requests are checked before approval.
 
 ### Incremental planning setting
 

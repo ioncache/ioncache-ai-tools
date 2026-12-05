@@ -2,8 +2,10 @@
 
 import copy
 import json
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import development_handoff as handoffs
 import development_models as models
@@ -38,6 +40,43 @@ class DevelopmentModelPolicyTests(unittest.TestCase):
         self.assertEqual(job["native_options"], {})
         f.copilot_handoff("claim", "--batch", batch["batch"])
         self.assertEqual(f.cli("status", f.store)["consumed_assignments"], 1)
+
+    def exercise_policy_change_after_prepare(self, provider, restriction):
+        f = self.fixture
+        f.plan["configuration"]["execution"]["provider"] = provider
+        choice = {"model": "fixture-native", "effort": None, "fallback": "fail"}
+        f.request_models({"preflight": choice})
+        f.plan["configuration"]["execution"]["models"] = {"preflight": choice}
+        f.init()
+        helper = f.copilot_handoff if provider == "copilot-workflows" else f.handoff
+        batch = helper("prepare")
+        before = (f.store / "RUN.json").read_bytes()
+        consumed = f.cli("status", f.store)["consumed_assignments"]
+        with patch.dict(os.environ, f.env, clear=True):
+            path = plugin_config.paths(f.root)["claude"][0]
+        original = path.read_bytes()
+        settings = json.loads(original)
+        policy = settings.setdefault("development_models", {})
+        policy[restriction] = [*policy.get(restriction, []), "fixture-native"]
+        path.write_bytes(run.plan.encode(settings))
+        rejected = helper("claim", "--batch", batch["batch"], ok=False)
+        self.assertIn("disallowed" if restriction == "disallowed" else "advisory-only", rejected["error"])
+        self.assertEqual((f.store / "RUN.json").read_bytes(), before)
+        self.assertEqual(f.cli("status", f.store)["consumed_assignments"], consumed)
+        self.assertEqual(run.load(f.store)["handoffs"][batch["batch"]]["status"], "prepared")
+        path.write_bytes(original)
+        helper("claim", "--batch", batch["batch"])
+        saved = run.load(f.store)
+        self.assertEqual(saved["handoffs"][batch["batch"]]["status"], "claimed")
+        self.assertEqual(f.cli("status", f.store)["consumed_assignments"], 1)
+        self.assertEqual(saved["handoffs"][batch["batch"]]["spec"]["jobs"][0]["options"],
+                         {"model": "fixture-native"})
+
+    def test_claude_claim_rechecks_disallowed_models_after_preparation(self):
+        self.exercise_policy_change_after_prepare("claude-workflows", "disallowed")
+
+    def test_copilot_claim_rechecks_advisory_only_models_after_preparation(self):
+        self.exercise_policy_change_after_prepare("copilot-workflows", "advisory_only")
 
     def test_user_model_request_does_not_authorize_effort_and_cannot_move_to_another_run(self):
         f = self.fixture
