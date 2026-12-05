@@ -208,6 +208,7 @@ remain after synchronization finishes.
 | `autonomous-development-explicit-only` | Reject assistant skill-tool calls to autonomous development; direct human invocation and ordinary work remain available |
 | `autonomous-development-follow-ups` | Automatic follow-up issue creation by authorized development PR publishers; separate from run approval, audit publication and reporting |
 | `autonomous-development-incremental-planning` | Incremental delivery planning guidance in autonomous-development Prepare; when disabled, Prepare keeps its baseline planning step |
+| `autonomous-development-native-stacks` | Guarded native GitHub REST stack registration by authorized PR publishers; disabled preserves the ordinary dependent-PR chain without removing existing membership |
 | `block_raw_worktree_add` | Worktree creation outside the setup helper |
 | `context-handoff` | Claude-only task-focused native compaction; preserves native continuation without tool denials |
 | `docs-cache` | Documentation cache, distillation, and diagnostics |

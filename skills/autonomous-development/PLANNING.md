@@ -8,8 +8,9 @@ is disabled or unavailable.
 Every plan explicitly decides:
 
 1. Whether the work belongs in one PR or several small, coherent PRs.
-2. Whether to use a feature flag, after investigating the repository's mechanism.
-3. Whether any PR increment warrants its own issue or sub-issue.
+2. Which PRs form a stack, independently of whether each could land alone.
+3. Whether to use a feature flag, after investigating the repository's mechanism.
+4. Whether any PR increment warrants its own issue or sub-issue.
 
 Smaller increments should improve understanding, feedback and review for
 humans and agents. Splitting is a reasoned choice, not a PR-count target. One
@@ -81,6 +82,20 @@ Prefer vertical, usable slices, but allow a justified compatibility-preserving
 preparatory change. Keep each slice's tests, configuration, documentation and
 dependent callers with it.
 
+Decide boundaries before implementation. List each PR's separable parts and
+estimated reviewable size, excluding JSDoc, generated files and lockfiles.
+State exclusions and uncertainty; an estimate is planning evidence, not a gate
+or a promise. Prefer a few small, understandable PRs over a feature-sized PR.
+Standalone tooling and additive preparation should normally be separate
+increments. If bundled, explain the concrete unsupported state or maintenance
+cost that prevents the split. "The feature is incomplete until all parts land"
+is not sufficient: unused permissions, compatible schema additions, read
+contracts and operational scripts can be safe intermediate states.
+
+Do not add routine post-commit or pre-publication size checks that decide
+whether to split completed work. Revisit the plan when scope changes or new
+evidence reveals a useful boundary, not whenever a counter crosses a threshold.
+
 Every selected implementation increment maps to its own PR. Several manifest
 tasks can still belong to that PR. A manifest task is not necessarily an issue
 or a whole PR.
@@ -119,8 +134,15 @@ supported, testable state. Document:
 - Cleanup obligations if the project stops here.
 
 Distinguish implementation dependencies, PR merge dependencies, deployment or
-data prerequisites, and activation dependencies. Do not turn a preferred order
-into a strict dependency, or omit a real one to make a plan look parallel.
+data prerequisites, activation dependencies and chosen stack ordering.
+Record the chosen order without claiming a technical dependency that does not
+exist, or omitting a real one to make a plan look parallel.
+
+Prefer a stack for related increments that deliver one feature, even when
+each could land independently. The human can later merge the whole stack or
+an ordered lower portion. PR boundaries control review scope; stack grouping
+controls presentation and order. Neither choice grants this skill permission
+to merge.
 
 Use an explicit acyclic dependency graph for PRs and tasks. Arrange dependent
 PRs into bottom-to-top branch chains: the first targets the intended base branch,
@@ -133,8 +155,9 @@ Record the predecessor in `dependencies` and its branch in `target`. Every
 prerequisite must be in that predecessor chain. Linearize fan-in or fan-out
 before approval rather than inventing integration merges or putting one PR in
 multiple native stacks. Independent chains can target the same default branch.
-Use `gh stack` when available; the ordinary dependent-PR chain is the fallback
-when it is unavailable. Stack creation or linking never grants merge authority.
+Use native GitHub REST stacks as [STACKS.md](STACKS.md) describes, not the
+`gh stack` extension. Explain an ordinary-chain fallback when native support
+is unavailable. Stack creation or linking never grants merge authority.
 
 Deliver eligible drafts before independent review, then review from base to tip.
 Resolve `restack_owned_branches` at initial approval: parent corrections may
@@ -198,7 +221,10 @@ and approve that bounded increment separately; its result informs a later plan
 rather than authorizing it.
 
 If later evidence changes approved scope, record a proposed revision for the
-existing plan and manifest approval process. Do not rewrite an active manifest,
+existing plan and manifest approval process before implementing that addition.
+Reassess PR boundaries, stack order and estimates in the same proposal. An
+occasional newly discovered split is valid, but does not replace upfront
+planning. Do not rewrite an active manifest,
 mark unperformed work complete, skip required checks, or assume a replacement
 plan can be spliced into an existing run. Preserve prior evidence and consumed
 allowances. Continue unaffected authorized work where the controller permits;
@@ -301,6 +327,8 @@ manifest fields.
 | Record | Required meaning |
 | --- | --- |
 | Delivery recommendation | One PR or several; reasons for the selected boundaries and material rejected alternatives. |
+| Review scope and estimate | Separable parts and estimated reviewable size for each PR, excluding JSDoc, generated files and lockfiles; concrete reasons for bundling standalone tooling or additive preparation. |
+| Stack grouping | Related PRs grouped bottom-to-top, ultimate target, technical versus chosen ordering, and safe whole-stack or ordered partial landing options for the human. |
 | Increment map | Stable ID, goal or value, scope, proposed PR, issue or parent section and whether that PR may close it, true dependencies, and safe post-merge state. |
 | Boundary contracts | Producers, consumers, shared authoritative contract, compatibility obligations and checks at each meaningful split. |
 | Prerequisite evidence | Required outcome and evidence source per dependency, its revision or environment, and handling of cancelled or replaced prerequisites. |
@@ -335,6 +363,7 @@ Generic planning outcomes for common situations:
 | Small cohesive fix | One PR with explicit no-flag reasoning and no child issues, as in the compact record above. |
 | Existing-feature improvement plus a larger new feature | Ship the standalone improvement first when it has value on its own, such as faster search results that help even if a new search mode never ships. State that value and keep the larger feature in later increments. |
 | Additive preparation without immediate user value | A separate PR adding an optional response field is acceptable when old clients ignore it, its purpose for the next increment is concrete, and leaving it unused if the project stops is harmless. Without that compatibility evidence, keep it with its consumer. |
+| One feature with standalone tooling, read contracts and a write path | Plan the tooling, compatible read/preparation work and write behavior as small PRs before coding. Group them as one stack even if lower increments could land alone. Do not use eventual feature completeness as an atomicity veto. |
 | Useful slices with strict dependencies | Prepare read-only viewing, editing and sharing as successive PRs, each based on the previous branch. Complete the whole unmerged chain for separate review. A layer without user value, such as storage alone, needs the additive-preparation evidence above. Record the branch chain and size the review and publication limits for every increment. |
 | Producer and consumer in separate increments | Record the shared interface, defaults and error behavior in the design, with producer contract checks and consumer compatibility checks. Implementation paths stay hints, and several tasks can share one issue. |
 | Closed, cancelled or partial prerequisite | Verify the actual accepted prerequisite commit and its presence in the dependent base, not an issue's closed status. A migration also needs evidence it ran in the target environment. A cancelled prerequisite stays unresolved until equivalent evidence or a justified revision replaces it; never merge it to force progress. |
