@@ -2,7 +2,8 @@
 """Private, bounded development-run bookkeeping. Does not launch models or publish.
 
 The caller executes returned assignments using its native host. Native permissions
-remain authoritative. JSON results use stdout; errors use stderr and exit 2.
+remain authoritative. Results use stdout (JSON except plain summary); errors
+use stderr and exit 2.
 """
 
 import argparse
@@ -1420,6 +1421,9 @@ def main():
             folder = Path(args.store).resolve()
             if args.command == "watch":
                 return monitoring.watch(folder, load, args)
+            if args.command == "summary":
+                print(monitoring.summary(load(folder), as_json=args.json))
+                return 0
             if args.command == "model-report":
                 path = models.write(load(folder), args)
                 result = {"model_report": str(path)}

@@ -131,10 +131,13 @@ Relative sibling and absolute worktree paths are supported, with resolved
 destinations pinned and the private store separated from every checkout.
 
 The launcher provides the store path and runs
-`python3 "/absolute/plugin/scripts/development_run.py" watch "/private/run"`.
+`python3 "/absolute/plugin/scripts/development_run.py" watch "/private/run" --quiet`.
 The same command works from any session or terminal with access to the store.
-It reports assignment and review progress, all stopped outcomes and inactivity,
-without taking controller locks or changing state. It is not native run control.
+It reports logical stages, problems, stopped outcomes and inactivity without
+taking controller locks or changing state. Omit `--quiet` for detailed private
+monitoring; `summary "/private/run"` gives Done, In progress, Still to do and
+Budget using PR/task goals and observed evidence. Neither command is native run
+control. Monitor events and rearming stay internal, not per-event user updates.
 The launcher checks preflight early and does not wait solely for the host's
 completion notification.
 

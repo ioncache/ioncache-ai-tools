@@ -585,7 +585,38 @@ model calls or writes. It works from any directory and remains available when
 execution or progress recording is disabled. Protect its terminal output like
 `status` output; it is not a public audit.
 
-It shows the current assignment, PR positions, counted assignments, run condition,
+Launching agents use `watch STORE --quiet`. Quiet mode emits an immediate human
+projection, then only logical stage or problem changes and stopped/stale
+conditions. A stage identifies PR, task and role; review stages distinguish
+reviewers, adjudicators, validators, fixer and owner, with observed loop/cycle
+counters. Batch numbers, job counts, revisions, starts and report receipts do
+not themselves change a stage. Every observed durable update still resets
+inactivity, even if its output is suppressed. The initial observation uses
+persisted age when available; later observations use elapsed observer time.
+The independent `autonomous-development-quiet-monitoring: false` opt-out makes
+`--quiet` use detailed output instead. Its settings lookup is read-only.
+
+`summary STORE [--json]` projects the same state into Done, In progress, Still
+to do and Budget. It uses approved PR/task goals, category names, completed
+per-PR steps and ordered remaining stages for the run's pinned lifecycle.
+Reported categories are observations, not acceptance. Retained acceptance is
+identified separately from any current, unaccepted review. Findings are counts
+from retained inventory only; missing or unreadable inventory and inventory
+gaps remain unknown. Counts are not a fresh review of the current checkout.
+Budgets show consumed assignments and observed consumed/reserved review calls,
+including unknown historical accounting. They do not measure model tokens,
+cost or native retries. JSON keeps private diagnostic references in a separate
+`diagnostics` object; prose contains no raw report errors or internal IDs.
+The command never synchronizes settings and remains reachable with disabled
+execution, disabled progress or malformed settings. `status` and the writing
+`progress` command keep their existing contracts.
+
+Monitor events, native notifications and rearming are internal. Do not relay
+them individually. Human updates use these four headings at meaningful stage
+changes, blockers or terminal state, or no more often than every 15 minutes
+during otherwise unchanged long work.
+
+Detailed watch shows the current assignment, PR positions, counted assignments, run condition,
 and review-owner/leaf dispatches, reported categories and supplied loop/cycle
 counts. A stopped run exposes a bounded condition and a private
 `diagnostic_reference` to `RUN.json#/reason`, not the raw rejection message.

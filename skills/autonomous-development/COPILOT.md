@@ -81,8 +81,14 @@ Never reinterpret an older run's stages or resume it with a different executor.
 
 The claim records the native session and run ID before worker dispatch. Native
 agent records retain job labels, IDs, lifecycle and observed model resolution.
-Use native run detail/progress for live activity and the existing Python `watch`
-for durable assignment/review state. Missing observation is not missing work.
+Use native run detail/progress for live activity and Python `watch STORE --quiet`
+for durable assignment/review stages. Use `summary STORE` for Done, In progress,
+Still to do and Budget updates. Native events and monitor rearming are internal;
+never relay them individually. Update the human for meaningful stage changes,
+blockers or terminal state, or no more often than every 15 minutes during
+otherwise unchanged long work. Keep private diagnostics separate.
+Missing observation is not missing work, and a monitor threshold is not
+completion or cancellation evidence.
 Persisted observations are snapshots taken before the workflow returns, not a
 live terminal-status feed. Inspect native run detail for its current status.
 
