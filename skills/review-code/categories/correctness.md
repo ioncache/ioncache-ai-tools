@@ -47,21 +47,36 @@ sweep, per-file trace quota or exhaustive lifecycle checklist.
 
 ## Preserve the reasoning
 
-Use the existing candidate `requirement`, `trigger`, `behavior`, `consequence`,
-`evidence` and `uncertainty` fields to retain the compact sequence and source
-references. A list of suspicious operations is not a finding. Support each
-finding with a reachable trigger and consequence; retain counterevidence and
-supported rejections without weakening the supplied materiality policy.
-Source reasoning remains `inferred`, not an executed observation.
+When source reveals a plausible failure sequence with a consequential effect,
+save a provisional candidate before moving to unrelated reading. Do not wait
+for a confirmed defect: use its stable `key` and existing `requirement`,
+`trigger`, `behavior`, `consequence`, `evidence` and `uncertainty` fields to
+distinguish established facts from the specific premise still to investigate.
+This preserves a lead, not a verdict. A list of suspicious operations is not
+a finding, and source reasoning remains `inferred`, not an executed observation.
 
-Use the supplied caller and claim-source records when enabled. Keep an
-unfinished source question open, and preserve the next operation to investigate
-in progress `notes`. On continuation, resume that investigation rather than
-restart discovery. Keep a rejected hypothesis's decisive sequence and
-counterevidence in its existing `reason`; notes alone do not reach the final
-report. If progress or claim-source helpers are disabled or unavailable,
-retain the reasoning in the assigned draft and continue under the existing
-report contract. No new report fields or helper dependency are required.
+Use the supplied caller and claim-source records when enabled. Register the
+provisional candidate's same key in `claim_sources` with status `open`, including
+known necessary source paths. Keep the next discriminating source question in
+`notes`, but never keep the lead only there: notes alone do not reach the final
+report or independent assessment. Follow the actual caller that could establish
+or refute the missing premise, rather than treating an unverified premise as
+counterevidence.
+
+On continuation, restore unfinished candidates and their source questions
+before choosing more reading. Finishing the file inventory does not settle
+those questions. Before submission, reconcile each retained lead with a
+source-supported consequence, a supported rejection, or a precise unresolved
+gap. Keep a rejection's decisive sequence and counterevidence in its existing
+`reason`. If permitted investigation cannot resolve a consequential premise,
+retain the candidate's uncertainty and the limitation; an unfinished source
+trace remains open in a partial report under the existing protocol. Do not
+drop it or invent a rejection to make the report complete.
+
+If progress or claim-source helpers are disabled or unavailable, keep the same
+provisional candidates and unresolved questions in the assigned draft. Continue
+other permitted investigation without adding a helper dependency, report field,
+finding quota or weaker materiality policy.
 
 Source-supported investigation is sufficient. Do not require tests or probes
 to establish a finding, and honor `checks: source` and all supplied tool limits.

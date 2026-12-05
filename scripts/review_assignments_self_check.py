@@ -115,15 +115,21 @@ class ReviewAssignmentTests(unittest.TestCase):
         rejected = {"key": "serialized", "reason":
                     "The supplied caller serializes writes, so a second writer cannot interleave."}
         notes = ["Trace the consumer after the failed first operation before deciding."]
+        open_claim = {
+            "key": candidate["key"], "paths": self.request["files"], "status": "open",
+            "reason": "The next operation's recovery behavior remains to be traced.",
+        }
         review_work.checkpoint(packet, {
             "reads": [{"path": "producer.py", "start": 1, "end": 2, "evidence": "view:1-2"}],
-            "candidates": [candidate], "rejected_hypotheses": [rejected], "notes": notes})
+            "candidates": [candidate], "claim_sources": [open_claim],
+            "rejected_hypotheses": [rejected], "notes": notes})
         resumed = review_work.status(json.loads(json.dumps(packet)))
         self.assertEqual(resumed["pending"]["producer.py"], [[3, 3]])
         self.assertEqual(resumed["pending"]["consumer.py"], [[1, 3]])
         self.assertEqual(resumed["candidates"], [candidate])
         self.assertEqual(resumed["rejected_hypotheses"], [rejected])
         self.assertEqual(resumed["notes"], notes)
+        self.assertEqual(resumed["open_claims"], [candidate["key"]])
         self.assertEqual(resumed["read_log"], [])
         review_work.checkpoint(packet, {"reads": [
             {"path": "producer.py", "start": 3, "end": 3, "evidence": "view:3"},
@@ -133,6 +139,18 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual({row["path"] for row in resumed["read_log"]}, set(self.request["files"]))
         self.assertEqual(resumed["candidates"], [candidate])
         self.assertFalse(Path(packet["result_file"]).exists())
+        partial = review_work.write_report(packet, self.attempt(packet, outcome="partial")["result"])
+        self.assertEqual(partial["candidates"], [candidate])
+        self.assertEqual(partial["coverage"]["claim_sources"], [open_claim])
+        complete = copy.deepcopy(partial)
+        complete["outcome"] = "complete"
+        complete["coverage"]["claim_sources"].append({
+            "key": rejected["key"], "paths": self.request["files"], "status": "complete",
+            "reason": rejected["reason"],
+        })
+        with self.assertRaisesRegex(ValueError, "Unfinished claim sources"):
+            review_work.write_report(packet, complete)
+        self.assertEqual(json.loads(Path(packet["result_file"]).read_text()), partial)
         review_work.checkpoint(packet, {"claim_sources": [
             {"key": key, "paths": self.request["files"], "status": "complete",
              "reason": "Offline fixture retains both the first operation and the subsequent caller."}
@@ -167,6 +185,17 @@ class ReviewAssignmentTests(unittest.TestCase):
                     self.claim_sources_fixture(attempt["result"])
                 checked = assignments.check_report(plan, attempt)
                 self.assertTrue(checked["structurally_complete"], checked)
+                attempt["result"]["candidates"][0]["uncertainty"] = [
+                    "The supplied source does not establish the failure callback."]
+                attempt["result"]["outcome"] = "partial"
+                attempt["result"]["limitations"] = ["The failure callback premise remains unresolved."]
+                if claims:
+                    attempt["result"]["coverage"]["claim_sources"][0].update(
+                        status="open", reason="Locate the callback producer before deciding.")
+                checked = assignments.check_report(plan, attempt)
+                self.assertFalse(checked["structurally_complete"], checked)
+                self.assertEqual(checked["normalized_result"]["candidates"],
+                                 attempt["result"]["candidates"])
         self.request["review_options"]["configuration"]["review_features"]["review-correctness"] = False
         disabled = assignments.prepare(self.request)
         self.assertNotIn("correctness", disabled["packets"])

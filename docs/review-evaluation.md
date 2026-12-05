@@ -145,6 +145,28 @@ reports, scoring annotations and native measurements remain retained; the
 verified evaluator result identity is
 `8b99b67dd1b380fdbd5e3316602dd724c00b48661641cd876123caa3380a4cc6`.
 
+### Follow-up investigation
+
+Inspection of the retained discovery records found a concrete continuation gap.
+One candidate reviewer noticed a consequential failure-path question and saved
+it in progress notes, but never registered it as a provisional candidate or open
+source trace. The final report omitted that question without a supported
+rejection or a specific unresolved gap, despite claiming completion.
+
+The existing helper preserves registered candidates and open source traces
+through continuation and partial reports. It cannot infer a missing
+investigation from prose notes or establish that acknowledged reads settled it.
+The revised category guidance therefore requires saving a provisional candidate
+when a source-grounded lead appears, retaining its uncertainty, and reconciling
+it before submission. Notes carry the next step, not the only copy of the lead.
+The same discipline applies when evidence helpers are disabled.
+
+This is one observed loss of an investigative lead, not an explanation for every
+miss or proof that the revised guidance improves discovery. The earlier trial
+and its failed acceptance result remain unchanged. Offline checks exercise the
+recorded-lead continuation and unresolved handoff; a new controlled native
+comparison requires a separately approved finite budget.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
