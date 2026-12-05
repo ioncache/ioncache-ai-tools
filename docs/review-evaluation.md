@@ -167,7 +167,7 @@ and its failed acceptance result remain unchanged. Offline checks exercise the
 recorded-lead continuation and unresolved handoff; a new controlled native
 comparison requires a separately approved finite budget.
 
-### Interrupted follow-up comparison
+### Recorded follow-up comparison
 
 A separately approved follow-up evaluated candidate `e1f2374` against the same
 subject and both original baselines. Its budget allowed 14 assignments within
@@ -190,19 +190,55 @@ shutdown. Its native stream ended with exit code 130, but the supervisor did not
 retain a terminal receipt. Later inspection found no matching native process;
 that does not establish process-group shutdown.
 
-No discovery assignment was restarted. Independent assessments and scoring did
-not run because the required six-report comparison was unavailable. The result
-is **incomplete**, not zero detections or a finding-quality pass. The earlier
-failed quality result remains unchanged, and the revised guidance's discovery
-effect remains unmeasured.
+The initial interruption was retained as incomplete, not zero detections.
+Further user authorization allowed both interrupted reviewers to continue in
+their original sessions. Their source, category instructions and native
+permission grants stayed unchanged. The amended trial instructions allowed one
+already-permitted alternative per denied operation, such as invoking the helper
+directly without a pipeline. Remaining gaps stayed visible, and a tool denial
+no longer cancelled unrelated workers.
 
-Before another comparison, the shared trial setup needs to exercise the actual
-permitted helper command forms, not just any successful tool call. Instructions
-must distinguish a denied command from an allowed alternative, such as invoking
-the helper directly without a pipeline. Any bounded recovery policy must be
-agreed and frozen before launch, without expanding native permissions or
-silently retrying discovery. The interrupted trial's instructions and evidence
-remain unchanged.
+Both continuations completed. All six discovery reports received fresh
+independent assessments, followed by independent scoring within the original
+deadline. No fresh replacement discovery was launched. Native discovery and
+assessment reported Copilot CLI `1.0.121-2`, main model `gpt-6-astra` and effort
+`high`, without model or effort overrides.
+
+| Executing plugin | Eligible hypotheses surfaced: first / second run | Supported defects retained after assessment: first / second run |
+| --- | --- | --- |
+| Initial baseline `7d6f08d` | 1/23 / 0/23 | 1/23 / 0/23 |
+| Immediate predecessor `28c3316` | 2/23 / 2/23 | 1/23 / 2/23 |
+| Candidate `e1f2374` | 1/23 / 2/23 | 1/23 / 2/23 |
+
+No version surfaced any of the five held-out defects in either repetition.
+The first predecessor report preserved one additional uncertain hypothesis
+without proposing it; that is not an invalid verdict or an assessment loss.
+Every proposed eligible detection survived assessment. No run produced an
+actionable false positive on the seven eligible controls, but absence is not
+explicit rejection evidence.
+
+The candidate gained eligible detections over the initial baseline in the
+second repetition, but did not outperform the immediate predecessor. It also
+failed to preserve supported findings outside the reference denominator from
+both baselines. Scoring supported five out-of-denominator finding occurrences
+across the six runs and left six material occurrences unresolved despite their
+retention by assessors. These occurrences do not enlarge the denominator or
+establish complete actionable precision.
+
+All known combined discovery-plus-assessment resource measures stayed within
+the 25 percent ceiling in paired and aggregate comparisons. Complete process
+duration for the originally interrupted predecessor remains unknown, and some
+stage-specific measures exceeded the ceiling. Original and resumed work were
+included where observable, with native ordinary and compaction usage
+deduplicated. Preparation, controller and scorer usage was unavailable; these
+are not whole-trial costs or blanket resource acceptance.
+
+The quality result is **not accepted** against either baseline. The resumed
+sessions and amended recovery instructions limit comparison; this is not a
+category-only causal result. The original failed trial and interruption records
+remain unchanged. Private scoring artifacts were hash-verified, and reexecuting
+the evaluator reproduced result identity
+`4e9ba08e03686470b6f513a07f7a83b3085933d46bfe0c40117a13a52eaa41f2`.
 
 ## Category-isolation acceptance
 
