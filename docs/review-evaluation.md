@@ -263,11 +263,58 @@ that compaction caused either miss. The earlier notes-only lead explains a
 different loss after a hypothesis was noticed; preserving leads cannot itself
 recover a failure sequence that was never identified.
 
-The next candidate changes investigation order: follow a behavior across its
+The tested candidate changes investigation order: follow a behavior across its
 caller, state owner and next consumer before unrelated inventory reading, and
 verify the actual scope of a relied-on safeguard. Whole-file coverage and
-existing opt-outs remain unchanged. This is a hypothesis to evaluate, not an
-established discovery improvement; the prior failed acceptance remains in force.
+existing opt-outs remain unchanged. The matched comparison below did not
+establish an accepted discovery improvement; prior failed outcomes remain
+unchanged.
+
+### Matched investigation-method comparison
+
+A predeclared ten-assignment, two-hour comparison ran candidate `f76178f`
+against `e1f2374`, with two fresh discovery runs per version, four independent
+assessments, an exposure audit and an independent scorer. All assignments
+finished before the deadline. No discovery or assessment was resumed or
+replaced. Common source-only permissions, recovery instructions and assessment
+instructions matched. Copilot CLI `1.0.121-2` reported main model `gpt-6-astra`
+with effort `high`, without overrides; loaded plugin receipts were verified.
+
+The audit preserved 23 eligible defects and 7 controls. Four defects and one
+control remained held out after conservatively retiring one additional holdout
+for recorded designer exposure. This changed exposure denominator is not a
+detection gain.
+
+| Executing plugin | Raw candidates: first / second run | Eligible hypotheses surfaced: first / second run | Supported eligible defects retained: first / second run |
+| --- | --- | --- | --- |
+| Immediate predecessor `e1f2374` | 2 / 2 | 1/23 / 1/23 | 1/23 / 1/23 |
+| Candidate `f76178f` | 3 / 2 | 2/23 / 1/23 | 1/23 / 1/23 |
+
+Each candidate repetition gained a different supported Medium-severity defect
+but lost the control's supported Low-severity detection. The retained count
+therefore tied while preservation failed. The first candidate surfaced another
+eligible positive only as a rejected hypothesis, not a proposed or retained
+finding. Every proposed eligible detection survived independent assessment.
+
+Neither version surfaced any of the four held-out defects. No eligible control
+became an actionable false positive; none received an explicit supported
+rejection either. Outside the reference denominator, the control had two
+supported candidate occurrences and the candidate had one. Two additional
+candidate occurrences remained materially unresolved. These are not confirmed
+gains or false positives, and complete actionable precision remains unknown.
+
+Combined discovery-plus-assessment measurements stayed within the 25 percent
+ceiling for both pairs and the aggregate. Some assessment-only usage measures
+exceeded it. Native final totals reconciled with compaction counted once;
+preparation, scorer and controller usage and currency costs remained unavailable.
+Worker sums are not whole-trial costs or elapsed wall time.
+
+The result is **not accepted**. This comparison tested the investigation-method
+change against `e1f2374`; it did not rerun the original issue baselines
+`7d6f08d` and `28c3316`, perform multi-category consolidation, or establish
+general quality. Original evidence remained unchanged. Independent evaluator
+reexecution reproduced identity
+`a1bbbf157106092310f8c7ff4f312617cb2bba9353ada93176d3792bf1a78117`.
 
 ## Category-isolation acceptance
 
