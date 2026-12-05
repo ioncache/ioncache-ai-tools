@@ -19,6 +19,10 @@ def policy(manifest, settings):
 def retain(progress, report):
     incoming = [{**item, "ledger": report.get("ledger"), "snapshot": report.get("snapshot")}
                 for item in reporting.records(report)]
+    retain_records(progress, incoming)
+
+
+def retain_records(progress, incoming):
     prior = progress.get("finding_inventory")
     if prior is None:
         prior = reporting.records(progress.get("review") or {})

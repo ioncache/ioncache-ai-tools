@@ -8,6 +8,7 @@ from uuid import uuid4
 import development_jobs as jobs
 import development_manifest as plan
 import review_ledger as review
+import review_reporting as reporting
 
 
 FEATURE = "autonomous-development-controlled-finish"
@@ -41,20 +42,26 @@ def report_sources(state, pr):
         ledger = item.get("report", {}).get("data", {}).get("ledger")
         if ledger:
             sources[ledger] = {"validation": "retained-ledger"}
-        directory = review.safe_path(Path(state["store"]), "reports/" + item["id"])
-        if directory.is_dir():
-            for path in directory.rglob("*.json"):
-                if not any(part.endswith(".scratch") for part in path.relative_to(directory).parts):
-                    sources.setdefault(str(path), {"validation": "unvalidated"})
+        if item["role"] == "review":
+            path = review.safe_path(Path(state["store"]), "reports/" + item["id"] + ".json")
+            sources.setdefault(str(path), {"validation": "unvalidated"})
+            for path in item.get("review_dispatch", {}).get("reservations", {}):
+                sources.setdefault(path, {"validation": "unvalidated"})
     return sources
 
 
-def candidate_keys(value):
+def candidate_values(value):
     if not isinstance(value, dict):
         return []
     values = value.get("candidates", value.get("findings", []))
-    if not isinstance(values, list):
-        return []
+    if isinstance(values, dict):
+        return [{**item, "key": item.get("key", key)} if isinstance(item, dict) else item
+                for key, item in values.items()]
+    return values if isinstance(values, list) else []
+
+
+def candidate_keys(value):
+    values = candidate_values(value)
     keys = [str(item.get("id", item.get("key", number))) if isinstance(item, dict) else str(number)
             for number, item in enumerate(values)]
     return keys if len(keys) == len(set(keys)) else [f"{number}:{key}" for number, key in enumerate(keys)]
@@ -80,6 +87,67 @@ def archive_sources(state, pr, directory):
             entry.update(path=None, sha256=None, candidates=[], limitation=str(error))
         inventory.append(entry)
     return inventory
+
+
+def retained_candidates(source):
+    if not source["path"]:
+        return {}
+    try:
+        value = json.loads(jobs.read_bytes(Path(source["path"])))
+    except (ValueError, RecursionError):
+        return {}
+    return dict(zip(candidate_keys(value), candidate_values(value)))
+
+
+def finding_updates(state):
+    value = state["finish"]
+    progress = state["prs"][value["pr"]]
+    retained = progress.get("finding_inventory")
+    prior = {item["key"]: item for item in (
+        retained if retained is not None else reporting.records(progress.get("review") or {}))}
+    sources = {item["id"]: (item, retained_candidates(item)) for item in checked_inventory(state)}
+    fixes = {(item["source"], item["candidate"]): item for item in value.get("fix_report", {}).get("fixes", [])}
+    grouped = {}
+    snapshot = plan.digest(plan.encode(value.get("verified", value["snapshot"])))
+    for decision in value["adjudication"]["decisions"]:
+        source, candidates = sources[decision["source"]]
+        candidate = candidates.get(decision["candidate"])
+        candidate = candidate if isinstance(candidate, dict) else {}
+        identifier = str(candidate.get("id", candidate.get("key", "")))
+        original_key = candidate.get("key") or candidate.get("id")
+        key = str(original_key) if original_key and decision["candidate"] == identifier else (
+            f"controlled-finish:{source['sha256'] or source['id']}:{decision['candidate']}")
+        record = grouped.setdefault(key, {**candidate, **prior.get(key, {}), "key": key,
+                                          "snapshot": snapshot, "controlled_finish_decisions": []})
+        result = fixes.get((decision["source"], decision["candidate"]))
+        record["controlled_finish_decisions"].append({
+            **copy.deepcopy(decision), "archive": source["path"], "sha256": source["sha256"],
+            "fix": copy.deepcopy(result)})
+    return [project_finding(item) for item in grouped.values()]
+
+
+def project_finding(item):
+    decisions = item["controlled_finish_decisions"]
+    outcomes = set()
+    for decision in decisions:
+        verdict = decision["verdict"]
+        disposition = {"fix": "open", "defer": "deferred", "reject": "rejected", "needs-input": "open"}[verdict]
+        validation = {"fix": "valid", "defer": "valid", "reject": "invalid", "needs-input": "uncertain"}[verdict]
+        if verdict == "fix" and decision["fix"] and decision["fix"]["outcome"] == "fixed":
+            disposition = "fixed"
+        outcomes.add((validation, disposition))
+    validation, disposition = next(iter(outcomes)) if len(outcomes) == 1 else ("uncertain", "open")
+    return {**item, "validation": validation, "disposition": disposition,
+            "reason": "\n".join(decision["reason"] for decision in decisions),
+            "evidence": list(dict.fromkeys([
+                *reporting.text_list(item.get("evidence")),
+                *(evidence for decision in decisions for evidence in decision["evidence"])]))}
+
+
+def retain_findings(state):
+    import development_followups as followups
+
+    followups.retain_records(state["prs"][state["finish"]["pr"]], finding_updates(state))
 
 
 def start(state, args, settings):
@@ -211,6 +279,7 @@ def adjudication(state, data):
     path = Path(state["finish"]["directory"]) / "adjudication.json"
     review.atomic_write(path, plan.encode(data))
     state["finish"]["adjudication_file"] = str(path)
+    retain_findings(state)
 
 
 def complete(state, assignment, data, settings):
@@ -249,6 +318,7 @@ def complete(state, assignment, data, settings):
         review.atomic_write(path, plan.encode(data))
         value["fix_report_file"] = str(path)
         state["prs"][value["pr"]]["verified"] = after
+        retain_findings(state)
     else:
         run.unchanged(value["verified"], assignment["before"])
         run.commit_result(state, assignment, data)
