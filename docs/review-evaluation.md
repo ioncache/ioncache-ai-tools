@@ -167,6 +167,43 @@ and its failed acceptance result remain unchanged. Offline checks exercise the
 recorded-lead continuation and unresolved handoff; a new controlled native
 comparison requires a separately approved finite budget.
 
+### Interrupted follow-up comparison
+
+A separately approved follow-up evaluated candidate `e1f2374` against the same
+subject and both original baselines. Its budget allowed 14 assignments within
+three hours, including six discovery assignments and no discovery retries.
+The independent reference audit retained 23 eligible defects and 7 controls,
+including 5 held-out defects and 1 held-out control. It withheld two unsupported
+positive premises and retired one prior holdout after additional designer
+exposure. These changed denominators are not evidence of improvement.
+
+Both initial-baseline discovery assignments completed. Only the second
+immediate-predecessor and candidate assignments completed. The first candidate
+assignment piped an authorized progress helper into `jq`, which was outside its
+native shell grant. The frozen trial instructions required stopping on any
+native permission denial, so the controller cancelled the remaining work.
+Successful startup and an earlier allowed tool call had not established that
+this later command composition was permitted.
+
+The first predecessor's supervisor also failed while checking process-group
+shutdown. Its native stream ended with exit code 130, but the supervisor did not
+retain a terminal receipt. Later inspection found no matching native process;
+that does not establish process-group shutdown.
+
+No discovery assignment was restarted. Independent assessments and scoring did
+not run because the required six-report comparison was unavailable. The result
+is **incomplete**, not zero detections or a finding-quality pass. The earlier
+failed quality result remains unchanged, and the revised guidance's discovery
+effect remains unmeasured.
+
+Before another comparison, the shared trial setup needs to exercise the actual
+permitted helper command forms, not just any successful tool call. Instructions
+must distinguish a denied command from an allowed alternative, such as invoking
+the helper directly without a pipeline. Any bounded recovery policy must be
+agreed and frozen before launch, without expanding native permissions or
+silently retrying discovery. The interrupted trial's instructions and evidence
+remain unchanged.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
