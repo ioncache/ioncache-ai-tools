@@ -240,6 +240,35 @@ remain unchanged. Private scoring artifacts were hash-verified, and reexecuting
 the evaluator reproduced result identity
 `4e9ba08e03686470b6f513a07f7a83b3085933d46bfe0c40117a13a52eaa41f2`.
 
+### Investigation of low discovery
+
+A retained normal review of the same 95-file change produced ten candidate
+occurrences across twelve categories and six consolidated actionable findings.
+Its correctness reviewer produced no candidates and one rejected hypothesis.
+The normal run used targeted checks and automatic model selection; its actual
+correctness-worker model is unknown. It is useful context, not a matched
+comparison proving why discovery was low.
+
+Two exposed misses were traced through both follow-up candidate runs: optional
+comparison configuration escaping before required output, and replay mutating
+a list shared with its original event. Native tool outputs contained the
+decisive source intact, including the strict configuration helper. Neither
+sequence appeared as a candidate or rejection. Notes summarized local
+validation and exception handling without recording these consequences.
+Independent assessment therefore did not remove these findings; discovery had
+not produced them.
+
+Both candidate runs compacted four times. That observation does not establish
+that compaction caused either miss. The earlier notes-only lead explains a
+different loss after a hypothesis was noticed; preserving leads cannot itself
+recover a failure sequence that was never identified.
+
+The next candidate changes investigation order: follow a behavior across its
+caller, state owner and next consumer before unrelated inventory reading, and
+verify the actual scope of a relied-on safeguard. Whole-file coverage and
+existing opt-outs remain unchanged. This is a hypothesis to evaluate, not an
+established discovery improvement; the prior failed acceptance remains in force.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
