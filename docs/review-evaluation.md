@@ -67,7 +67,7 @@ disabling progress or claim-source helpers does not disable this investigation
 method. Resumed phases retain their frozen instructions rather than adopting
 the installed revision.
 
-Finding-quality improvement from this instruction change remains unmeasured.
+The controlled comparison below did not meet the finding-quality criteria.
 Packet and progress self-checks establish delivery and evidence preservation,
 not that a reviewer discovers a defect.
 
@@ -85,7 +85,65 @@ retention. Preserve correct detections, supported rejections and justified
 uncertainty; count actionable false positives separately and assess unmatched
 discoveries before claiming precision. Freeze the authorized finite trial
 budget, quality criteria and acceptable runtime/cost effects before launch.
-No new native quality trial or acceptance result is recorded here.
+
+### Recorded correctness comparison
+
+An approved source-only trial reviewed the full 95-file historical change twice
+per plugin version, with six independent report assessments and one independent
+scorer. Copilot CLI reported version `1.0.121-2`, main model `gpt-6-astra` and
+effort `high`; no model or effort override was supplied. Each native reviewer
+and assessor produced a matching loaded-plugin receipt.
+
+The subject was `3b17856ca8fa779472e75f1824e39d970eb7086a` against
+`614ab6deb33afb357c139f67e4c066d422b34083`. Independent preparation established
+25 eligible material correctness defects and 7 no-change controls. Of these,
+6 defects and 1 control were held out relative to recorded designer access,
+not guaranteed historical secrecy. Another 72 reference entries remained
+excluded or unresolved. Expected answers and reserved membership stayed out of
+discovery and instruction design.
+
+| Executing plugin | Eligible defects surfaced: first / second run | Held-out defects surfaced: first / second run |
+| --- | --- | --- |
+| Initial baseline `7d6f08d` | 0/25 / 2/25 | 0/6 / 0/6 |
+| Immediate predecessor `28c3316` | 0/25 / 0/25 | 0/6 / 0/6 |
+| Candidate `5af645e` | 0/25 / 0/25 | 0/6 / 0/6 |
+
+The baselines shared correctness text but differed in their surrounding
+protocol, runtime and available configuration fields.
+The two initial-baseline detections survived independent assessment. The
+candidate did not preserve them in the paired second run and showed no gain
+within the frozen reference against either baseline. No eligible control was
+reported as actionable in any run; absence is not explicit rejection evidence.
+
+Across all versions, the scorer also supported four material finding
+occurrences outside the reference denominator and left five material
+occurrences unresolved. One supported candidate-only extra appeared once,
+not in both repetitions. These observations did not change the frozen
+denominators or establish complete actionable precision.
+
+Aggregate measured discovery and assessment resources stayed within the
+approved 25 percent increase against both baselines. However, the second
+candidate run exceeded the initial baseline's input-token and summed API-duration
+limits. Stage-only comparisons
+also varied, so the trial does not establish blanket resource acceptance.
+Native accounting includes separately observed compaction work. Summed API
+or process durations are resource measures, not elapsed wall time.
+Preparation and scorer usage were unavailable, so these are not whole-trial
+cost measurements. One failed compaction lacked per-attempt usage, although
+recorded billed totals reconciled.
+
+The launcher retained its startup failures separately. Assessors continued in
+their original sessions after an identical authorized diff was copied inside
+their existing read grants; permissions were not expanded. Their interruption
+and continuation limit runtime comparability. The endpoint was the independently
+assessed correctness report, not consolidation, a canonical multi-category
+review or user-visible delivery.
+
+The quality result is **not accepted**. This single historical subject and two
+repetitions do not establish a causal or general quality guarantee. Private
+reports, scoring annotations and native measurements remain retained; the
+verified evaluator result identity is
+`8b99b67dd1b380fdbd5e3316602dd724c00b48661641cd876123caa3380a4cc6`.
 
 ## Category-isolation acceptance
 
