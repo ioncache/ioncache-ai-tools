@@ -451,6 +451,85 @@ trace evidence binds the original reports, tool streams, frozen source and
 analysis script; its verified identity is
 `84a55c1a6042f63379d382ce991380aca6921a9dda8f92ad281f98e6f21679bd`.
 
+### Invocation and continuation diagnostics
+
+Within a subsequently approved two-hour work window, two bounded comparisons
+tested separate changes to the correctness instructions. Each used four fresh
+source-only discovery assignments and one independent assessor, with no retries
+or replacements. Both retained the same eight-file scope and supporting callers.
+The first added guidance distinguishing separate invocations of a dependency.
+The second compared that candidate with the same text plus a sentence requiring
+continued investigation of other relevant boundaries after finding a defect.
+Neither private candidate was added to the shipped instructions.
+
+Three distinct mechanisms matter here: the later optional configuration read,
+the replay alias followed by a new write, and optional comparison-input retention
+before closure. The last is not another name for the configuration-read defect.
+All are exposed calibration material, not held-out cases.
+
+| Comparison | Condition | First report: supported mechanisms | Second report: supported mechanisms |
+| --- | --- | --- | --- |
+| Separate invocations | Published guide | Replay | Replay; input retention |
+| Separate invocations | Invocation candidate | Later read | Later read; replay |
+| Continue investigating | Invocation candidate | Later read; replay | Later read; replay |
+| Continue investigating | Invocation plus continuation candidate | Later read; replay; input retention | Later read; replay |
+
+The first candidate found the later-read sequence in both reports, versus neither
+matched control. However, it lost the control's replay finding in the first pair
+and its distinct input-retention finding in the second. This fails preservation;
+the gain does not establish overall improvement. All six final candidates had
+supported correctness cores.
+
+The second candidate preserved the matched controls' findings and added the
+retention mechanism in one pair. Its other report still omitted that mechanism.
+The predeclared positive criterion required all three mechanisms in both
+candidate reports, so this result is mixed, not a pass. The later-read and replay
+findings were already present in both controls; they are not gains attributable
+to the continuation sentence. All eight final candidates had supported cores.
+Each report contained two candidates, but one bundled two distinct mechanisms.
+Candidate counts therefore differ from mechanism matches.
+
+An absent finding is not an explicit rejection. Neither assessment found a final
+rejection of the exact exposed sequence. The supported counterexample remains:
+persistently invalid settings fail before optional comparison. That does not
+refute a separate later-only read failure after required reads succeed.
+
+Native usage also limits the conclusions. The following ratios compare candidate
+with control within each experiment; input counts include cached input reported
+by the native host.
+
+| Comparison | Input-token ratios, pairs 1 and 2 | Aggregate input-token ratio | API-duration ratios, pairs 1 and 2 |
+| --- | --- | --- | --- |
+| Separate invocations | 1.804; 1.300 | 1.523 | 1.143; 1.079 |
+| Continue investigating | 0.996; 0.722 | 0.879 | 0.990; 0.818 |
+
+The first candidate exceeded the 25 percent input-token increase target in both
+pairs. The second stayed within that target relative to its own control, but
+this does not establish its cost relative to the published guide. Native CLI
+versions differed between experiments, so absolute cross-experiment comparisons
+do not isolate an instruction effect. These are worker observations, not total
+investigation elapsed time or currency costs.
+
+All ten native assignments completed with verified plugin-source receipts,
+unchanged frozen inputs and no observed permission denials. Model and effort
+observations matched within each experiment. These checks establish delivery and
+comparability of recorded inputs, not comprehension, causal effects or stable
+future detection rates.
+
+As predeclared, the mixed second result ended this sequence of local prompt
+tuning. No broader comparison was launched and neither candidate was promoted.
+A separate exposure audit retained 23 eligible positives and seven controls,
+including four positive and one control held out relative to recorded designer
+access. It added no cases, retired none further and produced no new score.
+Reference availability does not override the failed calibration criterion.
+
+Earlier evaluation scores remain unchanged, and issue #134 remains unaccepted.
+The private evidence identities are
+`63ed649e34b8d7c63986d0e2bb2078f42ca104655ab79fbecbeb52b30110eaa6`
+and `ae2f449c8b4a1dcbf222a5760974c01b07662b654cb0758108a43ec2a76bcfa5`.
+Further work needs a distinct, evidence-backed approach, not repeated local
+wording changes until a favorable sample appears.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
