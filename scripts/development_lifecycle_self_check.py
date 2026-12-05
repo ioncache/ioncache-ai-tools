@@ -73,6 +73,7 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         fixture = self.fixture
         fixture.plan["configuration"]["execution"]["models"] = {
             "implement": {"model": "unavailable-fixture", "effort": "high", "fallback": "configured"}}
+        fixture.request_models(fixture.plan["configuration"]["execution"]["models"])
         root = self.start()
         assignment = fixture.state["assignment"]
         args = ("--key", assignment["key"], "--role", "implement",

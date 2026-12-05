@@ -109,6 +109,8 @@ class DevelopmentRunTests(unittest.TestCase):
                               check=True, capture_output=True, text=True).stdout.strip()
 
     def cli(self, *args, ok=True, stdin=None):
+        if args[0] == "validate" and "--root" not in args:
+            args = (*args, "--root", self.root)
         result = run_main(development, args, env=self.env, process=uses_process(self),
                           input=None if stdin is None else json.dumps(stdin))
         self.assertEqual(result.returncode, 0 if ok else 2, result.stdout + result.stderr)
@@ -335,8 +337,10 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertTrue(development.load(self.store)["preflight"])
 
     def test_unsupported_effort_is_rejected_before_reservation(self):
+        choices = {role: {"model": None, "effort": None, "fallback": "configured"} for role in models.ROLES}
+        choices["preflight"]["effort"] = "xhigh"
+        self.request_models(choices)
         self.init()
-        choices = {role: {"model": None, "effort": "high", "fallback": "configured"} for role in models.ROLES}
         choices["preflight"]["effort"] = "ultra"
         path = self.folder / "efforts.json"
         path.write_text(json.dumps(choices))
@@ -3400,6 +3404,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.plan["configuration"]["execution"].update(
             provider="copilot-workflows",
             models={"preflight": {"model": "fixture-native", "effort": "minimal", "fallback": "fail"}})
+        self.request_models(self.plan["configuration"]["execution"]["models"])
         self.init()
         before = (self.store / "RUN.json").read_bytes()
         missing = self.handoff("prepare", "--provider", "copilot-workflows", ok=False)
@@ -3502,6 +3507,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.plan["configuration"]["execution"].update(
             provider="copilot-workflows",
             models={"preflight": {"model": "fixture-native", "effort": "high", "fallback": "fail"}})
+        self.request_models(self.plan["configuration"]["execution"]["models"])
         self.init()
         batch = self.copilot_handoff("prepare")
         boundary = ("--batch", batch["batch"])
@@ -3519,6 +3525,11 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(observed["selected_model"], "fixture-native")
         self.assertEqual(observed["actual_model"], "observed-model")
         self.assertEqual(observed["selected_effort"], "high")
+        visible = self.cli("status", self.store)["role_models"]["preflight"]
+        self.assertEqual(visible["selected_model"], "fixture-native")
+        self.assertEqual(visible["observed_models"], ["observed-model"])
+        self.assertIn("observed during this run: observed-model", development.monitoring.summary(
+            development.load(self.store)))
         self.assertIsNone(observed["actual_effort"])
         self.assertEqual(observed["source"], "native-workflow")
         before = (self.store / "RUN.json").read_bytes()
@@ -7627,16 +7638,25 @@ class DevelopmentRunTests(unittest.TestCase):
             self.assertEqual(item["actual_model"], "observed-" + item["role"])
             self.assertNotEqual(item["actual_model"], item["selected_model"])
 
+    def request_models(self, choices):
+        self.plan["configuration"]["execution"]["model_requests"] = {
+            "store": str(self.store),
+            "roles": {role: {"model": choice.get("model"), "effort": choice.get("effort"),
+                             "instruction": f"Use {choice.get('model')} at {choice.get('effort')} for {role}"}
+                      for role, choice in choices.items()
+                      if choice.get("model") is not None or choice.get("effort") is not None}}
+
     def test_manifest_native_choices_and_review_overrides_keep_old_identity(self):
         original = manifest.validate(self.plan, self.bundle)
         self.assertEqual(original["identity"], manifest.digest(manifest.encode(self.plan)))
         execution = self.plan["configuration"]["execution"]
         execution["models"] = {
-            "development-control": {"model": "native-cheap", "effort": "low", "fallback": "fail"},
+            "development-control": {"model": None, "effort": None, "fallback": "configured"},
             "implement": {"model": "native-capable", "effort": "high", "fallback": "fail"},
         }
         execution["review_options"] = {"reviewer_model": "native-reviewer", "reviewer_effort": "high",
                                        "run_details": True}
+        self.request_models({**execution["models"], "reviewer": {"model": "native-reviewer", "effort": "high"}})
         self.init()
         self.next()
         options = self.state["assignment"]["model_selection"]["review_options"]
@@ -7657,8 +7677,9 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_audit_models_use_effective_review_dispatch_without_advisory_records(self):
         execution = self.plan["configuration"]["execution"]
         execution["models"] = {
-            "reviewer": {"model": "manifest-reviewer", "effort": "high", "fallback": "fail"}}
+            "reviewer": {"model": "effective-reviewer", "effort": "medium", "fallback": "fail"}}
         execution["review_options"] = {"reviewer_model": "effective-reviewer", "reviewer_effort": "medium"}
+        self.request_models(execution["models"])
         batch, _, _ = self.dispatched_reviewers_fixture()
         self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         self.handoff("collect", "--batch", batch["batch"])
@@ -7709,6 +7730,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.plan["configuration"]["execution"]["models"] = {
             "preflight": {"model": "native-explicit", "effort": "high", "fallback": "configured"}
         }
+        self.request_models(self.plan["configuration"]["execution"]["models"])
         self.init()
         first = self.next()
         args = ("--key", first["key"], "--role", "preflight", "--reason", "Native model rejected",
@@ -7738,9 +7760,11 @@ class DevelopmentRunTests(unittest.TestCase):
 
     def test_launch_only_fallback_policy_survives_durable_recovery(self):
         self.plan["limits"]["attempts"] = 3
-        self.init()
         choices = {role: {"model": "native-" + role, "effort": "high", "fallback": "fail"}
                    for role in models.ROLES}
+        choices["development-control"] = {"model": None, "effort": None, "fallback": "configured"}
+        self.request_models(choices)
+        self.init()
         self.mutate("next", "--models", json.dumps(choices))
         first = self.state["assignment"]
         self.finish(outcome="blocked")
@@ -7760,16 +7784,15 @@ class DevelopmentRunTests(unittest.TestCase):
     def model_optout_dispatch(self, feature):
         self.plan["configuration"]["execution"]["models"] = {
             "reviewer": {"model": "explicit-reviewer", "effort": "medium", "fallback": "fail"}}
+        self.request_models(self.plan["configuration"]["execution"]["models"])
         config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
         config.parent.mkdir(parents=True)
         config.write_bytes(manifest.encode({"features": {feature: False}}))
         self.init()
         self.preflight()
         self.prepare()
-        implementation = ({} if feature == "autonomous-development-model-selection"
-                          else {"model": "fixture-implement", "effort": "high"})
         observed = self.workflow("review-model-policy", {
-            "implement": implementation, "review-owner": {},
+            "implement": {}, "review-owner": {},
             "reviewer": {"model": "explicit-reviewer", "effort": "medium"}})
         self.assertIn("implement", observed)
         self.assertIn("reviewer", observed)

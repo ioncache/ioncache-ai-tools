@@ -25,6 +25,7 @@ import development_manifest as plan
 import development_audit as audit
 import development_progress as monitoring
 import development_models as models
+import development_model_policy as worker_models
 import development_dispatch as dispatches
 import development_jobs as jobs
 import development_finish as finishing
@@ -137,7 +138,8 @@ def initialize(args, *, continuation=None):
     root = Path(args.root).resolve()
     plan.require(Path(git(root, "rev-parse", "--show-toplevel")).resolve() == root,
                  "Use the repository worktree root")
-    feature(root)
+    settings = feature(root)
+    worker_models.validate(manifest["configuration"]["execution"], settings, store=args.store)
     repository = manifest["repository"]
     plan.require(git(root, "remote", "get-url", repository["remote"]) == repository["url"],
                  "Repository remote does not match the approved manifest")
@@ -489,6 +491,8 @@ def reserve(state, settings, launch_models=None):
     replanning.require_execution(state)
     plan.require(state["outcome"] == "running", "Run is stopped; inspect it before resuming")
     plan.require(state["active"] is None, "An assignment is outstanding; collect or reconcile it first")
+    worker_models.validate(state["manifest"]["configuration"]["execution"], settings,
+                           store=state["store"], launch=launch_models)
     if launch_models is not None:
         models.configuration({"provider": state["manifest"]["configuration"]["execution"]["provider"],
                               "models": launch_models})
@@ -1151,10 +1155,10 @@ def task_details(manifest, task_id):
 
 def model_policy(state, settings):
     return {
+        "worker_policy": True,
         "enabled": "autonomous-development-model-selection" in settings.catalog and
                    "autonomous-development-model-selection" not in settings.disabled,
-        "review_auto_enabled": "review-auto-model-selection" in settings.catalog and
-                               "review-auto-model-selection" not in settings.disabled,
+        "review_auto_enabled": False,
         "review_options": models.review_choices(state["manifest"]["configuration"]["execution"]),
     }
 
@@ -1170,6 +1174,7 @@ def summary(state, settings=None):
             "execution": {**plan.execution(state["manifest"]),
                           "models": state["manifest"]["configuration"]["execution"].get("models", {})},
             "model_selection": model_policy(state, settings),
+            "role_models": worker_models.role_summary(state),
             "input_error": input_error(state),
             "consumed_assignments": replanning.consumed(state), "limits": state["manifest"]["limits"],
             "controlled_finish": finishing.audit_summary(state, state.get("finish", {}).get("pr")),
@@ -1413,6 +1418,8 @@ def parser():
     validate = commands.add_parser("validate")
     validate.add_argument("manifest")
     validate.add_argument("--provider", help="Check the selected packaged execution adapter")
+    validate.add_argument("--root", default=os.getcwd(), help="Repository root for model policy settings")
+    validate.add_argument("--store", help="Intended run store for checking model-request scope")
     initialize = commands.add_parser("init")
     initialize.add_argument("manifest")
     initialize.add_argument("--provider", help="Refuse incompatible packaged execution before creating state")
@@ -1462,6 +1469,8 @@ def main():
         if args.command == "validate":
             result = plan.read(args.manifest)
             plan.require_provider(result["manifest"], args.provider)
+            worker_models.validate(result["manifest"]["configuration"]["execution"],
+                                   feature_settings({"cwd": args.root}), store=args.store)
         elif args.command == "init":
             result = summary(initialize(args))
         else:

@@ -6,9 +6,10 @@ not permission to expand scope. Normalize review-role choices with
 `scripts/review_options.py` under review-code `OPTIONS.md`, preserving explicit
 choice provenance and saved options. Do not reinterpret defaults as user choices.
 
-The adapter passes resolved native `model` and `effort` options under
-[MODELS.md](MODELS.md). Resolve role suitability before launch, respecting
-explicit review options, manifest overrides and native restrictions. Record
+The adapter omits native `model` and `effort` by default under
+[MODELS.md](MODELS.md). Only matching user-typed, run-scoped requests may supply
+overrides. Do not select stronger models or higher effort for difficult roles,
+including review. Record
 requested and actually observed identity separately; never change host settings
 to emulate a choice. An unavailable model observation stays unknown.
 

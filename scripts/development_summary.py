@@ -4,6 +4,7 @@ from pathlib import Path
 
 import development_manifest as plan
 import development_lifecycle as lifecycle
+import development_model_policy as worker_models
 import development_replan as replanning
 import review_reporting
 
@@ -232,7 +233,8 @@ def project(state, observed):
     return {"objective": manifest["objective"], "condition": observed["condition"],
             "preflight_complete": bool(state["preflight"]), "done": done,
             "in_progress": in_progress, "still_to_do": todo, "findings": findings,
-            "budget": budget(state), "diagnostics": diagnostics}
+            "budget": budget(state), "diagnostics": diagnostics,
+            "role_models": worker_models.role_summary(state)}
 
 
 def render(value):
@@ -281,4 +283,20 @@ def render(value):
     lines.append(f"- Per-review limits: {allowance['review_loops']} loops, "
                  f"{allowance['fix_cycles']} fix cycles per loop")
     lines.append("- Model tokens, cost and native retries are not measured")
+    lines.extend(["", "Worker models"])
+    grouped = {}
+    for role, choice in value["role_models"].items():
+        label = choice["selected_model"] or choice["resolution"]
+        if choice["selected_effort"] is not None:
+            label += "; requested effort: " + choice["selected_effort"]
+        else:
+            label += "; native effort (no override)"
+        if choice["observed_models"]:
+            label += "; observed during this run: " + ", ".join(choice["observed_models"])
+        else:
+            label += "; actual model unknown"
+        if choice["observation_error"]:
+            label += "; some model records unavailable"
+        grouped.setdefault(label, []).append(role_name(role))
+    lines.extend("- " + ", ".join(roles) + ": " + label for label, roles in grouped.items())
     return "\n".join(lines)

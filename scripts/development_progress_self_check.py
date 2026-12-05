@@ -24,6 +24,7 @@ def state(tmp_path):
     store.mkdir()
     approved = {
         "objective": "Deliver clearer progress",
+        "configuration": {"execution": {"provider": "claude-workflows", "environment": "local"}},
         "permissions": {"screenshots": False, "publish_audit": True},
         "limits": {"assignments": 30, "attempts": 2, "review_loops": 3,
                    "fix_cycles": 2, "review_dispatches": 40},
@@ -51,7 +52,8 @@ def state(tmp_path):
 
 def batch(state, role, *, name="batch-private", submitted=False):
     state["active"]["handoff"] = name
-    job = {"role": role, "prompt": "PRIVATE-PROMPT", "packet": {"review_type": "code-complexity"}}
+    job = {"role": role, "options": {}, "prompt": "PRIVATE-PROMPT",
+           "packet": {"review_type": "code-complexity"}}
     state["handoffs"][name] = {
         "id": name, "assignment": state["active"]["id"], "status": "claimed",
         "spec": {"jobs": [job]}, "started": {}, "submitted": {"1": {}} if submitted else {}, "failures": {},

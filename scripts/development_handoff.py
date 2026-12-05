@@ -92,9 +92,6 @@ def persist(folder, state):
 
 
 def choices(args, settings, provider=execution.CLAUDE):
-    configured = "autonomous-development-model-selection" in settings.disabled
-    plan.require(args.models_file or args.configured_models or configured,
-                 "Supply --models-file with resolved choices, or explicitly select --configured-models")
     values = read_json(Path(args.models_file)) if args.models_file else {
         role: {"model": None, "effort": None, "fallback": "configured"} for role in models.ROLES}
     values.setdefault("development-control", {"model": None, "effort": None, "fallback": "configured"})
@@ -319,6 +316,12 @@ def prepare(folder, args):
         execution.require_enabled(state["manifest"], settings)
         catalog = native_capabilities(args)[1] if selected == execution.COPILOT else None
         plan.validate(state["manifest"], folder / "inputs")
+        launch_models = choices(args, settings, selected)
+        run.worker_models.validate(state["manifest"]["configuration"]["execution"], settings,
+                                   store=folder, launch=launch_models)
+        if active:
+            run.worker_models.validate(state["manifest"]["configuration"]["execution"], settings,
+                                       store=folder, launch=active.get("launch_models"))
         pinned = executor.pin(folder)
         executor.require_current(folder)
         if active and active.get("review_resume_ready"):
@@ -339,7 +342,7 @@ def prepare(folder, args):
                                "An assignment is outstanding without a generated batch. Collect its report or "
                                "reconcile native shutdown; do not infer that it never launched.")
         if state["active"] is None:
-            run.reserve(state, settings, choices(args, settings, selected))
+            run.reserve(state, settings, launch_models)
             if state["active"] is None:
                 persist(folder, state)
                 return {"action": "inspect", "state": run.summary(state, settings)}
@@ -377,6 +380,8 @@ def claim(folder, args):
         executor.require_current(folder)
         record = batch_record(state, args.batch)
         assignment = assignment_for(state, record, settings)
+        run.worker_models.validate(assignment["configuration"]["execution"], settings,
+                                   store=folder, launch=assignment.get("launch_models"))
         plan.require(state["outcome"] == "running", "Run is stopped; inspect and reconcile it before dispatch")
         native = None
         if execution.provider(record["spec"]) == execution.COPILOT:

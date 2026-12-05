@@ -234,7 +234,10 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   External worktree destinations are resolved and pinned with store separation.
   `development_progress.py` owns private review checkpoints and the lock-free
   `watch` reader. `development_models.py` validates native role choices and
-  records requested versus observed identities. Workflow read-only leaves run
+  records requested versus observed identities. `development_model_policy.py`
+  checks restricted worker models and run-scoped user requests before reservation.
+  Omit model and effort by default; never promote automatic role selection or
+  a prior run's approval into a new worker override. Workflow read-only leaves run
   concurrently with exclusive fixer barriers; never treat a selected model as
   an observed identity or hardcode a model ranking.
 - `scripts/development_audit.py` exports selected process evidence and an explicitly
@@ -325,8 +328,9 @@ construct the character with `chr(0x2014)` to pass this source check.
 ## Hook and rule conventions
 
 - Every active feature must have an independent opt-out in the shipped
-  `config/defaults.json`, enabled by default except `response-validation`, which
-  is opt-in because of its model usage and latency. Configuration is part of
+  `config/defaults.json`, enabled by default except `response-validation` and
+  `autonomous-development-model-selection`, which remain off to avoid unsolicited
+  model usage or worker upgrades. Configuration is part of
   every feature change, not optional follow-up work. Synchronization preserves
   local values for retained and unknown settings, adds new defaults, and removes
   only explicitly retired IDs from `plugin_config.RETIRED_FEATURES`.
@@ -380,7 +384,9 @@ construct the character with `chr(0x2014)` to pass this source check.
   model launches; never let offline tests launch a real model against fixtures.
 - Configuration is reconciled on each hook invocation and by the explicit
   `plugin_config.py` install/update command. All three hosts use plugin-owned
-  JSON with a `features` boolean map. Global files contain every shipped key;
+  JSON with a `features` boolean map. Worker restrictions use the separate
+  `development_models` lists, never non-boolean feature values.
+  Global files contain every shipped key;
   project overrides stay sparse. Resolve defaults, global values, embedded
   project values, then the project file. Resolve project paths and embedded keys
   consistently; conflicting aliases retain opt-outs within the embedded layer.

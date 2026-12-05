@@ -154,6 +154,31 @@ class DevelopmentReplanTests(unittest.TestCase):
         self.assertTrue((successor / "RUN.json").is_file())
         self.assertEqual(result["successor"]["consumed_assignments"], 2)
 
+    def test_expired_model_request_cannot_reserve_a_successor_and_defaults_recover(self):
+        fixture = self.fixture
+        choice = {"model": "native-requested", "effort": None, "fallback": "fail"}
+        fixture.request_models({"preflight": choice})
+        fixture.plan["configuration"]["execution"]["models"] = {"preflight": choice}
+        path, identity, successor = self.approved_successor()
+        original = (fixture.store / "RUN.json").read_bytes()
+        error = fixture.cli(
+            "replan", fixture.store, "--revision", self.state["revision"],
+            "--manifest", path, "--approved", identity, "--successor", successor,
+            "--reason", "Split the work with an expired model request", ok=False)
+        self.assertIn("another run", error)
+        self.assertEqual((fixture.store / "RUN.json").read_bytes(), original)
+        self.assertFalse(successor.exists())
+        execution = fixture.plan["configuration"]["execution"]
+        del execution["models"], execution["model_requests"]
+        path, identity, successor = self.approved_successor()
+        result = fixture.cli(
+            "replan", fixture.store, "--revision", self.state["revision"],
+            "--manifest", path, "--approved", identity, "--successor", successor,
+            "--reason", "Approved successor uses configured defaults")
+        self.assertEqual(result["successor"]["consumed_assignments"], 2)
+        self.assertTrue(all(item["selected_model"] is None
+                            for item in result["successor"]["role_models"].values()))
+
 
 if __name__ == "__main__":
     unittest.main()

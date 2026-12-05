@@ -27,11 +27,12 @@ After approval and initialization under SKILL.md, invoke the registered native
 workflow with this argument object:
 
 ```json
-{"store": "/private/development-run", "models_file": "/private/role-models.json"}
+{"store": "/private/development-run"}
 ```
 
-Use `configured_models: true` instead of `models_file` only when configured
-defaults were selected under MODELS.md. The native workflow tool accepts the
+Configured subagent defaults apply without a model question; `configured_models:
+true` is optional. Add `models_file` only for user-requested, run-scoped
+overrides under MODELS.md. The native workflow tool accepts the
 registered name and arguments; inspect its registered schema rather than
 authoring another workflow. This is not a skill slash-command alias.
 The documented noninteractive entry is:
