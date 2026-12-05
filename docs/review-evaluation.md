@@ -404,6 +404,53 @@ neither review instructions nor prior evaluation scores, reference membership
 or issue-acceptance status. The verified private reproduction summary identity is
 `6c290d1e6c00950d3cdd36097ea624f8ac5df42e97587e7491ae0f3012d183b2`.
 
+### Retained-trace diagnosis
+
+Inspection of the four small diagnostic runs used their retained tool calls,
+tool results, explicit candidate drafts and final reports, not private reasoning.
+Successful tool results contained each condition's full frozen instruction
+texts and the core source blocks for both exposed defects. Initial packet reads
+were truncated, but follow-up reads supplied the missing instruction text.
+Requested source ranges were compared with the frozen files; the few
+diff-only blocks matched the complete added function bodies. This establishes
+received evidence, not comprehension or a completed behavioral trace.
+
+Both current-condition reviewers first recorded an optional configuration-read
+lead, with caller ordering still unresolved. After inspecting the earlier
+required configuration read, both rejected the persistent-invalid-settings
+trigger. That rejection is supported: persistently invalid settings fail before
+optional comparison. Neither the draft histories nor the final reports recorded the
+narrower sequence in which required reads succeed and a later optional read
+fails. The executable reproductions above distinguish that sequence from the
+rejected trigger. This is a gap in the recorded investigation, not evidence that
+the broad rejection should be reversed.
+
+The first current reviewer traced partial native import through shared-list
+mutation to the next write's second replay, and retained the resulting defect.
+The other three reports contained no matching replay-alias candidate or
+rejection despite receiving its core source. The first minimal reviewer did
+reject a different native-import hypothesis about overwriting timestamps;
+that caller safeguard does not address mutation of the initial event's list.
+The second current reviewer and both minimal reviewers instead retained the
+distinct optional comparison-input storage failure. Those findings must not be
+counted as detections of the configuration-read sequence.
+
+The omissions were already present in discovery reports, before independent
+assessment. The evidence does not support missing instruction/source delivery,
+unrecovered truncation or downstream report loss as their cause. It also does
+not explain why reviewers selected different paths or stopped short of the
+later-read sequence. Existing guidance already requires caller tracing and
+checking the scope of safeguards; these records do not establish a further
+instruction change that improves discovery.
+
+No new model evaluations or instruction changes were made for this diagnosis.
+The spent trial budget, original scores and unmet issue-acceptance criteria
+remain unchanged. Any next comparison needs a separately agreed finite budget
+and a discriminating hypothesis, not another unchanged broad review. The private
+trace evidence binds the original reports, tool streams, frozen source and
+analysis script; its verified identity is
+`84a55c1a6042f63379d382ce991380aca6921a9dda8f92ad281f98e6f21679bd`.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
