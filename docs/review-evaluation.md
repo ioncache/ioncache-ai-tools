@@ -489,6 +489,15 @@ to the continuation sentence. All eight final candidates had supported cores.
 Each report contained two candidates, but one bundled two distinct mechanisms.
 Candidate counts therefore differ from mechanism matches.
 
+Retained tool records locate the second candidate's omission before final
+reporting. Its drafts registered the configuration and replay leads, then
+preserved both in the final report; they did not record the distinct retention
+lead. Both candidates received the caller's retention call. Only the first
+recorded reads of the retention and atomic-write helper implementations.
+This is a difference in recorded investigation, not a candidate lost during
+serialization or assessment. It does not establish why those paths differed
+or prove that another instruction change would fix the omission.
+
 An absent finding is not an explicit rejection. Neither assessment found a final
 rejection of the exact exposed sequence. The supported counterexample remains:
 persistently invalid settings fail before optional comparison. That does not
