@@ -57,6 +57,315 @@ records and separately bound scorer annotations, including reference cases with
 zero discovery occurrences. It does not change ordinary review execution or
 authorize a native trial.
 
+## Correctness failure-sequence guidance
+
+The correctness category instructs reviewers to follow relevant behavior from
+its initial state and owner, through an operation and its observable result, to
+the next supported read, retry or resume. It uses the existing candidate,
+rejection and progress records. `review-correctness` controls the category;
+disabling progress or claim-source helpers does not disable this investigation
+method. Resumed phases retain their frozen instructions rather than adopting
+the installed revision.
+
+The controlled comparison below did not meet the finding-quality criteria.
+Packet and progress self-checks establish delivery and evidence preservation,
+not that a reviewer discovers a defect.
+
+Use the controlled procedure in
+[offline-review-evaluation.md](offline-review-evaluation.md) before claiming an
+improvement. Include revision-matched correctness defects, supported no-change
+cases, held-out cases and full-change reviews. The historical replay-mutation,
+early-persistence and optional-delivery examples are exposed calibration
+material, not held-out evidence. Keep their expected judgments out of discovery
+inputs. Compare with both the immediate predecessor and the initial plugin
+baseline recorded in [evaluations/pr-97.md](evaluations/pr-97.md).
+
+Separate surfaced and proposed findings from later assessment and output
+retention. Preserve correct detections, supported rejections and justified
+uncertainty; count actionable false positives separately and assess unmatched
+discoveries before claiming precision. Freeze the authorized finite trial
+budget, quality criteria and acceptable runtime/cost effects before launch.
+
+### Recorded correctness comparison
+
+An approved source-only trial reviewed the full 95-file historical change twice
+per plugin version, with six independent report assessments and one independent
+scorer. Copilot CLI reported version `1.0.121-2`, main model `gpt-6-astra` and
+effort `high`; no model or effort override was supplied. Each native reviewer
+and assessor produced a matching loaded-plugin receipt.
+
+The subject was `3b17856ca8fa779472e75f1824e39d970eb7086a` against
+`614ab6deb33afb357c139f67e4c066d422b34083`. Independent preparation established
+25 eligible material correctness defects and 7 no-change controls. Of these,
+6 defects and 1 control were held out relative to recorded designer access,
+not guaranteed historical secrecy. Another 72 reference entries remained
+excluded or unresolved. Expected answers and reserved membership stayed out of
+discovery and instruction design.
+
+| Executing plugin | Eligible defects surfaced: first / second run | Held-out defects surfaced: first / second run |
+| --- | --- | --- |
+| Initial baseline `7d6f08d` | 0/25 / 2/25 | 0/6 / 0/6 |
+| Immediate predecessor `28c3316` | 0/25 / 0/25 | 0/6 / 0/6 |
+| Candidate `5af645e` | 0/25 / 0/25 | 0/6 / 0/6 |
+
+The baselines shared correctness text but differed in their surrounding
+protocol, runtime and available configuration fields.
+The two initial-baseline detections survived independent assessment. The
+candidate did not preserve them in the paired second run and showed no gain
+within the frozen reference against either baseline. No eligible control was
+reported as actionable in any run; absence is not explicit rejection evidence.
+
+Across all versions, the scorer also supported four material finding
+occurrences outside the reference denominator and left five material
+occurrences unresolved. One supported candidate-only extra appeared once,
+not in both repetitions. These observations did not change the frozen
+denominators or establish complete actionable precision.
+
+Aggregate measured discovery and assessment resources stayed within the
+approved 25 percent increase against both baselines. However, the second
+candidate run exceeded the initial baseline's input-token and summed API-duration
+limits. Stage-only comparisons
+also varied, so the trial does not establish blanket resource acceptance.
+Native accounting includes separately observed compaction work. Summed API
+or process durations are resource measures, not elapsed wall time.
+Preparation and scorer usage were unavailable, so these are not whole-trial
+cost measurements. One failed compaction lacked per-attempt usage, although
+recorded billed totals reconciled.
+
+The launcher retained its startup failures separately. Assessors continued in
+their original sessions after an identical authorized diff was copied inside
+their existing read grants; permissions were not expanded. Their interruption
+and continuation limit runtime comparability. The endpoint was the independently
+assessed correctness report, not consolidation, a canonical multi-category
+review or user-visible delivery.
+
+The quality result is **not accepted**. This single historical subject and two
+repetitions do not establish a causal or general quality guarantee. Private
+reports, scoring annotations and native measurements remain retained; the
+verified evaluator result identity is
+`8b99b67dd1b380fdbd5e3316602dd724c00b48661641cd876123caa3380a4cc6`.
+
+### Follow-up investigation
+
+Inspection of the retained discovery records found a concrete continuation gap.
+One candidate reviewer noticed a consequential failure-path question and saved
+it in progress notes, but never registered it as a provisional candidate or open
+source trace. The final report omitted that question without a supported
+rejection or a specific unresolved gap, despite claiming completion.
+
+The existing helper preserves registered candidates and open source traces
+through continuation and partial reports. It cannot infer a missing
+investigation from prose notes or establish that acknowledged reads settled it.
+The revised category guidance therefore requires saving a provisional candidate
+when a source-grounded lead appears, retaining its uncertainty, and reconciling
+it before submission. Notes carry the next step, not the only copy of the lead.
+The same discipline applies when evidence helpers are disabled.
+
+This is one observed loss of an investigative lead, not an explanation for every
+miss or proof that the revised guidance improves discovery. The earlier trial
+and its failed acceptance result remain unchanged. Offline checks exercise the
+recorded-lead continuation and unresolved handoff; a new controlled native
+comparison requires a separately approved finite budget.
+
+### Recorded follow-up comparison
+
+A separately approved follow-up evaluated candidate `e1f2374` against the same
+subject and both original baselines. Its budget allowed 14 assignments within
+three hours, including six discovery assignments and no discovery retries.
+The independent reference audit retained 23 eligible defects and 7 controls,
+including 5 held-out defects and 1 held-out control. It withheld two unsupported
+positive premises and retired one prior holdout after additional designer
+exposure. These changed denominators are not evidence of improvement.
+
+Both initial-baseline discovery assignments completed. Only the second
+immediate-predecessor and candidate assignments completed. The first candidate
+assignment piped an authorized progress helper into `jq`, which was outside its
+native shell grant. The frozen trial instructions required stopping on any
+native permission denial, so the controller cancelled the remaining work.
+Successful startup and an earlier allowed tool call had not established that
+this later command composition was permitted.
+
+The first predecessor's supervisor also failed while checking process-group
+shutdown. Its native stream ended with exit code 130, but the supervisor did not
+retain a terminal receipt. Later inspection found no matching native process;
+that does not establish process-group shutdown.
+
+The initial interruption was retained as incomplete, not zero detections.
+Further user authorization allowed both interrupted reviewers to continue in
+their original sessions. Their source, category instructions and native
+permission grants stayed unchanged. The amended trial instructions allowed one
+already-permitted alternative per denied operation, such as invoking the helper
+directly without a pipeline. Remaining gaps stayed visible, and a tool denial
+no longer cancelled unrelated workers.
+
+Both continuations completed. All six discovery reports received fresh
+independent assessments, followed by independent scoring within the original
+deadline. No fresh replacement discovery was launched. Native discovery and
+assessment reported Copilot CLI `1.0.121-2`, main model `gpt-6-astra` and effort
+`high`, without model or effort overrides.
+
+| Executing plugin | Eligible hypotheses surfaced: first / second run | Supported defects retained after assessment: first / second run |
+| --- | --- | --- |
+| Initial baseline `7d6f08d` | 1/23 / 0/23 | 1/23 / 0/23 |
+| Immediate predecessor `28c3316` | 2/23 / 2/23 | 1/23 / 2/23 |
+| Candidate `e1f2374` | 1/23 / 2/23 | 1/23 / 2/23 |
+
+No version surfaced any of the five held-out defects in either repetition.
+The first predecessor report preserved one additional uncertain hypothesis
+without proposing it; that is not an invalid verdict or an assessment loss.
+Every proposed eligible detection survived assessment. No run produced an
+actionable false positive on the seven eligible controls, but absence is not
+explicit rejection evidence.
+
+The candidate gained eligible detections over the initial baseline in the
+second repetition, but did not outperform the immediate predecessor. It also
+failed to preserve supported findings outside the reference denominator from
+both baselines. Scoring supported five out-of-denominator finding occurrences
+across the six runs and left six material occurrences unresolved despite their
+retention by assessors. These occurrences do not enlarge the denominator or
+establish complete actionable precision.
+
+All known combined discovery-plus-assessment resource measures stayed within
+the 25 percent ceiling in paired and aggregate comparisons. Complete process
+duration for the originally interrupted predecessor remains unknown, and some
+stage-specific measures exceeded the ceiling. Original and resumed work were
+included where observable, with native ordinary and compaction usage
+deduplicated. Preparation, controller and scorer usage was unavailable; these
+are not whole-trial costs or blanket resource acceptance.
+
+The quality result is **not accepted** against either baseline. The resumed
+sessions and amended recovery instructions limit comparison; this is not a
+category-only causal result. The original failed trial and interruption records
+remain unchanged. Private scoring artifacts were hash-verified, and reexecuting
+the evaluator reproduced result identity
+`4e9ba08e03686470b6f513a07f7a83b3085933d46bfe0c40117a13a52eaa41f2`.
+
+### Investigation of low discovery
+
+A retained normal review of the same 95-file change produced ten candidate
+occurrences across twelve categories and six consolidated actionable findings.
+Its correctness reviewer produced no candidates and one rejected hypothesis.
+The normal run used targeted checks and automatic model selection; its actual
+correctness-worker model is unknown. It is useful context, not a matched
+comparison proving why discovery was low.
+
+Two exposed misses were traced through both follow-up candidate runs: optional
+comparison configuration escaping before required output, and replay mutating
+a list shared with its original event. Native tool outputs contained the
+decisive source intact, including the strict configuration helper. Neither
+sequence appeared as a candidate or rejection. Notes summarized local
+validation and exception handling without recording these consequences.
+Independent assessment therefore did not remove these findings; discovery had
+not produced them.
+
+Both candidate runs compacted four times. That observation does not establish
+that compaction caused either miss. The earlier notes-only lead explains a
+different loss after a hypothesis was noticed; preserving leads cannot itself
+recover a failure sequence that was never identified.
+
+The tested candidate changes investigation order: follow a behavior across its
+caller, state owner and next consumer before unrelated inventory reading, and
+verify the actual scope of a relied-on safeguard. Whole-file coverage and
+existing opt-outs remain unchanged. The matched comparison below did not
+establish an accepted discovery improvement; prior failed outcomes remain
+unchanged.
+
+### Matched investigation-method comparison
+
+A predeclared ten-assignment, two-hour comparison ran candidate `f76178f`
+against `e1f2374`, with two fresh discovery runs per version, four independent
+assessments, an exposure audit and an independent scorer. All assignments
+finished before the deadline. No discovery or assessment was resumed or
+replaced. Common source-only permissions, recovery instructions and assessment
+instructions matched. Copilot CLI `1.0.121-2` reported main model `gpt-6-astra`
+with effort `high`, without overrides; loaded plugin receipts were verified.
+
+The audit preserved 23 eligible defects and 7 controls. Four defects and one
+control remained held out after conservatively retiring one additional holdout
+for recorded designer exposure. This changed exposure denominator is not a
+detection gain.
+
+| Executing plugin | Raw candidates: first / second run | Eligible hypotheses surfaced: first / second run | Supported eligible defects retained: first / second run |
+| --- | --- | --- | --- |
+| Immediate predecessor `e1f2374` | 2 / 2 | 1/23 / 1/23 | 1/23 / 1/23 |
+| Candidate `f76178f` | 3 / 2 | 2/23 / 1/23 | 1/23 / 1/23 |
+
+Each candidate repetition gained a different supported Medium-severity defect
+but lost the control's supported Low-severity detection. The retained count
+therefore tied while preservation failed. The first candidate surfaced another
+eligible positive only as a rejected hypothesis, not a proposed or retained
+finding. Every proposed eligible detection survived independent assessment.
+
+Neither version surfaced any of the four held-out defects. No eligible control
+became an actionable false positive; none received an explicit supported
+rejection either. Outside the reference denominator, the control had two
+supported candidate occurrences and the candidate had one. Two additional
+candidate occurrences remained materially unresolved. These are not confirmed
+gains or false positives, and complete actionable precision remains unknown.
+
+Combined discovery-plus-assessment measurements stayed within the 25 percent
+ceiling for both pairs and the aggregate. Some assessment-only usage measures
+exceeded it. Native final totals reconciled with compaction counted once;
+preparation, scorer and controller usage and currency costs remained unavailable.
+Worker sums are not whole-trial costs or elapsed wall time.
+
+The result is **not accepted**. This comparison tested the investigation-method
+change against `e1f2374`; it did not rerun the original issue baselines
+`7d6f08d` and `28c3316`, perform multi-category consolidation, or establish
+general quality. Original evidence remained unchanged. Independent evaluator
+reexecution reproduced identity
+`a1bbbf157106092310f8c7ff4f312617cb2bba9353ada93176d3792bf1a78117`.
+
+### Small exposed-case diagnostic
+
+A separately approved five-assignment diagnostic compared the current
+correctness packet and record protocol with a minimal correctness brief and
+direct JSON reporting. Each condition received two fresh reviews of eight
+selected source and contract files, with necessary supporting callers available.
+One independent assessor examined all four reports and the two already-exposed
+misses. Expected findings were withheld from discovery workers.
+
+Both conditions used the same subject, base, source-loaded `f76178f` runtime,
+copied configuration and native tool permissions. Copilot CLI `1.0.121-2`
+reported `gpt-6-astra` with effort `high` for all five assignments, without
+overrides. All completed within the 30-minute cap, without retries, timeouts,
+permission denials or discovery compaction. No reviewed code was executed.
+
+| Instructions | Target defects retained: first / second run | Other supported final findings: first / second run |
+| --- | --- | --- |
+| Current packet and protocol | 1/2 / 0/2 | 0 / 1 |
+| Minimal brief and direct report | 0/2 / 0/2 | 1 / 2 |
+
+These are target-match counts, not total finding counts. The four reports
+contained five supported final finding occurrences, representing three distinct
+defects. One additional finding in the second minimal run required a narrower,
+moderate-confidence interpretation; it is not an unqualified precision result.
+Another occurrence remained provisional and is excluded from final counts.
+
+Only the first current run retained the replay-alias defect. Neither condition
+retained the optional configuration-read defect. Assessment narrowed that
+case's supported trigger: earlier required configuration reads must succeed
+before the later optional read fails. Persistently invalid settings already
+fail the required reader, so rejecting that broader hypothesis was justified.
+A different optional-artifact failure found by three reviewers does not count
+as finding the configuration-read case.
+
+Host-reported session durations were 166 and 218 seconds for current instructions,
+versus 152 and 155 seconds for the minimal brief. Current reviewers made six
+and seven record-helper calls; minimal reviewers made none. This establishes
+less bookkeeping in these minimal runs, not that bookkeeping caused the misses.
+Guidance and reporting protocol changed together, and no larger-scope condition
+was rerun. Scope effects and inconsistent source tracing remain unresolved.
+
+The minimal brief did **not** improve target discovery in this sample. No further
+instruction change follows from this result. Reference triggers need precise
+validation before another quality comparison, and any future held-out reference
+must account for the additional findings now exposed. This small, exposed,
+source-only diagnostic does not satisfy issue acceptance or establish general
+review quality. Original reports and 25 bound artifacts were verified; the
+private diagnostic summary identity is
+`d5a734aa5f5ad341050f790b2226d49925ea0d9f2f257c8fea2b5c3e18f8504b`.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
