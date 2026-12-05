@@ -37,7 +37,18 @@ replay may encounter completed effects. If the assignment already has a complete
 recorded report, return its existing path. Otherwise reconcile actual state
 before doing more work. A stale assignment cannot authorize new changes.
 
-Only the assigned result file and explicitly assigned private review records
+Every generated job receives an exact `PRIVATE SCRATCH` directory under
+`<store>/scratch/<assignment>/<dispatch>/attempt-<restart>`. This includes ordinary
+workers, review owners, reviewers, adjudicators, validators and fixers. Use
+generic intermediate filenames only there, never in the repository, a shared
+host scratchpad or another worker's directory. The `start` receipt overrides
+the original prompt's path on a native restart. Each restart and counted retry
+gets separate scratch; existing reports remain at their exact assigned paths.
+The allocation belongs to the job, not its immutable review packet.
+`autonomous-development-worker-scratch` disables new scratch allocation only;
+existing reporting, isolation and review requirements remain.
+
+Only the assigned result file, supplied PRIVATE SCRATCH and explicitly assigned private review records
 are writable outside the approved worktree. Do not edit `RUN.json` directly.
 Reports use [CONTRACT.md](CONTRACT.md).
 Workers may also run their supplied `model-report` command, and review workers

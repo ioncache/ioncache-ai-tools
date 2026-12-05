@@ -1849,6 +1849,102 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertIsNone(failed["result"])
         self.assertEqual(assessment["coverage"], "incomplete")
 
+    def test_contaminated_replacement_keeps_full_scope_findings_and_independent_assessment(self):
+        import review_coverage
+
+        self.request["review_options"]["configuration"].update(
+            incremental_adjudication_enabled=True, report_assembly_enabled=True,
+            partial_consolidation_enabled=True, coverage_recovery_enabled=True,
+            contaminated_category_recovery_enabled=True)
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        parent = handoff["attempts"][0]
+        parent["result"].update(outcome="partial", candidates=[{"key": "retained-finding"}])
+        self.claim_sources_fixture(parent["result"])
+        parent["result"]["coverage"].update(
+            isolation="contaminated", context_conflicts=["Applied another category's standards"])
+        reports = [self.report_assessment(item) for item in handoff["attempts"]]
+        reports[0].update(coverage="incomplete", contamination_confirmed={
+            "sources": ["Original context conflict"], "evidence": ["Adopted conflicting standards"]})
+        original = copy.deepcopy(parent)
+        packet = review_coverage.replacement_packet(
+            plan, parent, reports[0], "replacement", str(self.scratch / "replacement.json"))
+        self.assertEqual(packet["scope_files"], plan["request"]["files"])
+        replacement = self.attempt(packet, number=1)
+        replacement["result"]["candidates"] = [{"key": "new-finding"}]
+        self.claim_sources_fixture(replacement["result"])
+        handoff["attempts"].append(replacement)
+        handoff["active"][packet["review_type"]].append(replacement["id"])
+        reports.append(self.report_assessment(replacement))
+        handoff["other_workers"] = [{"role": "adjudicator", "worker": row["worker"]} for row in reports]
+        state = {"reports": reports, "merge": None}
+        status = review_progress.progress(plan, handoff, state)
+        self.assertTrue(status["coverage_complete"], status)
+        self.assertTrue(status["merge_ready"], status)
+        self.assertEqual(status["coverage_resolutions"][0]["kind"], "category-replacement")
+        manifest = review_assembly.prepare(plan, handoff, reports)
+        self.assertEqual({tuple(row["ref"].values()) for row in manifest["records"]},
+                         {(parent["id"], "retained-finding"), (replacement["id"], "new-finding")})
+        self.assertEqual(parent, original)
+        self.assertIsNone(review_coverage.descriptor(plan, parent, reports[0]))
+        for defect in ("missing-assessment", "stale-assessment", "pending", "reused-worker", "changed-snapshot"):
+            with self.subTest(defect=defect):
+                changed, assessment = copy.deepcopy(handoff), copy.deepcopy(state)
+                if defect == "missing-assessment":
+                    assessment["reports"].pop()
+                elif defect == "stale-assessment":
+                    assessment["reports"][-1]["result_identity"] = "stale"
+                elif defect == "pending":
+                    assessment["reports"][-1]["assessments"][0]["validation"] = "pending"
+                elif defect == "reused-worker":
+                    changed["attempts"][-1]["worker"] = parent["worker"]
+                else:
+                    changed["attempts"][-1]["packet"]["snapshot"] = "changed"
+                self.assertFalse(assignments.check(plan, changed, assessment)["structurally_complete"])
+        with self.assertRaisesRegex(ValueError, "original frozen packet"):
+            review_coverage.replacement_packet(
+                plan, replacement, reports[-1], "recursive", str(self.scratch / "recursive.json"))
+        duplicate = self.attempt(review_coverage.replacement_packet(
+            plan, parent, reports[0], "second", str(self.scratch / "second.json")), number=1)
+        handoff["attempts"].append(duplicate)
+        checked = assignments.check(plan, handoff, state)
+        self.assertIn("Only one contaminated-category replacement", " ".join(checked["errors"]))
+        self.assertEqual(checked["replacement_rounds_used"][packet["review_type"]], 1)
+
+    def test_contaminated_replacement_requires_confirmation_capacity_and_enabled_frozen_contract(self):
+        import review_coverage
+
+        options = self.request["review_options"]["configuration"]
+        options.update(incremental_adjudication_enabled=True, report_assembly_enabled=True,
+                       partial_consolidation_enabled=True, coverage_recovery_enabled=True,
+                       contaminated_category_recovery_enabled=True)
+        for defect in ("opt-out", "legacy", "no-rounds", "ambient-only", "unconfirmed", "stale"):
+            with self.subTest(defect=defect):
+                request = copy.deepcopy(self.request)
+                if defect == "opt-out":
+                    request["review_options"]["configuration"]["contaminated_category_recovery_enabled"] = False
+                elif defect == "legacy":
+                    request["review_options"]["configuration"].pop("contaminated_category_recovery_enabled")
+                elif defect == "no-rounds":
+                    request["replacement_rounds"] = 0
+                plan = assignments.prepare(request)
+                parent = self.attempt(plan["packets"]["security"], outcome="partial")
+                parent["result"]["coverage"].update(
+                    isolation="contaminated", context_conflicts=["Adopted a sibling purpose"])
+                report = self.report_assessment(parent)
+                report.update(coverage="incomplete", contamination_confirmed={
+                    "sources": ["Conflicting standards"], "evidence": ["Adopted sibling rules"]})
+                if defect == "ambient-only":
+                    parent["result"]["coverage"]["context_conflicts"] = []
+                    report["result_identity"] = assignments.digest(parent["result"])
+                elif defect == "unconfirmed":
+                    report.pop("contamination_confirmed")
+                elif defect == "stale":
+                    report["result_identity"] = "old"
+                with self.assertRaises(ValueError):
+                    review_coverage.replacement_packet(
+                        plan, parent, report, "replacement", str(self.scratch / "replacement.json"))
+
     def test_incremental_validation_rejects_missing_candidates_and_reused_contexts(self):
         self.request["review_options"]["configuration"]["incremental_adjudication_enabled"] = True
         plan = assignments.prepare(self.request)

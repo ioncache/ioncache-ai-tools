@@ -14,6 +14,10 @@ disposable artifacts explicitly permitted by your check policy. Never modify
 another worker's evidence. Do not message, inspect or control other workers,
 including the coordinator. Native completion and the assigned result file are
 the handoff, not a narrated report or shared conversation.
+When a generated development job supplies PRIVATE SCRATCH, that exact directory
+is also writable for your intermediate files. Generic filenames belong only
+there, never in shared host scratch, the repository or a sibling's directory.
+The native start receipt supersedes the prompt's scratch path on restart.
 With source batches enabled, `prepare-reads` may write your own bounded delivery
 pages under `<progress_file>.sources/`. Read them separately in parallel, but
 serialize helper writes and acknowledge only source you actually inspected.

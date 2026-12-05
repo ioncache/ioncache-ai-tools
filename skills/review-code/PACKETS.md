@@ -618,7 +618,8 @@ assembly phases with partial consolidation. Older phases retain their contract.
 An independent assessor can identify `coverage_gaps`, each with `id`,
 `description` and nonempty `files`. This list must enumerate all remaining
 bounded source investigations. Missing reports, invalid original discovery,
-contamination and vague limitations are not replacement-review opportunities.
+contamination and vague limitations are not supplement opportunities. Actual
+contamination has only the explicit open-development exception below.
 
 The standalone dispatcher prepares at most one supplement per otherwise-complete
 original report. It uses the original category's frozen instructions, no original
@@ -632,6 +633,41 @@ python3 -B "/absolute/plugin/scripts/review_assignments.py" coverage-packet \
   "/private/plan.json" "/private/original-attempt.json" "/private/bound-assessment.json" \
   --assignment "security-coverage" --result-file "/private/security-coverage.json"
 ```
+
+#### Contaminated-category replacement in an open development assignment
+
+`review-contaminated-category-recovery` independently enables this exception in
+new phases that also support coverage recovery. It does not alter older frozen
+packets or the standalone dispatcher's startup-retry policy. The development
+ledger must still be `reviewing` or `reviewing_fixes`, with the same snapshot.
+Completed or closed coverage cannot be reopened by this command.
+
+An independent report adjudicator must retain `coverage: "incomplete"` and add
+`contamination_confirmed: {sources: [references], evidence: [reasons]}`. The
+original report must record actual `context_conflicts`, not just ambient
+instructions. Settle every original candidate and collect both original files
+before requesting replacement. A stopped worker's valid file can still be
+finished on its original reconciled batch.
+
+Use the command above with `--replace-contaminated`, a fresh assignment name and
+a distinct result file. Save the returned packet unchanged. Its
+`coverage_recovery.kind` is `category-replacement`; it binds the original packet,
+report and assessment, and owns the entire category's frozen candidate scope.
+The generated job supplies fresh PRIVATE SCRATCH without modifying that packet.
+Do not send the replacement an old findings checklist or sibling purposes.
+
+Keep the original and replacement in the category's active provenance. Set the
+replacement attempt's `round` to its parent's round plus one. All earlier
+dispatches and rounds remain consumed. Each category gets at most one such
+replacement per phase; neither a supplement nor a replacement can be its parent.
+Independent assessment and merge capacity must fit the existing dispatch limit.
+Missing, invalid, contaminated or unassessed replacement work remains incomplete.
+Both reports' independently assessed findings survive assembly. Unaffected
+categories stay valid; the contaminated original never becomes a successful pass.
+Disabling this feature leaves the original findings and incomplete coverage
+available without weakening isolation, reporting or other recovery checks.
+
+#### Supplement accounting
 
 Save this packet unchanged and dispatch one Category reviewer. Add its attempt
 with the parent's `round`, keep the original active, and append the supplement

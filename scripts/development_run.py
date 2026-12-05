@@ -1012,6 +1012,9 @@ def request(state, settings):
             "lifecycle": state.get("lifecycle", 1),
             "verification_requirements": lifecycle.verification_requirements(state, assignment),
             "check_runner_enabled": operations.enabled(settings),
+            "worker_scratch_enabled": operations.enabled(settings, "autonomous-development-worker-scratch"),
+            "contaminated_category_recovery_enabled": operations.enabled(
+                settings, "review-contaminated-category-recovery"),
             "review_materialization_enabled": operations.enabled(
                 settings, review_acceptance.MATERIALIZATION_FEATURE),
             "recovered_ledger": recoveries[-1]["ledger"] if recoveries else None,

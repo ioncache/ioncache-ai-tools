@@ -48,6 +48,10 @@ having validators fill missing discovery. Completed coverage supplements add
 their candidates and independent assessments without replacing originals.
 `coverage.resolutions` binds each resolved original attempt to its supplement
 and assessment; unresolved gaps still force an incomplete result.
+For the open-development contaminated-category exception, a resolution has
+`kind: "category-replacement"`. It retains the original assessed candidates and
+adds the full-category replacement's independently assessed candidates. It does
+not relabel the contaminated original as complete or erase consumed rounds.
 Pending candidate validation, missing
 reports, invalid bindings and incomplete attempt history still prevent merging.
 

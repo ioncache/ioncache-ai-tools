@@ -231,6 +231,12 @@ remaining dispatch capacity. Keep the original and supplement history. This
 does not repair bundled-worker or inline-review coverage, refund a round, or
 permit another full discovery pass. Unresolved gaps still require an incomplete
 outcome rather than a `review_done` or `fixes_reviewed` event.
+For an open generated development assignment, PACKETS.md also permits one
+adjudicator-confirmed contaminated-category replacement when enabled. It covers
+the full affected category from the unchanged frozen phase in a fresh job,
+consumes a replacement round and dispatches, and retains the original findings.
+Unaffected categories remain valid. Independently assess the replacement before
+acceptance; never recurse or reopen completed coverage under this exception.
 Put the merged request in the `resume` reason, or the next phase event's
 reason/evidence when continuing a running run. Never replace saved role choices
 with the parser's omitted-option defaults.

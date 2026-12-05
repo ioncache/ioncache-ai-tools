@@ -291,6 +291,11 @@ def freeze_existing(registry, previous, request):
             "Changed report-decision contract requires a new phase")
     require(source_batches_enabled(request) == source_batches_enabled(previous["request"]),
             "Changed source-batch contract requires a new phase")
+    import review_coverage
+
+    require(review_coverage.replacement_enabled(request) ==
+            review_coverage.replacement_enabled(previous["request"]),
+            "Changed contaminated-category recovery requires a new phase")
     require(request["review_options"]["configuration"].get("incremental_adjudication_enabled", True) ==
             previous["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True),
             "Changed adjudication topology requires a new phase")
@@ -417,6 +422,9 @@ def prepare(request, previous=None):
     execution_contract = previous.get("execution_contract", 0) if previous is not None else 1
     coverage_contract = previous.get("coverage_contract", 0) if previous is not None else int(
         review_coverage.enabled(request))
+    replacement_contract = (review_coverage.replacement_enabled(request) if previous is None else
+                            any(item.get("contaminated_category_recovery_enabled")
+                                for item in previous["packets"].values()))
     require(previous is None or review_coverage.enabled(request) ==
             review_coverage.enabled(previous["request"]), "Changed coverage recovery requires a new phase")
     applicability = technical_applicability(request, registry)
@@ -446,6 +454,8 @@ def prepare(request, previous=None):
             "checks": checks,
             "boundary_traces_required": read_contract >= 1 and key == "integration",
             **({"coverage_recovery_enabled": True} if coverage_contract else {}),
+            **({"contaminated_category_recovery_enabled": True}
+               if replacement_contract else {}),
             **({"claim_sources_required": claim_sources_enabled(request)} if read_contract >= 2 else {}),
             "premises": request.get("premises", []),
             "research": {
@@ -486,7 +496,13 @@ def derive_packet(plan, category, assignment, filename, files=None, *, archived=
 
         require(plan.get("coverage_contract", 0) == 1, "Coverage recovery is disabled for this frozen phase")
         review_coverage.validate(recovery)
-        require(value["scope_files"] == [], "Coverage supplements own named missing source work, not a new shard")
+        if review_coverage.is_replacement(recovery):
+            require(value.get("contaminated_category_recovery_enabled") is True and
+                    value["scope_files"] == value["candidate_files"],
+                    "Targeted replacement must cover the entire enabled frozen category")
+        else:
+            require(value["scope_files"] == [],
+                    "Coverage supplements own named missing source work, not a new shard")
         value["coverage_recovery"] = copy.deepcopy(recovery)
     require(recovery is not None or bool(value["scope_files"]) or not value["candidate_files"],
             "An empty shard cannot skip work")
@@ -666,7 +682,7 @@ def checked_reads(packet, result, *, complete):
         *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete),
         *claim_reads(packet, result, complete=complete),
         *(path for gap in packet.get("coverage_recovery", {}).get("gaps", []) for path in gap["files"])]))
-    if packet.get("coverage_recovery"):
+    if packet.get("coverage_recovery") and packet["coverage_recovery"].get("kind") != "category-replacement":
         expected = {gap["id"] for gap in packet["coverage_recovery"]["gaps"]}
         resolved = strings(coverage.get("resolved_gaps", []), "Resolved coverage gaps")
         require(set(resolved) <= expected and (not complete or set(resolved) == expected),
@@ -783,6 +799,7 @@ def attempt_index(plan, records, errors, assessments):
             key, packet, worker = attempt["id"], attempt["packet"], attempt["worker"]
             category, number = packet["review_type"], attempt["round"]
             recovery = packet.get("coverage_recovery")
+            replacement = bool(recovery and recovery.get("kind") == "category-replacement")
             if recovery:
                 from review_coverage import check_attempt
 
@@ -796,7 +813,7 @@ def attempt_index(plan, records, errors, assessments):
             require(partition not in partitions, "Renaming an identical attempt cannot reset allowance")
             require(not owned.get((category, number), set()).intersection(packet["scope_files"]),
                     "Repeated owned files require another replacement round, not renamed shards")
-            if not recovery:
+            if not recovery or replacement:
                 require(number >= rounds.get(category, 0), "Category replacement round was reset")
                 require(number <= rounds.get(category, -1) + 1, "Missing earlier attempt history")
             indexed[key] = dict(attempt, result_error=None, isolation_assessment=None,
@@ -807,7 +824,7 @@ def attempt_index(plan, records, errors, assessments):
             assignments.add(packet["assignment"])
             partitions.add(partition)
             owned.setdefault((category, number), set()).update(packet["scope_files"])
-            if not recovery:
+            if not recovery or replacement:
                 rounds[category] = number
             try:
                 if not recovery:
@@ -828,10 +845,14 @@ def attempt_index(plan, records, errors, assessments):
 
 
 def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True):
+    from review_coverage import replaced_attempts
+
     require(isinstance(active, dict), "Active map must be a caller-owned object")
     require(set(active) <= set(plan["required"]), "Active map contains an unrequired category")
     missing = []
     for category in plan["required"]:
+        selected = {key: indexed[key] for key in active.get(category, []) if key in indexed}
+        replaced = replaced_attempts(selected)
         files, complete = set(), bool(active.get(category))
         partial = False
         if not complete:
@@ -842,6 +863,9 @@ def active_coverage(plan, active, indexed, errors, limitations, *, require_compl
             if attempt is None or attempt["packet"]["review_type"] != category:
                 errors.append("Active attempt is missing or belongs to another category")
                 complete = False
+                continue
+            if key in replaced:
+                limitations.append(f"{key}: contaminated original retained as provenance, not coverage")
                 continue
             if attempt["result_error"]:
                 errors.append(f"Active attempt {key}: {attempt['result_error']}; original report "
@@ -1097,6 +1121,13 @@ def assessment_packet(plan, role, assignment, filename, inputs, *, attempt=None)
             "omit coverage_gaps or return []; the limitation remains explicit. Complete coverage requires "
             "no open gaps. For a coverage supplement, judge only its named gaps and new candidates; "
             "do not re-assess the original findings or repeat completed discovery.")
+        if attempt and attempt["packet"].get("contaminated_category_recovery_enabled"):
+            contracts[role] += (
+                " If adopted conflicting standards actually contaminated this report, retain coverage: "
+                "incomplete and add contamination_confirmed: {sources: [exact references], evidence: "
+                "[source-grounded reasons]}. Ambient instructions or reference reads alone are not "
+                "contamination. A category-replacement must independently cover the full frozen category; "
+                "assess all replacement candidates and coverage before accepting it.")
     if report_input is not None:
         contracts[role] += " Assess the original report identified by report_input; other inputs are supporting evidence."
     request = plan["request"]
@@ -1149,7 +1180,9 @@ def execution_instructions(role="category-reviewer"):
                     "Use the preparation's next cursor against your original files list, not each page's cursor. "
                     "Use read for a single page or native reads if the host cannot read pages separately. "
                     "Serialize helper writes to your checkpoint; only the native page reads run in parallel. "
-                    "If coverage_recovery is present, complete only its named missing source investigations "
+                    "If coverage_recovery.kind is category-replacement, independently review the entire "
+                    "frozen category scope in this fresh context, not just old findings or gaps. Otherwise, "
+                    "if coverage_recovery is present, complete only its named missing source investigations "
                     "using this same category's instructions. Do not repeat the original review. Read all "
                     "gap files and necessary callers; preserve new candidates. Record completed gap IDs in "
                     "coverage.resolved_gaps; report partial if any gap remains. "
@@ -1223,6 +1256,7 @@ def main():
     recovery_parser.add_argument("assessment")
     recovery_parser.add_argument("--assignment", required=True)
     recovery_parser.add_argument("--result-file", required=True)
+    recovery_parser.add_argument("--replace-contaminated", action="store_true")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("plan")
     check_parser.add_argument("handoff")
@@ -1262,8 +1296,10 @@ def main():
         elif args.command == "coverage-packet":
             import review_coverage
 
-            value = review_coverage.packet(read_json(args.plan), read_json(args.attempt),
-                                           read_json(args.assessment), args.assignment, args.result_file)
+            make_packet = (review_coverage.replacement_packet if args.replace_contaminated
+                           else review_coverage.packet)
+            value = make_packet(read_json(args.plan), read_json(args.attempt),
+                                read_json(args.assessment), args.assignment, args.result_file)
         elif args.command == "check-report":
             value = check_report(read_json(args.plan), read_json(args.attempt))
         elif args.command == "check-result":

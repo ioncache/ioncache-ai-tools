@@ -235,6 +235,7 @@ remain after synchronization finishes.
 | `review-claude-auto-permissions` | Use Claude's native auto-mode classifier for new runner jobs instead of predicting shell commands; scoped record-helper approvals remain available after Manual fallback, disabling selects `dontAsk`, and retained jobs keep their stored mode |
 | `review-native-report-correction` | Check Claude category, report-adjudicator and merge-adjudicator drafts before closing their native session and send at most two correction turns to that same worker; legacy unbound report adjudicators skip correction, and disabling this feature retains caller-side checks and recovery |
 | `review-coverage-recovery` | In new incremental assembly phases, complete bounded named coverage gaps once with a same-category supplement and independent assessment; requires partial consolidation and preserves approved dispatch limits |
+| `review-contaminated-category-recovery` | In an open generated development review, allow one adjudicator-confirmed full-category replacement from the unchanged frozen phase; requires coverage recovery and independent replacement assessment, preserving original findings and consumed allowances |
 | `review-comparison` | Retain private discovery and classification snapshots and compare explicitly matched issues without changing review decisions or launching models |
 | `review-assessment-decisions` | Let report adjudicators supply explicit judgments and corrections while code carries unchanged candidate data; disabling retains full assessment output, not weaker assessment |
 | `review-work-progress` | Persist each category reviewer's private read ranges, candidates and continuation notes across compaction; disabling it retains the same coverage and no-rerun requirements |
@@ -400,6 +401,15 @@ for already-published children. It still requires explicit
 `restack_owned_branches` permission and exact expected-head leases for owned
 branches. Disabling it preserves affected drafts as incomplete while independent
 work and reporting remain available. Neither setting authorizes merges.
+
+`autonomous-development-worker-scratch` supplies every newly generated worker
+with a job-owned directory inside the external run store. Native restarts get
+distinct attempt directories. The exact path is in the job instructions and
+start receipt; immutable review packets and assigned report paths do not change.
+Generic intermediate filenames belong only there, not in shared host scratch,
+the repository or another worker's directory. Disabling it restores original
+output paths without disabling worker isolation or review safeguards. Already
+prepared jobs keep their frozen scratch binding.
 
 `autonomous-development-default-intake` is enabled by default. It adds guided
 preparation when a human invokes the skill without arguments: use one clear

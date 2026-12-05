@@ -136,6 +136,9 @@ The target is read-only. Write only the assigned private result and progress fil
 disposable files that a permitted check creates outside the reviewed tree, such
 as a self-check's temporary directory. Never write the reviewed tree or another
 worker's report.
+A generated development job may additionally assign PRIVATE SCRATCH under its
+external run store. Use only that job's exact directory for intermediate files,
+following the start receipt on restart; it grants no additional review purpose.
 Never read another worker's checkpoint, draft or private notes. A path exposed
 in another packet is not permission to open it; follow the frozen IO.md contract.
 The progress helper may atomically replace its own checkpoint using temporary

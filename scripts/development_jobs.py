@@ -464,6 +464,72 @@ def request_paths(path, request):
     return [path, path + ".packet.json"] if request["role"] == "reviewer" else [path]
 
 
+def require_open_replacement(state, assignment, packet):
+    import development_run
+
+    _, phase = review.load(development_run.incomplete_review_path(state, None))
+    plan.require(phase["outcome"] == "running" and phase["phase"] in ("reviewing", "reviewing_fixes"),
+                 "Targeted replacement requires open review coverage; never reopen a completed ledger")
+    plan.require(packet["snapshot"] == review.fingerprint(None, Path(assignment["root"]))["snapshot"],
+                 "Targeted replacement requires the unchanged reviewed snapshot")
+
+
+def check_replacements(state, assignment, requests):
+    import development_review
+    import review_coverage
+
+    categories = set()
+    for request in requests:
+        packet = request.get("packet") or {}
+        recovery = packet.get("coverage_recovery", {})
+        if not review_coverage.is_replacement(recovery):
+            continue
+        key = (packet["phase_id"], packet["review_type"])
+        plan.require(key not in categories, "Only one targeted replacement per category is allowed")
+        categories.add(key)
+        plan.require(assignment.get("contaminated_category_recovery_enabled"),
+                     "Targeted contamination recovery is disabled; retain the original incomplete coverage")
+        require_open_replacement(state, assignment, packet)
+        sources = [(batch, number, job) for batch, number, job in
+                   collected_reports(state, assignment, "reviewer")
+                   if job["packet"]["identity"] == recovery["packet_identity"]]
+        plan.require(len(sources) == 1, "Replacement needs the original collected report; finish its "
+                     "original batch/job, including a reconciled batch, rather than restarting it")
+        batch, number, job = sources[0]
+        original = retained_report(batch, number)
+        plan.require(assignments.digest(original) == recovery["result_identity"] and
+                     all(packet[key] == job["packet"][key] for key in
+                         ("phase_id", "snapshot", "root", "base", "review_type", "instruction_set",
+                          "candidate_files")) and packet["scope_files"] == packet["candidate_files"],
+                     "Replacement changed the original frozen phase, snapshot or category scope")
+        attempt = {"id": recovery["attempt"], "packet": job["packet"], "result": original,
+                   "worker": development_review.observed_identity(batch, number)}
+        confirmed = False
+        for batch, number, job in collected_reports(state, assignment, "adjudicator"):
+            assessment_packet = job.get("packet") or {}
+            if assessment_packet.get("assessment_binding") != review_progress.assessment_binding(attempt):
+                continue
+            assessment = review_progress.bind_assessment(
+                assessment_packet, attempt, retained_report(batch, number),
+                development_review.observed_identity(batch, number))
+            if assignments.digest(assessment) == recovery["assessment_identity"]:
+                review_coverage.confirmation(assessment, attempt)
+                plan.require(review_progress.checked_assessment(assessment, attempt, require_coverage=False),
+                             "Settle original candidate assessments before targeted replacement")
+                confirmed = True
+        plan.require(confirmed, "Replacement needs its collected independent contamination assessment")
+        previous = [job for batch in state.get("handoffs", {}).values()
+                    if batch["assignment"] == assignment["id"] for job in batch["spec"]["jobs"]
+                    if review_coverage.is_replacement((job.get("packet") or {}).get("coverage_recovery", {}))
+                    and job["packet"]["phase_id"] == packet["phase_id"] and
+                    job["packet"]["review_type"] == packet["review_type"]]
+        reservation = assignment["review_dispatch"]["reservations"].get(request["result_file"])
+        unstarted = reservation and not reservation["started"] and all(
+            job["packet"] == packet and job["result_file"] == request["result_file"] for job in previous)
+        plan.require(not previous or unstarted, "This category's targeted replacement was already dispatched; "
+                     "retain its outcome without another recovery or refunded allowance")
+
+
 def paths_overlap(first, second):
     first, second = Path(first), Path(second)
     return first.is_relative_to(second) or second.is_relative_to(first)
@@ -536,7 +602,7 @@ def instructions(assignment, request, executor):
             "ruleset defines your review. Ambient presence and reading project references are not "
             "contamination. Disclose ambient sources and reference reads without adopting their standards. "
             "Do not message, inspect, launch or control other agents, edit project files, or write "
-            "the review ledger. Write only your exact assigned result file and finish; native "
+            "the review ledger. Write only your exact assigned outputs and any supplied PRIVATE SCRATCH; native "
             "completion is the handoff notification. " +
             assignments.continuation_instructions() +
             "If progress_file is supplied, its private checkpoint is also an allowed output. "
@@ -601,6 +667,11 @@ def instructions(assignment, request, executor):
             "Write outcome dispatch with requests, or complete/blocked with the final development report path. "
             "Never repeat completed passes or started reservations within this assignment. Assess isolation claims through the "
             "adjudicator; ambient instructions and evidence-only reads are not contamination. "
+            "For adjudicator-confirmed contamination, coverage-packet --replace-contaminated may request "
+            "one fresh full-category replacement in this still-open assignment, from the unchanged frozen "
+            "phase and snapshot. Retain the original attempt AND replacement in active provenance, assess "
+            "both independently, and charge the replacement round and every dispatch. Never reopen closed "
+            "coverage or recursively recover a replacement. Original candidate findings remain for merge. "
             "A not_started reference is not a report. Reuse an unchanged unstarted reservation, not its budget. "
             "Missing native observations remain unknown. The following development contract applies only "
             "to the final nested report, not dispatch requests.\n" + report_contract(assignment, "review") +
@@ -714,9 +785,15 @@ def authorization(assignment, role):
 
 
 def job(assignment, request, executor):
+    import development_scratch
+
     identity = merge_input_identity(request.get("packet"))
+    scratch = (str(development_scratch.directory(assignment, request))
+               if assignment.get("worker_scratch_enabled") else None)
     return {**request, "options": selection(assignment, request["role"]),
-            "prompt": instructions(assignment, request, executor),
+            **({"scratch_directory": scratch} if scratch else {}),
+            "prompt": (development_scratch.instructions(scratch) if scratch else "") +
+                      instructions(assignment, request, executor),
             **({"merge_input_identity": identity} if identity is not None else {})}
 
 
