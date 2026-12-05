@@ -236,7 +236,16 @@ class ReviewRunTests(RunFixture):
         path = self.private / "events.jsonl"
         path.write_text("")
         original = self.log.read_bytes()
-        review_native.ingest(self.log, path)
+        imported = review_native.ingest(self.log, path)
+        self.assertEqual(imported["imported"], [])
+        self.assertEqual(set(imported["unavailable"]), {"correctness-initial", "security-initial"})
+        retained = self.log.read_bytes()
+        self.assertTrue(retained.startswith(original))
+        for _ in range(2):
+            state = run.load(self.log)
+            self.assertIsNone(state["closed"])
+            self.assertTrue(any("unavailable" in item for item in state["limitations"]))
+            self.assertEqual(self.log.read_bytes(), retained)
         state = self.finish()
         self.assertEqual(state["closed"]["outcome"], "complete")
         self.assertTrue(self.log.read_bytes().startswith(original))

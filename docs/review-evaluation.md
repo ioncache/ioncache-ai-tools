@@ -366,6 +366,44 @@ review quality. Original reports and 25 bound artifacts were verified; the
 private diagnostic summary identity is
 `d5a734aa5f5ad341050f790b2226d49925ea0d9f2f257c8fea2b5c3e18f8504b`.
 
+### Executable validation of exposed triggers
+
+Offline reproductions now distinguish both exposed defects from their
+counterexamples. The same test bodies run against a fresh export of historical
+subject `3b17856` and the already-fixed runtime at `2b93885`. Existing fake worker
+fixtures supply completed reports; no model review or live host qualification
+is involved.
+
+| Scenario | Historical subject | Current implementation |
+| --- | --- | --- |
+| Settings become malformed at the optional comparison read, after required reads succeed | Exit 2 interrupts canonical delivery after run closure | Delivers the report with comparison marked unavailable |
+| A transient settings-file read error occurs at that same boundary | Exit 2 interrupts canonical delivery after run closure | Delivers the report with comparison marked unavailable |
+| Native import has no complete worker matches, followed by a new lifecycle event | Fresh loads succeed; the later write fails with a run-log digest mismatch | Later writes and finalization succeed |
+| Settings are malformed before the required configuration read | Fails before optional capture or worker launch; repairing settings allows the same run to finish | Same behavior |
+| Native import has complete worker matches | Import and finalization succeed | Same behavior |
+| Native timing import is disabled | Does not read history or change the log | Same behavior |
+
+The settings cases use the real configuration reader. Malformed JSON is written
+to an isolated settings file; the I/O case injects an error only when that file
+is read. Faults begin at the optional call boundary, without a timing-sensitive
+race or a mocked feature verdict. The replay case checks successful import,
+unchanged retained bytes and repeated successful loads before attempting the
+next write. It does not describe corruption of the saved initial event.
+
+The accepted historical run produced the three expected failures and three
+passing controls. Both complete current test files passed, including the same
+cases: 100 tests and 10 subtests. Initial test-extraction import failures remain
+archived as invalid harness attempts, not defect confirmations. Historical
+production files remained byte-identical; only the isolated test overlay changed.
+
+These results confirm the narrow failure sequences, not their incidence or why
+a reviewer misses them. Persistently invalid configuration alone must not be
+scored as the optional-read defect. Runtime fixes already existed, so this step
+only strengthens regression evidence and records precise triggers. It changes
+neither review instructions nor prior evaluation scores, reference membership
+or issue-acceptance status. The verified private reproduction summary identity is
+`6c290d1e6c00950d3cdd36097ea624f8ac5df42e97587e7491ae0f3012d183b2`.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,

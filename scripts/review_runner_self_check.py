@@ -187,6 +187,78 @@ def test_comparison_settings_failure_cannot_prevent_finalization_or_delivery(
     assert len(launches) == 5
 
 
+@pytest.mark.parametrize("failure", ["malformed-json", "read-error"])
+def test_later_comparison_settings_read_failure_preserves_delivery(
+        source, native, monkeypatch, capsys, failure):
+    settings = review_options.plugin_config.paths(source)["claude"][0]
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    valid_settings = '{"features": {}}\n'
+    settings.write_text(valid_settings)
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    automatic = review_compare.automatic
+    read_text = Path.read_text
+    failed_reads = []
+
+    def changed_read(path, *args, **kwargs):
+        if path == settings:
+            failed_reads.append(path)
+            if failure == "read-error":
+                raise OSError("Comparison settings read failed")
+        return read_text(path, *args, **kwargs)
+
+    def after_required_reads(runtime):
+        assert runtime.state["closed"]["outcome"] == "complete"
+        assert not (review.private / "runner/report.json").exists()
+        if failure == "malformed-json":
+            settings.write_text("{")
+        try:
+            with monkeypatch.context() as fault:
+                fault.setattr(Path, "read_text", changed_read)
+                return automatic(runtime)
+        finally:
+            settings.write_text(valid_settings)
+
+    monkeypatch.setattr(review_compare, "automatic", after_required_reads)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    assert failed_reads
+    assert "Automatic comparison capture unavailable" in text
+    assert (review.private / "runner/report.md").read_text() in text
+    assert review_setup.read(review.private / "runner/comparison-status.json")["status"] == "unavailable"
+    assert settings.read_text() == valid_settings
+    assert len(launches) == 5
+    assert review_runner.main(["run", review.path]) == 0
+    assert capsys.readouterr().out == text
+    assert len(launches) == 5
+
+
+def test_required_settings_failure_precedes_comparison_and_recovers(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    settings = review_options.plugin_config.paths(source)["claude"][0]
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("{")
+    automatic = review_compare.automatic
+    captures = []
+
+    def capture(runtime):
+        captures.append(runtime)
+        return automatic(runtime)
+
+    monkeypatch.setattr(review_compare, "automatic", capture)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 2
+    assert capsys.readouterr().err
+    assert not captures and not launches
+    assert not (review.private / "runner/report.md").exists()
+    assert review_run.load(review.manifest["run_log"])["closed"] is None
+    settings.write_text('{"features": {}}\n')
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert (review.private / "runner/report.md").read_text() in capsys.readouterr().out
+    assert len(captures) == 1 and len(launches) == 5
+
+
 def test_receipt_arriving_after_collection_scan_is_collected_before_finalization(
         source, native, monkeypatch, capsys):
     review = Fixture(source)
