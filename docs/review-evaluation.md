@@ -59,6 +59,18 @@ authorize a native trial.
 
 ## Correctness failure-sequence guidance
 
+**Disposition: unsuccessful investigation.** On 2026-12-05, the maintainer ended
+this effort and requested closure of issue #134 and PR #153 without merging.
+The work did not demonstrate a review improvement worth adopting, and the
+acceptance criteria remain unmet. The branch retains proposed guidance, designs
+and evaluation evidence, not an accepted replacement.
+
+Additional supported findings on the historical subject did not compensate for
+lost detections or establish better current review output. Their present-day
+applicability and fixes were not established by these trials. The records below
+preserve those limits; they do not authorize further experiments or declare the
+broader goal of improving review quality out of scope.
+
 The correctness category instructs reviewers to follow relevant behavior from
 its initial state and owner, through an operation and its observable result, to
 the next supported read, retry or resume. It uses the existing candidate,
@@ -85,6 +97,148 @@ retention. Preserve correct detections, supported rejections and justified
 uncertainty; count actionable false positives separately and assess unmatched
 discoveries before claiming precision. Freeze the authorized finite trial
 budget, quality criteria and acceptable runtime/cost effects before launch.
+
+### Review redesign for better discovery
+
+The objective is more distinct, independently supported, consequential defects
+in the review delivered to the user, without losing useful findings or flooding
+the report with false alarms. A better experiment, more candidates, or better
+recall of rehearsed examples does not itself achieve that objective.
+
+This replaces the evaluation-centered design draft. The current architecture is
+not a requirement: category partitioning, worker count, models, prompts,
+source-only review, reporting protocol and orchestration are all design choices
+that may be replaced. The previous 25 percent input-token target does not bind a
+new design. Its historical failures remain failures under their original terms.
+Any new resource tradeoff must be explicit, not hidden by changing the metric.
+
+The design changes no shipped runtime behavior and does not itself authorize
+implementation, model calls or experiments. Separately authorized comparisons
+are recorded below. Earlier authorization windows do not restart. Proposed
+departures from the current worker protocol are not instructions to workers
+running that protocol.
+
+#### Start with what could produce better findings
+
+Retained discovery reports found different supported mechanisms in the same
+source. Instructions already asked reviewers to trace callers, state ownership,
+failure boundaries and the scope of safeguards. Repeating those requirements
+more emphatically did not establish a reliable improvement.
+
+The missing retention finding was absent from recorded investigation, not lost
+in assessment. The successful report read the relevant helper implementations;
+the unsuccessful one did not. Other traces received decisive source without
+recording the supported failure sequence. Source access alone is therefore not
+enough, and these records do not establish why attention or reasoning differed.
+
+Two observations provide a basis for a different design. Separate reviews have
+found complementary defects, and executable checks have demonstrated failure
+sequences once their hypotheses were supplied. These support considering
+independent discovery and execution-assisted investigation. They do not prove
+that either approach will discover more defects without hints.
+
+The ordinary 95-file review produced six consolidated findings across categories,
+but no correctness candidates. Its conditions differ from the isolated trials.
+Keep the user's ordinary workflow as a real product comparator; do not assume
+that the isolated correctness score measures its overall usefulness.
+
+#### Compare different architectures, not different wording
+
+| Design | How it could improve discovery | What could make it worse |
+| --- | --- | --- |
+| A simpler native review with minimal process instructions | Removes possible distraction from orchestration and reporting obligations, leaving more attention for the code. This interference is a hypothesis, not an established cause. | Less structured coverage or loss of useful specialized checks. |
+| Independent reviews whose supported findings are combined | Uses the observed variation in discoveries instead of asking one reviewer to find everything consistently. | Correlated misses, extra cost, or a merger that drops distinct defects. |
+| Reviews organized around changed behavior and its dependencies | Gives each investigator a smaller connected problem rather than repeating a large change under category labels. | Incorrect partitioning can hide cross-boundary failures; callers and consumers must remain accessible. |
+| Execution-assisted investigation | Tries to falsify behavior with targeted tests, failure injection or state-transition checks instead of relying only on source interpretation. | Invalid fixtures, unsupported triggers, setup cost, or spending the budget checking only already-obvious leads. |
+
+Model and tool choices are also variables, not fixed rankings. A different model
+is useful only if its observed discoveries or cost justify it. No alternative
+earns preference merely because it is newer or more elaborate.
+
+#### First candidate: independent whole-change reviews
+
+Start with two independent, minimally instructed source reviews of the entire
+change, without category partitioning or a dedicated execution investigator.
+This uses the observed variation in supported discoveries directly. Existing
+executable checks demonstrated verification of supplied hypotheses, not
+unassisted discovery, so they do not yet justify the more complex first proposal.
+Execution-assisted investigation remains an alternative, not a requirement.
+
+1. Give each reviewer the actual change and its intended behavior. Ask for
+   consequential, actionable defects and supporting evidence, without a finding
+   quota, category packet or prescribed investigation sequence.
+2. Keep their contexts independent and withhold expected answers and prior
+   findings. Retain both complete outputs, not the better-looking report.
+   Fix the number of reviews before starting; do not repeat discovery until
+   it produces the desired result.
+3. Combine both sets of candidates and independently verify each distinct
+   mechanism against the source and supported operating conditions. Preserve
+   candidates found by only one reviewer. Agreement is not required, and two
+   reviewers making the same assertion is not proof.
+4. Deliver all supported material findings without a target count. Merge only
+   genuine duplicates. Preserve consequential uncertainty separately, and keep
+   the original evidence so consolidation cannot silently erase a valid claim.
+
+The proposed benefit is that independent reviewers can explore different paths,
+so their combined output need not share either individual's omissions.
+Verification limits false alarms without requiring every reviewer to notice the
+same defect. Supported source reasoning remains sufficient; tests are not a
+condition for retaining a finding.
+
+This can fail because both reviewers miss the same paths, removing specialized
+review loses important findings, verification rejects valid claims, or the extra
+review adds too little for its cost. If one simpler review achieves the same
+useful result, prefer it. Complementarity alone does not establish that this
+pair can replace the ordinary workflow.
+
+#### Let results select the design
+
+First use retained evidence to identify which discoveries were complementary
+and where executable checks added decisive evidence. This is design input,
+not a new discovery score. Do not require a new evaluator or orchestration
+system before checking whether the proposed mechanism has practical value.
+
+If execution is subsequently authorized, make the first demonstration answer
+one product question: does this approach deliver additional real defects worth
+its extra cost, while retaining the useful findings of ordinary review?
+Compare the ordinary workflow and the candidate on the same real changes.
+Also compare with spending a similar total budget on ordinary independent
+reviews; otherwise more compute can be mistaken for a better design.
+
+Judge the delivered findings, not just a correctness category's intermediate
+output. Count newly verified discoveries outside the reference set as well as
+known cases, without changing a frozen reference denominator after the result.
+Keep supported rejections, consequential uncertainty, false positives and lost
+findings visible. A gain in one category does not excuse a consequential loss
+elsewhere. Report elapsed time and review cost alongside the extra defects;
+separate evaluation overhead from the cost of using the proposed reviewer.
+
+Keep the comparison proportionate but honest: fix the candidate, source,
+resource allocation and useful-result criteria before running; keep expected
+answers and condition labels out of discovery and assessment respectively.
+Retain original reports and account for failed or incomplete runs. Exposed
+cases are calibration, not evidence of generalization. A promising small
+demonstration justifies further consideration, not a broad reliability claim;
+fresh full changes are needed before adopting a replacement.
+
+The current schema-1 evaluator can match one discovery occurrence to only one
+reference case. Where a report explicitly contains multiple mechanisms, bind
+each counted subclaim to its original candidate and evidence. This can be an
+auditable assessment record; redesigning the evaluator is not the product goal.
+Do not infer an unreported mechanism from a generic recommendation.
+
+Do not repeat an unchanged experiment until it wins. Advance only when actual
+additional supported findings justify the next step. If the approach adds no
+useful discoveries, loses important findings, produces unacceptable false
+alarms or is beaten by the simpler cost-matched alternative, do not adopt it.
+A further proposal needs a materially different mechanism or a specific
+observed defect in this one, not another instruction to try harder.
+
+The valid endpoint may be that no proposed replacement improves ordinary review
+enough to justify its cost. That closes this redesign without claiming issue
+#134's improvement criteria are met, and without claiming that automated review
+can never work. The design does not by itself ship a replacement; separately
+authorized comparisons below retain their own outcomes.
 
 ### Recorded correctness comparison
 
@@ -245,9 +399,12 @@ the evaluator reproduced result identity
 A retained normal review of the same 95-file change produced ten candidate
 occurrences across twelve categories and six consolidated actionable findings.
 Its correctness reviewer produced no candidates and one rejected hypothesis.
-The normal run used targeted checks and automatic model selection; its actual
-correctness-worker model is unknown. It is useful context, not a matched
-comparison proving why discovery was low.
+The normal run used targeted checks and requested automatic model selection,
+but its retained selection decision used configured defaults under host
+restrictions. Its actual correctness-worker model was not established during
+this investigation; the whole-change comparison below later recovered native
+observations. It is useful context, not a matched comparison proving why
+discovery was low.
 
 Two exposed misses were traced through both follow-up candidate runs: optional
 comparison configuration escaping before required output, and replay mutating
@@ -538,6 +695,166 @@ The private evidence identities are
 and `ae2f449c8b4a1dcbf222a5760974c01b07662b654cb0758108a43ec2a76bcfa5`.
 Further work needs a distinct, evidence-backed approach, not repeated local
 wording changes until a favorable sample appears.
+
+### Independent whole-change comparison
+
+After explicit approval, a fixed pair of minimally instructed native reviews
+examined the full 95-file historical change at `3b17856`, against `614ab6d`.
+Neither received category instructions, expected answers or previous findings.
+Both used source-only tools in separate configurations without active plugin
+instructions. One independent verifier assessed their eight candidate findings
+and the ordinary review's six delivered findings with origin labels removed.
+One separate scorer then matched the sealed judgments to the existing reference.
+All four assignments completed; none was retried or replaced.
+
+The comparator was the retained ordinary review, not a new matched run.
+All 95 source-file hashes matched its original input definition. Its native
+streams and archived worker receipts identify `gpt-6-astra` with effort `high`
+on CLI `1.0.119-1`; the new assignments recorded the same model and effort on
+`1.0.122-1`. The ordinary review permitted targeted checks and used the category
+workflow. These differences and the exposed historical source prevent a causal
+or generalization claim.
+
+| Output | Candidate findings | Distinct supported material mechanisms |
+| --- | --- | --- |
+| Independent reviewer A | 4 | 5 |
+| Independent reviewer B | 4 | 4 |
+| Pair combined | 8 occurrences, 6 after duplicate merging | 7 |
+| Retained ordinary review | 6 delivered findings | 6 |
+
+One finding explicitly described two independent blockers to accepting corrected
+isolation coverage: dispatch drops the correction, and lifecycle completion
+still requires the original incomplete result to be complete. The verifier
+retained both source-supported mechanisms rather than manufacturing a second
+discovery occurrence. All eight new claims had supported cores. One ordinary
+claim retained its structural mutable-helper concern, but its stronger native
+permission-bypass consequence remained unverified in the available evidence.
+
+The pair added five mechanisms absent from the ordinary report: execution-local
+paths falsely changing input comparisons, optional publication timeouts aborting
+local delivery, the two isolation-correction blockers, and worker working
+directories changing effective project settings. Reviewer A contributed three
+mechanisms absent from B; B contributed two absent from A.
+
+However, the pair missed four ordinary findings: the generated development
+assignment-marker mismatch, two regression-protection gaps, and the mutable
+helper execution boundary. It therefore failed the predeclared preservation
+criterion for a replacement. Combining the historical and new supported cores
+would retain eleven mechanisms; that is an observed union of retained evidence,
+not the output of a newly tested combined production workflow.
+
+Reference matching found **one of 23 eligible correctness positives** in the
+pair, versus two in the ordinary report. The pair's other six supported
+mechanisms did not match that fixed eligible set. They are not false positives
+merely because they are unmatched, nor are they necessarily previously unknown
+to the project. Neither the new nor ordinary claims asserted the seven controls'
+precise rejected premises; neither supplied explicit rejections of those
+premises. Absence must not be reported as preserved rejection reasoning.
+
+Native usage was retained separately by stage. Historical credit totals were
+recovered from terminal checkpoints in all 25 original worker streams, bound
+to the archived receipts and observed worker identities, and counted once.
+
+| Stage | Reported worker AI credits | Elapsed seconds |
+| --- | --- | --- |
+| Two concurrent discovery reviews | 1,282.22 | 447 |
+| Verification of all fourteen claims | 360.36 | 311 |
+| Reference matching, evaluation only | 157.82 | 196 |
+| Retained ordinary review, 25 workers | 33,502.00 | 1,963 |
+
+Discovery and mixed verification used 1,642.58 AI credits; all four new workers
+used 1,800.41. Verification includes the six historical claims, so its usage is
+not an exact cost for a candidate-only production verifier. Controller overhead
+is excluded, historical token totals remain unavailable, and the comparison
+conditions differ. The lower observed worker usage is not a matched efficiency
+guarantee. New discovery used 6,067,833 input tokens, including 5,649,094 cached
+read tokens, and 38,786 output tokens.
+
+The result demonstrates complementary supported discoveries, but not a
+non-regressing replacement or improved reference recall. No replacement was
+promoted and issue #134 remains unaccepted. Source and base inventories remained
+unchanged; all 354 recorded tool requests stayed within their assigned read
+scope. Original reports, the origin mapping, subclaim judgments, reference
+matches and native usage remain private. Post-trial report and control exposure
+is recorded; the earlier reserved-case status is not reasserted. The completed
+result identity is
+`88ff1a3b282938b9b60b72859816b044414c3c978950e37e879cf117697a02eb`.
+
+### Execution-assisted comparison
+
+A separately approved trial used one fresh investigator on the same 95-file
+historical change. It received no previous findings or expected answers.
+Instead of source-only review, it could write local probes, construct disposable
+fixtures and execute the actual code with fake external boundaries. One fresh
+verifier independently checked its claims and reproduced the decisive behavior.
+A third worker matched the sealed judgments to the fixed references and prior
+findings. Each assignment had a 30-minute ceiling; none was replaced or rerun.
+
+The investigator reported three findings, all independently supported:
+
+| Finding | Contribution beyond the prior reports |
+| --- | --- |
+| Prepared-review resume skips source and configuration revalidation | Absent from both the ordinary report and the independent source-review pair. |
+| Bound root reviewers bypass private research caching | Already present in both prior approaches; executable evidence was added. |
+| Run-local material paths cause false input-drift comparisons | Already present in the independent pair; executable evidence was added. |
+
+The additional defect permits a resumed review to launch against changed live
+source while its packet retains the original snapshot identity. A separate
+configuration-only case delivered a targeted-check policy after that feature
+was disabled. The verifier exercised the supported entry, routing and supervisor
+sequence with a fake native executable that recorded the delivered inputs.
+Unchanged resume worked, and the lower-level preparation path rejected both
+drifts. Final source checks still exist: this is evidence of stale launches and
+packet policy, not falsely accepted final output or actual targeted-check execution.
+
+The nine recorded discovery probes included four confirmed hypotheses, four
+disconfirmed hypotheses and one invalid fixture. The source-drift and
+configuration-drift probes support one shared shortcut defect, not two counted
+findings. A partial-coverage hypothesis was rejected after comparison with base
+showed the behavior was pre-existing. The invalid fixture and its correction
+remain retained rather than disappearing from the record.
+
+Execution therefore contributed more than checking supplied hypotheses: the
+investigator independently discovered one supported defect absent from both
+prior reports, then an independent verifier confirmed its reachable behavior.
+This does not establish that execution caused the discovery or that another
+source review could not find it.
+
+The result did not preserve broad coverage. It missed five of the ordinary
+report's six supported mechanisms and five of the source pair's seven. Matching
+found **zero of 23 eligible correctness positives**, versus one for the source
+pair and two for the ordinary report. The three supported discoveries remain
+valid outside that fixed set; the denominator was not changed. None of the seven
+controls' precise rejected premises was asserted or explicitly rejected. There
+were no matching disagreements.
+
+| Stage | Reported worker AI credits | Elapsed seconds |
+| --- | --- | --- |
+| Execution-assisted discovery | 1,124.45 | 984 |
+| Independent verification | 308.27 | 389 |
+| Reference and prior-finding matching, evaluation only | 103.56 | 138 |
+
+Discovery and verification used 1,432.72 AI credits; all three workers used
+1,536.28. Discovery used 5,879,403 input tokens, including 5,609,449 cached read
+tokens, and 45,223 output tokens. The observed model, effort and CLI version
+were `gpt-6-astra`, `high` and `1.0.122-1` for all three assignments. Controller
+overhead is excluded. Different allocations, tools and historical baseline
+conditions prevent a matched efficiency or reliability claim.
+
+Source and base inventories remained unchanged. Native records retained 236
+tool requests. Initial permission denials were recovered through allowed
+commands and paths, without expanding permissions; missing-file reads were
+also retained. Probe writes and local process execution were inspected. Private
+fixtures and failing external CLI stubs were used, not an OS sandbox. No real
+reviewed-host model, fetch, distiller or publication was exercised by the probes.
+Synthetic native envelopes limit host-level conclusions.
+
+The trial demonstrated one additional useful discovery, not a non-regressing
+replacement or improved reference recall. No production reviewer changed, and
+issue #134 remains unaccepted. Original reports, executable probes, outputs,
+native usage and the post-trial exposure declaration remain private. The
+completed result identity is
+`dc5bfe56567740e90b934bd5778b7786139b5123913851f84b366714c626517a`.
 
 ## Category-isolation acceptance
 

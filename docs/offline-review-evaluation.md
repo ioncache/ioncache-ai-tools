@@ -236,6 +236,21 @@ uncertain producer or ambiguous match is not proof that a reviewer was wrong.
 
 This procedure specifies future approved trials; it does not authorize launches.
 
+The retained
+[review redesign for better discovery](review-evaluation.md#review-redesign-for-better-discovery)
+considered replacing the review architecture, not only its instructions.
+Its first candidate combines two independent whole-change source reviews and
+verification; execution-assisted discovery is a separate alternative. Evaluation
+judges additional supported findings and their cost. The separately authorized
+[whole-change comparison](review-evaluation.md#independent-whole-change-comparison)
+records complementary discoveries and missed ordinary findings. The later
+[execution-assisted comparison](review-evaluation.md#execution-assisted-comparison)
+found one supported defect absent from both prior approaches, but missed other
+supported findings and matched none of the fixed eligible correctness positives.
+Neither trial shipped a replacement. The maintainer ended the investigation as
+unsuccessful; its records remain evidence, not an active implementation plan.
+The design itself authorizes no launches. Earlier scores remain unchanged.
+
 1. Freeze the reference version, eligibility rules and exposure record. Keep
    calibration cases distinct from reserved cases. PR 97's public feedback and
    the implementer's prior access remain disclosed. A designer who sees reserved
