@@ -316,6 +316,56 @@ general quality. Original evidence remained unchanged. Independent evaluator
 reexecution reproduced identity
 `a1bbbf157106092310f8c7ff4f312617cb2bba9353ada93176d3792bf1a78117`.
 
+### Small exposed-case diagnostic
+
+A separately approved five-assignment diagnostic compared the current
+correctness packet and record protocol with a minimal correctness brief and
+direct JSON reporting. Each condition received two fresh reviews of eight
+selected source and contract files, with necessary supporting callers available.
+One independent assessor examined all four reports and the two already-exposed
+misses. Expected findings were withheld from discovery workers.
+
+Both conditions used the same subject, base, source-loaded `f76178f` runtime,
+copied configuration and native tool permissions. Copilot CLI `1.0.121-2`
+reported `gpt-6-astra` with effort `high` for all five assignments, without
+overrides. All completed within the 30-minute cap, without retries, timeouts,
+permission denials or discovery compaction. No reviewed code was executed.
+
+| Instructions | Target defects retained: first / second run | Other supported final findings: first / second run |
+| --- | --- | --- |
+| Current packet and protocol | 1/2 / 0/2 | 0 / 1 |
+| Minimal brief and direct report | 0/2 / 0/2 | 1 / 2 |
+
+These are target-match counts, not total finding counts. The four reports
+contained five supported final finding occurrences, representing three distinct
+defects. One additional finding in the second minimal run required a narrower,
+moderate-confidence interpretation; it is not an unqualified precision result.
+Another occurrence remained provisional and is excluded from final counts.
+
+Only the first current run retained the replay-alias defect. Neither condition
+retained the optional configuration-read defect. Assessment narrowed that
+case's supported trigger: earlier required configuration reads must succeed
+before the later optional read fails. Persistently invalid settings already
+fail the required reader, so rejecting that broader hypothesis was justified.
+A different optional-artifact failure found by three reviewers does not count
+as finding the configuration-read case.
+
+Host-reported session durations were 166 and 218 seconds for current instructions,
+versus 152 and 155 seconds for the minimal brief. Current reviewers made six
+and seven record-helper calls; minimal reviewers made none. This establishes
+less bookkeeping in these minimal runs, not that bookkeeping caused the misses.
+Guidance and reporting protocol changed together, and no larger-scope condition
+was rerun. Scope effects and inconsistent source tracing remain unresolved.
+
+The minimal brief did **not** improve target discovery in this sample. No further
+instruction change follows from this result. Reference triggers need precise
+validation before another quality comparison, and any future held-out reference
+must account for the additional findings now exposed. This small, exposed,
+source-only diagnostic does not satisfy issue acceptance or establish general
+review quality. Original reports and 25 bound artifacts were verified; the
+private diagnostic summary identity is
+`d5a734aa5f5ad341050f790b2226d49925ea0d9f2f257c8fea2b5c3e18f8504b`.
+
 ## Category-isolation acceptance
 
 Offline checks inspect packet contents/dependencies, emitted adapter guidance,
