@@ -87,10 +87,12 @@ def incomplete(state, pr, role, reason):
 
 
 def retryable_failure(state, assignment):
+    from development_replan import consumed
+
     limits = state["manifest"]["limits"]
     return (assignment["role"] not in REPORTING_ROLES and
             state["attempts"][assignment["key"]] < limits["attempts"] and
-            len(state["history"]) + reporting_allowance(state) < limits["assignments"])
+            consumed(state) + reporting_allowance(state) < limits["assignments"])
 
 
 def reporting_allowance(state, prospective=None):
@@ -120,7 +122,10 @@ def requires_review(state, assignment):
 
 
 def verification_requirements(state, assignment):
-    if not enabled(state) or assignment["role"] not in ("implement", "review", "refresh", "verify"):
+    if assignment.get("controlled_finish"):
+        if assignment["role"] != "fixer":
+            return {}
+    elif not enabled(state) or assignment["role"] not in ("implement", "review", "refresh", "verify"):
         return {}
     owned = tasks(state["manifest"], assignment["pr"])
     if assignment["role"] == "implement" and assignment["task"] != owned[-1]["id"]:

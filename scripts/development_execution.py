@@ -88,7 +88,7 @@ def candidate_instructions(job):
         return ("Use the purpose-specific reviewer fields below, not a development summary/evidence/data report. "
                 "The frozen packet defines the review identity; the development assignment ID is not the "
                 "reviewer's assignment ID.\n")
-    if job["role"] in ("adjudicator", "validator", "fixer"):
+    if job["role"] in ("adjudicator", "validator", "fixer") and not job.get("controlled_finish"):
         return "Submit the complete purpose-specific leaf report, not a development report wrapper.\n"
     if job["role"] == "review-owner":
         return ("For dispatch, submit outcome dispatch, result_file empty, and the frozen requests. "

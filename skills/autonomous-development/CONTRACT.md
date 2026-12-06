@@ -650,6 +650,21 @@ Unreadable or symlinked progress reports unavailability without following it.
 
 ## Interruption and resumption
 
+An explicit user-directed partial finish is separate from ordinary resumption.
+`finish-review` requires the current revision, PR, reason, user authorization and
+observed native shutdown evidence. It retains original reports and spending,
+then assigns adjudication, one fix/check pass and a local commit. It never
+creates review acceptance, pushes or marks ready. See
+[FINISH_AND_REPLAN.md](FINISH_AND_REPLAN.md) for the commands and report contracts.
+
+`replan-export` pins committed source snapshots and old-to-new PR mapping in a
+private plan artifact. `replan` requires its exact approved successor manifest
+and keeps assignment spending cumulative. Ordinary `init` refuses that
+continuation artifact so it cannot accidentally reset accounting. A matching
+successor is reusable after a lost reply; `replan-cancel` releases only a
+reservation whose successor was never created, preserving the failed proposal.
+Neither command launches workers or rewrites an old manifest or source branch.
+
 ```sh
 python3 "/absolute/plugin/scripts/development_run.py" interrupt "/private/run" \
   --revision 4 --reason "Worker result unavailable"

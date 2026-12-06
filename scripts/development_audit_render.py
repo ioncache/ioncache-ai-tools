@@ -341,6 +341,13 @@ def render(bundle):
         top += " &#183; Issue: " + ", ".join(issue_link(url, repo) for url in public["issues"])
     top += f" &#183; {'Exported' if bundle['stage'] == 'archive' else 'Published'} {publication['date']} as {stage}"
     lines = [top, "", "## Outcome", "", text(public["summary"]), ""]
+    if bundle.get("controlled_finish"):
+        lines += ["Review was stopped by explicit direction. Retained findings were handled without "
+                  "another review. Any resulting local commit is not re-reviewed, not accepted and "
+                  "not published by this finish path.", ""]
+    if bundle.get("continuation"):
+        lines += ["This run continues an explicitly approved replacement PR plan. Earlier assignments "
+                  "remain spent; earlier review coverage does not establish acceptance of these new scopes.", ""]
     if bundle["stage"] == "archive":
         lines += [f"Historical run outcome: {code(bundle.get('run_outcome', 'Not recorded'))}.",
                   "This publication does not establish current PR review acceptance.", ""]

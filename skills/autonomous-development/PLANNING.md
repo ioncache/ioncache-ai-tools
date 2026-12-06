@@ -230,6 +230,12 @@ plan can be spliced into an existing run. Preserve prior evidence and consumed
 allowances. Continue unaffected authorized work where the controller permits;
 do not introduce a blanket pause.
 
+Use [FINISH_AND_REPLAN.md](FINISH_AND_REPLAN.md) for the supported successor path.
+The replacement plan assigns source changes, unresolved findings and remaining
+requirements to each new PR before work resumes. Pin the exported continuation
+artifact in the new approval; show spent assignments against the cumulative
+budget. This does not create a routine post-implementation size check.
+
 ## Feature-flag decision
 
 For every plan, answer both questions with reasoning and evidence:

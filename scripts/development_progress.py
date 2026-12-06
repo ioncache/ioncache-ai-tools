@@ -7,6 +7,7 @@ import re
 import time
 
 import development_manifest as plan
+import development_replan as replanning
 import development_summary as human
 from review_assignments import PROJECT_ID
 import review_ledger as review
@@ -120,7 +121,8 @@ def snapshot(state):
         "diagnostic_reference": str(Path(state["store"]) / "RUN.json") + "#/reason"
         if state.get("reason") else None,
         "updated_at": state.get("updated_at"),
-        "consumed_assignments": len(state["history"]), "limits": state["manifest"]["limits"],
+        "consumed_assignments": replanning.consumed(state),
+        "limits": state["manifest"]["limits"],
         "assignment": ({key: active[key] for key in ("id", "role", "pr", "task", "attempt")}
                        if active else None),
         "progress_assignment": latest["id"] if latest else None,

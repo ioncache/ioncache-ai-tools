@@ -62,7 +62,8 @@ def repository_seed(request, monkeypatch):
     if kind in ("DevelopmentRunTests", "ReviewLedgerTests"):
         request.instance.repository_seed = request.getfixturevalue("repository_seeds")[
             kind]
-    elif kind in ("DraftFirstDevelopmentTests", "DevelopmentOperationsTests"):
+    elif kind in ("DraftFirstDevelopmentTests", "DevelopmentOperationsTests", "ControlledFinishTests",
+                  "DevelopmentReplanTests"):
         from development_run_self_check import DevelopmentRunTests
 
         monkeypatch.setattr(DevelopmentRunTests, "repository_seed",
@@ -94,6 +95,7 @@ def executor_source(tmp_path_factory):
 def state_test_executor(request, monkeypatch):
     if request.instance is None or type(request.instance).__name__ not in (
         "DevelopmentRunTests", "DraftFirstDevelopmentTests", "DevelopmentOperationsTests",
+        "ControlledFinishTests", "DevelopmentReplanTests",
     ):
         return
     if request.node.get_closest_marker("process"):
