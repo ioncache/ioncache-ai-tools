@@ -386,10 +386,16 @@ def post_input(handback, context):
         if "fix_steps" in item:
             finding["fix_steps"] = item["fix_steps"]
         findings.append(finding)
+    request = handback.get("request", {})
+    scope = ({"scope": {
+        "files": list(request["files"]),
+        "categories": sorted({attempt["packet"]["review_type"] for attempt in handback["attempts"]}),
+        "checks": request.get("review_options", {}).get("effective_checks", "unspecified"),
+    }} if "files" in request else {})
     return review_comments.validate_input({
         "run": handback["phase_id"], "reviewed_commit": posting["reviewed_commit"],
         "policy": handback["post_sensitive"], "coverage": {"complete": True, "incomplete_categories": []},
-        "findings": findings,
+        "findings": findings, **scope,
     })
 
 

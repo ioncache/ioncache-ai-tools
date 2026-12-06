@@ -93,6 +93,7 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   "run": "<phase_id>",
   "reviewed_commit": "<40-character commit>",
   "policy": "<post_sensitive>",
+  "scope": {"files": ["src/app.py"], "categories": ["correctness"], "checks": "source"},
   "coverage": {"complete": true, "incomplete_categories": []},
   "findings": [
     {
@@ -124,6 +125,10 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   The posting helper rejects IDs that do not match the originating category.
   Existing published markers, including older ID schemes, remain readable;
   this does not authorize editing earlier reviews.
+- `scope` names the requested repository-relative files, reviewed categories
+  and effective check policy. Assembly copies these from the frozen request
+  and attempts. Complete coverage means that scope only, never an implicit
+  whole-PR review or proof that executable checks passed.
 - Every other field comes from the
   final adjudicated assessment, with `priority` taken from its `priority_level`.
   In assembly mode this combines unchanged source fields with explicit judge

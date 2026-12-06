@@ -474,6 +474,16 @@ def validate_input(document):
     coverage = document.get("coverage")
     require(isinstance(coverage, dict) and type(coverage.get("complete")) is bool and
             isinstance(coverage.get("incomplete_categories"), list), "coverage needs complete and incomplete_categories")
+    if "scope" in document:
+        scope = document["scope"]
+        require(isinstance(scope, dict) and set(scope) == {"files", "categories", "checks"},
+                "scope needs files, categories and checks")
+        for key in ("files", "categories"):
+            require(isinstance(scope[key], list) and all(isinstance(value, str) and value.strip()
+                    for value in scope[key]), f"scope {key} must list nonempty strings")
+        require(all(not Path(value).is_absolute() and ".." not in Path(value).parts for value in scope["files"]),
+                "Scope files must be repository-relative")
+        require(scope["checks"] in ("source", "targeted", "unspecified"), "Invalid scope check policy")
     findings = document.get("findings")
     require(isinstance(findings, list), "findings must be a list in report order")
     seen = set()
@@ -554,6 +564,9 @@ def build(document, facts, diff_text, read_lines, private, exclude=()):
     hidden = withheld_ids | set(exclude)
     included = {finding["id"] for finding in findings} - hidden
     rejections = []
+    for key in ("files", "categories"):
+        if any(marker in value for value in document.get("scope", {}).get(key, []) for marker in private):
+            rejections.append({"field": "scope." + key, "reason": "contains an absolute local path"})
     for finding in findings:
         if finding["id"] in hidden:
             continue
@@ -647,14 +660,24 @@ def summary_body(document, facts, comments, outside, withheld, raised, excluded)
         lines.append(f"**review-code** found {len(findings)} reportable findings: "
                      f"{by_severity}; {by_action}.")
     else:
-        lines.append("**review-code** found no reportable findings.")
+        lines.append("**review-code** found no reportable findings within the requested scope.")
     reviewed = document["reviewed_commit"]
     head = facts.get("head")
     moved = f" The pull request head has since moved to `{head}`." if head and head != reviewed else ""
     lines += ["", f"Reviewed commit: `{reviewed}`.{moved}"]
+    scope = document.get("scope")
+    if scope is not None:
+        files = scope["files"]
+        names = ", ".join(escape(path) for path in files[:20]) or "none"
+        remainder = f", plus {len(files) - 20} more" if len(files) > 20 else ""
+        lines.append(f"Files ({len(files)}): {names}{remainder}.")
+        lines.append("Categories: " + (", ".join(escape(name) for name in scope["categories"]) or "none") + ".")
+        lines.append(f"Check policy: {scope['checks']} (not a claim that executable checks passed).")
+    else:
+        lines.append("Scope details unavailable; this summary does not establish a whole-PR review.")
     coverage = document["coverage"]
     if coverage["complete"]:
-        lines.append("Coverage: complete.")
+        lines.append("Coverage: complete within this scope only.")
     else:
         names = ", ".join(sorted(str(name) for name in coverage["incomplete_categories"])) or "unspecified"
         lines.append(f"Coverage: incomplete ({names}). This is not a complete review.")

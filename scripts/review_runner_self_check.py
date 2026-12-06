@@ -461,6 +461,9 @@ def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_calle
     capsys.readouterr()
     bundle = review_setup.read(fixture.private / "runner/publication-bundle.json")
     assert bundle["already_raised"] and not bundle["payload"]["comments"]
+    assert "Files (1): app.txt" in bundle["payload"]["body"]
+    assert "Check policy: source" in bundle["payload"]["body"]
+    assert "Coverage: complete within this scope only." in bundle["payload"]["body"]
     assert fake.state["posted"][0]["commit_id"] == head
     assert len(fake.state["reviews"]) == 1
     assert len([name for name in launches if name.startswith("publication-inspection")]) == 1

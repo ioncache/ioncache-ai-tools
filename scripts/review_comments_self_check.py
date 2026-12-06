@@ -319,6 +319,22 @@ class FormatTests(unittest.TestCase):
         self.assertIn("found no reportable findings", body)
         self.assertIn("Coverage: incomplete (jsdoc). This is not a complete review.", body)
 
+    def test_public_coverage_names_the_assigned_files_category_and_check_policy(self):
+        value = document()
+        value["scope"] = {"files": ["docs/review-code.md"], "categories": ["documentation"],
+                          "checks": "source"}
+        result = rc.build(value, facts(), DIFF, lambda path: APP_LINES, [])
+        for name in ("payload", "fallback"):
+            body = result[name]["body"]
+            self.assertIn("Files (1): docs/review-code.md", body)
+            self.assertIn("Categories: documentation", body)
+            self.assertIn("Check policy: source", body)
+            self.assertIn("Coverage: complete within this scope only.", body)
+            self.assertNotIn("Coverage: complete.", body)
+        value["scope"]["files"] = ["/private/reviewer/docs.md"]
+        with self.assertRaises(ValueError):
+            rc.build(value, facts(), DIFF, lambda path: APP_LINES, [])
+
     def test_moved_head_is_disclosed(self):
         body = build(finding(), facts_changes={"head": "c" * 40})["payload"]["body"]
         self.assertIn(f"has since moved to `{'c' * 40}`", body)

@@ -190,6 +190,10 @@ response permits one retry, checking the run marker before another POST. Existin
 matching prevents repeating an already-raised issue; the run marker separately
 prevents reposting the same run.
 
+The public summary names the reviewed files, categories and check policy.
+Complete coverage means that stated scope, not an implicit whole-PR review
+or a claim that executable checks passed.
+
 Preserve sensitive-finding policy, disclosure inspection and payload-identity
 checks through every recovery. Changed public bytes require renewed inspection.
 Never bypass the publisher with a hand-built API request. Publication recovery
