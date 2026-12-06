@@ -135,10 +135,10 @@ try an authorized executable alternative, or return `blocked` with `missing`.
 Only a successful initialized-wiki and authenticated dry-run check establishes
 this capability; PR-body editing remains deferred to `audit-initial`.
 
-For planned PR chains, inspect `gh stack --help` and its non-merging linking
-support during preflight and record observed availability in report evidence.
-Do not install an extension or substitute a merge operation. Publishers recheck
-availability and actual membership before changing stack metadata.
+For planned PR chains, probe the approved repository's read-only native REST
+stacks endpoint and record observed availability as [STACKS.md](STACKS.md)
+describes. Do not install the `gh stack` extension or substitute a merge
+operation. Publishers recheck actual membership before changing metadata.
 
 `prepare` checks verified prerequisite publication and PR heads, not review or merge status.
 For a dependent PR, use the supplied `pr_stack.base_commit` and
@@ -526,25 +526,20 @@ draft PR against its planned target, including an unmerged predecessor branch.
 Reuse the existing write-pr-descriptions skill and preserve intervening
 human edits. Inspect existing branch and PR state before repeating any operation.
 Never push the default branch or silently create a replacement PR.
-For dependent PRs, use `gh stack` when available. The inspected `github/gh-stack`
-CLI supports `gh stack link` with existing PR URLs in bottom-to-top order,
-`--remote` naming the approved remote and `--base` naming the ultimate target.
-Check the installed command's help before use. Supply PR URLs, not branch names:
-branch arguments may push or create PRs outside this assignment. Do not pass
-`--open`, because readiness belongs to its later assignment.
-Read existing membership before linking and read it back afterward. Reuse an
-already completed link after a lost reply. Do not remove members or reconstruct
-unrelated stacks. When the tool is unavailable, preserve the ordinary chain
-of PRs targeting predecessor branches. A network, authentication or linking
-failure is not tool absence; preserve the error and existing PRs for recovery.
-Never use `gh stack merge`, `gh pr merge`, a merge API, auto-merge or merge queues.
+For dependent PRs, use the pinned native-stack helper in [STACKS.md](STACKS.md).
+It preserves existing membership, appends only missing top PRs and checks the
+same observed PR state before and after mutation. Keep a documented ordinary
+chain when native support is disabled or confirmed unavailable. A network,
+authentication or linking failure is not empty membership or tool absence;
+preserve the error and existing PRs for recovery.
+Never use `gh pr merge`, a merge API, auto-merge or merge queues.
 This skill does not merge branches locally either.
 Record `data.stack` with observed `available`, `tool` and `evidence`.
 The `draft`, `publish` and `ready` roles verify and report `data.base_branch` and `data.base_commit`
 against the child's pinned comparison base. Do not silently retarget to the
 default branch or include a predecessor's changes in this PR's review delta.
-The installed linking contract is also documented at
-https://docs.github.com/en/pull-requests/reference/stacked-prs-cli-commands.
+The native linking contract is documented at
+https://docs.github.com/en/rest/pulls/stacks.
 
 The `draft`, `publish`, `draft-status` and `ready` roles apply [FOLLOW_UPS.md](FOLLOW_UPS.md): include
 **Known issues not fixed here** from the cumulative inventory, safely publish
@@ -561,7 +556,7 @@ checks leave the draft incomplete; earlier check receipts are not substitutes.
 Keep the original head at its assigned backup ref, rebase only child commits,
 run every required check and publish with the exact expected-head lease. Never
 refresh a rejected lease, overwrite concurrent remote work or change another
-branch. Preserve stack membership; use available `gh stack` support where needed.
+branch. Preserve native stack membership; branch refresh does not recreate it.
 Return the pinned previous head and actual refreshed head/base. The following
 review includes any conflict resolution.
 

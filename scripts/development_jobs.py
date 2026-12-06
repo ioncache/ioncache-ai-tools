@@ -75,8 +75,8 @@ def data_contract(assignment, role):
         fields.update(
             base_branch=("text", "Observed PR base branch, exactly the planned predecessor branch"),
             base_commit=("text", "Observed predecessor head, matching this PR's comparison base"),
-            stack=("stack-receipt", "Object with tool (gh-stack|branches), available (boolean), and evidence. "
-                   "Use gh-stack when available; branches is only the unavailable-tool fallback. Never merge."))
+            stack=("stack-receipt", "Object with tool (github-rest|branches), available (boolean), and evidence. "
+                   "Use the native stack helper; branches records an explicit fallback. Never merge."))
     return fields
 
 
@@ -112,18 +112,9 @@ def stack_instructions(assignment, role):
             "Report dependency_heads for every supplied prerequisite, including ancestors in the chain. ")
     if role not in ("draft", "publish", "ready"):
         return ""
-    return (
-        "Keep this PR based on pr_stack.base_branch and verify base_commit against its observed remote head. "
-        "Inspect gh stack --help and gh stack link --help. When available, use gh stack link with the "
-        "existing PR URLs in pr_stack.prs bottom-to-top order, including this PR's observed URL. "
-        "Pass the approved --remote and --base pr_stack.ultimate_target; use PR URLs, not branch arguments "
-        "that could push branches or create additional PRs. Do not pass --open, restructure an existing "
-        "stack, enable auto-merge, enqueue a merge, or run any merge command. "
-        "Read membership before and after linking; reuse existing membership after a lost reply. "
-        "Only an unavailable gh stack permits the ordinary dependent-PR-chain fallback; do not disguise "
-        "authentication, network or linking failures as tool absence. Retain the error and reconcile "
-        "existing state before retrying. Record stack.available, stack.tool (gh-stack or branches), and "
-        "stack.evidence from the actual probe and linkage; never fabricate the observation. ")
+    from development_stacks import instructions as native_stack_instructions
+
+    return native_stack_instructions(assignment)
 
 
 def review_check_contract(assignment):
@@ -234,7 +225,7 @@ def validate_data(assignment, role, data):
         elif kind == "stack-receipt":
             valid = (isinstance(value, dict) and set(value) == {"tool", "available", "evidence"} and
                      type(value["available"]) is bool and
-                     value["tool"] == ("gh-stack" if value["available"] else "branches") and
+                     value["tool"] in (("github-rest", "gh-stack") if value["available"] else ("branches",)) and
                      isinstance(value["evidence"], str) and bool(value["evidence"].strip()))
         else:
             valid = value is True if kind == "true" else value == kind

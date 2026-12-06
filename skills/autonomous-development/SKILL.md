@@ -72,8 +72,11 @@ repaired, retry the lookup before applying the default intake.
    structure, boundary contracts, prerequisite evidence and conditional candidates.
    Dependent increments branch from and target their predecessor's verified,
    published branch. Prepare the whole chain for separate human review without
-   waiting for merges. Use available `gh stack` support to link the PRs; otherwise
-   retain an ordinary dependent-PR chain.
+   waiting for merges. Decide small PR boundaries before implementation; do not
+   wait for a large completed diff to decide how to split it. Related increments
+   may share a stack even when independently mergeable. Prefer native GitHub
+   registration under [STACKS.md](STACKS.md), with an explicit ordinary-chain
+   fallback when native support is unavailable.
 5. Read [CONTRACT.md](CONTRACT.md). Produce a human-readable plan and a manifest
    with private snapshots of requirements, design, and plan content. Present the
    normalized interpretation and content identity for approval, or record an

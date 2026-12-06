@@ -89,6 +89,8 @@ predecessor's `branch` and include its ID in `dependencies`; every other PR
 dependency must be an ancestor in that chain. A predecessor has at most one
 stacked successor. Independent chains can share the same ultimate target.
 These relationships use existing schema-1 fields without rewriting approvals.
+They can represent chosen ordering for related, individually mergeable PRs,
+not only technical dependencies. Record that distinction in the approved plan.
 New initialization rejects PR dependencies outside an owned predecessor chain
 before creating run storage. Historical validation remains readable without
 changing approval bytes. A retained lifecycle-2 run with an unsupported
@@ -109,8 +111,9 @@ satisfy ancestry checks. The old field is not an instruction to merge.
 The generated `pr_stack` context records the ordered members, immediate base
 branch/commit and ultimate target. Stack publication receipts additionally
 include `base_branch`, `base_commit` and
-`stack: {tool: "gh-stack" | "branches", available: boolean, evidence: string}`.
-An available tool requires `gh-stack`, not the fallback. Preserve old stack
+`stack: {tool: "github-rest" | "branches", available: boolean, evidence: string}`.
+New native receipts use `github-rest`; historical `gh-stack` receipts remain
+readable. An available native stack cannot be reported as the fallback. Preserve old stack
 membership and read back the reported base and membership after publication.
 Waiting PRs do not prevent independent increments from proceeding.
 Neither the controller nor any worker ever merges, enables auto-merge or queues
@@ -126,7 +129,8 @@ and an explicit owned-branch refspec. Never use unrestricted force, implicit
 leases, default-branch updates or a new lease after rejection. A race, conflict
 outside scope or unavailable authority leaves the draft incomplete and other
 eligible work available. The next PR review includes conflict resolutions.
-Use available `gh stack` support without unsafe bulk updates or membership loss.
+Preserve native stack metadata during refresh; linking is separate from rebasing.
+See [STACKS.md](STACKS.md) for the guarded publisher helper and its independent opt-out.
 
 Each task contains `id`, `pr`, `goal`, `dependencies`, `artifacts`,
 `checks`, `compatibility`, and `completion`. Do not predict an edit allowlist.
