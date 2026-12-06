@@ -48,7 +48,9 @@ Writing and implementation guidance lives in [../skills/](../skills/):
 Unit-test guidance adapts to the actual language and runner; Vitest conventions
 apply only to Vitest suites. JSDoc guidance is JavaScript-only, not TypeScript.
 General documentation and contract review remain relevant to other languages,
-including native doc comments and docstrings.
+including Python docstrings, Javadoc and other native formats. Across formats,
+leave mechanical conventions to project linters or documentation tools; review
+focuses on consequential errors or omissions in caller-facing contracts.
 
 Question-answering behavior is an automatic hook, not a skill users need to
 invoke. The `answer-questions` skill file is a policy reference.
