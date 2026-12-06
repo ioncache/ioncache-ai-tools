@@ -451,7 +451,7 @@ Accepts plain-language input; no fixed flags.
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| JavaScript API, source files, or JSDoc task | Current request | Write or review JavaScript JSDoc contracts, tags, and types. This skill does not target TypeScript or other languages. |
+| JavaScript API, source files, or JSDoc task | Current request | Write or review JavaScript documentation contract accuracy, including types and examples. Mechanical conventions belong to project linting. This skill does not target TypeScript or other languages. |
 
 ## security
 

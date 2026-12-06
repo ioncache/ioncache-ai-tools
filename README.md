@@ -176,7 +176,7 @@ test or audit tools.
 | `/ioncache-ai-tools:documentation-writing` | Enabled | Write direct documentation with clear sentences and standard punctuation.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#documentation-writing). |
 | `/ioncache-ai-tools:prompt-output` | Enabled | Format a requested prompt as one copyable Markdown code block.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#prompt-output). |
 | `/ioncache-ai-tools:unit-tests` | Enabled | Write or review tests using the target language and framework.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#unit-tests). |
-| `/ioncache-ai-tools:jsdoc` | Enabled | Write or review JavaScript JSDoc, not TypeScript or other languages.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#jsdoc). |
+| `/ioncache-ai-tools:jsdoc` | Enabled | Write or review JavaScript documentation contract accuracy; leave mechanical conventions to project linting. Not for TypeScript or other languages.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#jsdoc). |
 | `/ioncache-ai-tools:security` | Enabled | Apply input-validation, authentication, and secret-handling standards.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#security). |
 
 ### Hooks

@@ -11,6 +11,26 @@ third-party claims against their source or authoritative documentation.
 Distinguish intended requirements from descriptions of current behavior.
 Do not rewrite documentation to match a bug or invent missing requirements.
 
+## Native API documentation
+
+Apply contract-accuracy review to Python docstrings, Javadoc and other native
+documentation formats using the target language's conventions. Check whether
+descriptions, types, examples and failure conditions accurately state what
+callers can rely on. Missing information is material when it creates a concrete
+misunderstanding or maintenance risk, not merely because a block or tag is absent.
+
+Leave mechanical requirements to the project's configured linters or
+documentation tools: block and tag presence, signature matching, syntax and
+formatting. Do not duplicate those checks with a manual audit, report style-only
+deviations or invent blanket requirements for every function, parameter, error
+or example. When writing, follow established project conventions and preserve
+useful contract information.
+
+If an expected mechanical check is unavailable or was not run, record that
+limitation and continue semantic review. Do not treat it as a pass, perform a
+manual lint sweep or add tooling just to satisfy this guidance. Passing those
+checks does not establish contract accuracy.
+
 ## Core Principles
 
 1. Write for a technical human reader, not an AI scanner
