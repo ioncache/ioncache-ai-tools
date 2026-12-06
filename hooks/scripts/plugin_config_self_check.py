@@ -29,6 +29,7 @@ from classify_question import marker_path
 from hook_adapter_common import run_shared_hooks
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_OFF = {'response-validation', 'autonomous-development-model-selection'}
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -145,7 +146,7 @@ class ConfigurationTests(unittest.TestCase):
         for _, path in config.paths(self.project).values():
             self.assertEqual(json.loads(path.read_text())['features'],
                              {stored: False for stored in flags.values()})
-        self.assertEqual(config.synchronize(str(self.project), persist=False), set(flags.values()))
+        self.assertEqual(config.synchronize(str(self.project), persist=False), set(flags.values()) | DEFAULT_OFF)
 
     def test_response_validation_defaults_and_opt_in_in_the_settings_view(self):
         before = self.tree_state()
@@ -209,13 +210,13 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn('--hook:plugin-settings-ui=enabled', error)
         self.assertEqual(self.tree_state(), before)
         self.assertEqual(config.synchronize(str(self.project), persist=False),
-                         {'plugin-settings-ui', 'response-validation'})
+                         {'plugin-settings-ui'} | DEFAULT_OFF)
 
         self.assertEqual(self.settings_command('--hook:plugin-settings-ui=enabled')[0], 0)
         code, output, error = self.settings_command('--json', '--ui', '--hook:docs-cache=disabled')
         self.assertEqual(code, 0, error)
         self.assertTrue(json.loads(output)['uiEnabled'])
-        self.assertEqual(config.synchronize(str(self.project), persist=False), {'docs-cache', 'response-validation'})
+        self.assertEqual(config.synchronize(str(self.project), persist=False), {'docs-cache'} | DEFAULT_OFF)
 
     def test_settings_native_command_parses_arguments_without_shell_execution(self):
         project = self.root / 'project with spaces; literal'
@@ -314,7 +315,7 @@ class ConfigurationTests(unittest.TestCase):
                 expected['docs-cache'] = False
             self.assertEqual(features, expected)
         self.assertEqual(config.synchronize(str(self.project), persist=False),
-                         {'docs-cache', 'skill:review-code', 'response-validation'})
+                         {'docs-cache', 'skill:review-code'} | DEFAULT_OFF)
         self.assertEqual(self.settings_command('--hook:answer-questions=disabled')[0], 0)
         self.assertIn('answer-questions', config.synchronize(str(self.project), persist=False))
 
@@ -407,7 +408,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(json.loads(paths['claude'][0].read_text())['projects'],
                          {str(self.project): {'features': {'answer-questions': False}}})
         self.assertEqual(paths['copilot'][1].read_bytes(), project_original)
-        self.assertEqual(config.synchronize(str(self.root), persist=False), {'response-validation'})
+        self.assertEqual(config.synchronize(str(self.root), persist=False), DEFAULT_OFF)
 
     def test_settings_global_update_preserves_legacy_codex_preferences(self):
         path = config.paths(self.project)['codex'][0]
@@ -791,16 +792,54 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_install_update_adds_preserves_and_removes_settings(self):
         path = self.root / 'config.json'
-        old = {'features': {'retained': True, 'disabled': True, 'graphify': True}}
+        old = {'features': {'retained': True, 'disabled': True, 'graphify': True},
+               'development_models': {'disallowed': ['fable'], 'advisory_only': []}}
         self.assertEqual(config.sync_file(path, old['features']), old)
         self.write(path, {'features': {'retained': False, 'disabled': False, 'graphify': False}})
         new = {'retained': True, 'disabled': True, 'added': True}
-        expected = {'features': {'retained': False, 'disabled': False, 'added': True}}
+        expected = {'features': {'retained': False, 'disabled': False, 'added': True},
+                    'development_models': {'disallowed': ['fable'], 'advisory_only': []}}
         self.assertEqual(config.sync_file(path, new), expected)
         self.assertEqual(json.loads(path.read_text()), expected)
         stamp = path.stat().st_mtime_ns
         config.sync_file(path, new)
         self.assertEqual(path.stat().st_mtime_ns, stamp)
+
+    def test_model_restrictions_survive_sync_with_layer_precedence_and_cross_host_union(self):
+        paths = config.paths(self.project)
+        self.write(paths['claude'][0], {
+            'development_models': {'disallowed': ['global-only'], 'advisory_only': ['advisor']},
+            'projects': {str(self.project): {'development_models': {'disallowed': ['embedded']}}},
+        })
+        self.write(paths['claude'][1], {'development_models': {'disallowed': ['project-only']}})
+        self.write(paths['codex'][1], {'development_models': {'disallowed': ['codex-only']}})
+        observed = config.feature_settings(self.data)
+        self.assertEqual(set(observed.development_models['disallowed']),
+                         {'project-only', 'codex-only', 'fable'})
+        self.assertEqual(observed.development_models['advisory_only'], ['advisor'])
+        self.assertEqual(json.loads(paths['claude'][0].read_text())['projects'][str(self.project)],
+                         {'features': {}, 'development_models': {'disallowed': ['embedded']}})
+        before = self.tree_state()
+        policies = []
+        config.synchronize(self.project, persist=False, model_policies=policies)
+        self.assertEqual(self.tree_state(), before)
+        self.assertEqual(policies[0], {'disallowed': ['project-only'], 'advisory_only': ['advisor']})
+        self.settings_command('--hook:docs-cache=disabled')
+        self.assertEqual(json.loads(paths['claude'][1].read_text())['development_models'],
+                         {'disallowed': ['project-only']})
+
+    def test_invalid_model_restrictions_preserve_settings_for_repair(self):
+        path = config.paths(self.project)['copilot'][1]
+        document = {'features': {'fix_emdash': False}, 'development_models': {'disallowed': 'fable'}}
+        self.write(path, document)
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'lists'):
+            config.synchronize(self.project, strict=True)
+        self.assertEqual(path.read_bytes(), before)
+        self.write(path, {**document, 'development_models': {'disallowed': ['fable']}})
+        settings = config.feature_settings(self.data)
+        self.assertIn('fix_emdash', settings.disabled)
+        self.assertNotIn('autonomous-development-model-policy', settings.disabled)
 
     def test_settings_skill_rename_migrates_all_hosts_and_scopes_without_losing_opt_outs(self):
         old = 'skill:plugin-settings'
@@ -821,7 +860,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertNotIn(old, output)
         self.assertEqual(self.tree_state(), before)
         self.assertEqual(config.synchronize(self.project, strict=True),
-                         {new, 'docs-cache', 'plugin-settings-ui', 'response-validation'})
+                         {new, 'docs-cache', 'plugin-settings-ui'} | DEFAULT_OFF)
         for global_path, project_path in paths.values():
             stored = json.loads(global_path.read_text())
             self.assertFalse(stored['features'][new])
@@ -836,7 +875,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(code, 0, error)
         self.assertRegex(output, new + r'\s+enabled')
         self.assertEqual(config.synchronize(self.project, persist=False),
-                         {'docs-cache', 'plugin-settings-ui', 'response-validation'})
+                         {'docs-cache', 'plugin-settings-ui'} | DEFAULT_OFF)
 
     def test_settings_skill_rename_respects_new_key_and_legacy_list_precedence(self):
         old = 'skill:plugin-settings'
@@ -907,7 +946,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.write(path, document)
 
                 snapshot = config.feature_settings(self.data)
-                self.assertEqual(snapshot.disabled, {'fix_emdash', 'response-validation'})
+                self.assertEqual(snapshot.disabled, {'fix_emdash'} | DEFAULT_OFF)
                 self.assertNotIn(name, snapshot.catalog)
                 self.assertFalse(config.enabled(name, self.data))
                 self.assertIsNone(guidance.run_hook('PreToolUse', tool))
@@ -980,7 +1019,7 @@ class ConfigurationTests(unittest.TestCase):
                     mock.patch.object(Path, 'resolve', autospec=True, side_effect=fail_unrelated), \
                     mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
                 before = self.tree_state()
-                expected = {'fix_emdash', 'docs-cache', 'response-validation'}
+                expected = {'fix_emdash', 'docs-cache'} | DEFAULT_OFF
                 self.assertEqual(config.synchronize(str(self.project), strict=True, persist=False), expected)
                 code, output, error = self.settings_command('--json')
                 self.assertEqual(code, 0, error)
@@ -1134,7 +1173,7 @@ class ConfigurationTests(unittest.TestCase):
             self.write(path, {'features': {'fix_emdash': False}})
             original = path.read_text()
             with self.subTest(boundary=boundary), failure, mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
-                self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash', 'response-validation'})
+                self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash'} | DEFAULT_OFF)
                 self.assertIn('could not persist', stderr.getvalue())
                 self.assertNotIn('features paused', stderr.getvalue())
             self.assertEqual(path.read_text(), original)
@@ -1331,7 +1370,7 @@ class ConfigurationTests(unittest.TestCase):
         before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
         with mock.patch.object(config, 'write_atomic', side_effect=AssertionError('unexpected write')):
             disabled = config.synchronize(str(self.project), 'copilot', strict=True, persist=False)
-        self.assertEqual(disabled, {'review-auto-model-selection', 'response-validation'})
+        self.assertEqual(disabled, {'review-auto-model-selection'} | DEFAULT_OFF)
         self.assertEqual({path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}, before)
         self.assertEqual(config.synchronize(str(self.project), 'copilot', strict=True), disabled)
 
@@ -1653,7 +1692,7 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(config.synchronize(str(self.project), 'claude'), set(config.defaults()))
         self.assertEqual(path.read_text(), '{bad')
         self.write(path, {'features': {'fix_emdash': False}})
-        self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash', 'response-validation'})
+        self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash'} | DEFAULT_OFF)
 
     def test_question_and_scope_opt_out_do_not_disable_process_guard(self):
         guidance.run_hook('UserPromptSubmit', {**self.data, 'prompt': 'Why?'})

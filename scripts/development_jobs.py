@@ -7,6 +7,7 @@ import re
 
 import development_manifest as plan
 import development_models as models
+import development_model_policy as worker_models
 import development_followups as followups
 import review_assignments as assignments
 import review_ledger as review
@@ -571,6 +572,11 @@ def check_dispatch_budget(assignment, requests, calls):
 
 
 def selection(assignment, role):
+    if assignment["model_selection"].get("worker_policy"):
+        return worker_models.selection(
+            assignment["configuration"]["execution"], role, assignment.get("launch_models"),
+            configured=role in assignment.get("configured_model_fallbacks", []),
+            options=assignment["model_selection"]["review_options"])
     policy = assignment["model_selection"]
     options = policy["review_options"]
     review_role = models.REVIEW_ROLES.get(role)

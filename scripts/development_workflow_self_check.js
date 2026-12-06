@@ -10,7 +10,7 @@ const modelRoles = ['development-control', 'preflight', 'prepare', 'implement', 
   'reviewer', 'adjudicator', 'validator', 'fixer', 'commit', 'draft', 'audit-initial', 'audit-final',
   'evidence', 'ready', 'publish', 'verify', 'draft-status', 'audit-incomplete', 'refresh']
 const fixtureModels = Object.fromEntries(modelRoles.map(role => [role, {
-  model: `fixture-${role}`, effort: role === 'development-control' ? 'low' : 'high', fallback: 'fail'
+  model: null, effort: null, fallback: 'configured'
 }]))
 
 let pending = Buffer.alloc(0)

@@ -17,6 +17,8 @@ tree under review.
 
 | Condition | Agent-executable recovery |
 | --- | --- |
+| Model file contains a restricted or unrequested override | Remove that value or omit the file and run `prepare` using configured defaults. The rejected preparation reserves no worker and spends no assignment. Keep approved manifest overrides intact; correct invalid proposals before approval rather than editing run state. |
+| Replacement proposal carries the previous run's model requests | Remove the expired requests and overrides from the new proposal and use configured defaults. Fresh overrides require fresh user-typed requests. Preserve old run evidence and cumulative accounting. |
 | `prepare` reply lost | Repeat `prepare`. The same unclaimed batch and generated script are returned without another reservation. |
 | `claim` reply lost | Read `status`, inspect native activity and existing files. A claim is a reservation for launch, not proof of a native start or of no start. Never blindly launch again. |
 | `collect` reply lost | Repeat `collect` for that batch. Its saved receipt prevents duplicate advancement. |

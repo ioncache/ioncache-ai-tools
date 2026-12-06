@@ -30,6 +30,9 @@ def native_value(value):
 
 
 def configuration(execution):
+    import development_model_policy
+
+    development_model_policy.configuration(execution)
     choices = execution.get("models", {})
     plan.require(isinstance(choices, dict) and choices.keys() <= set(ROLES), "Unknown model role")
     for choice in choices.values():
@@ -62,8 +65,11 @@ def fallback_policy(execution, role, assignment=None):
     options = policy.get("review_options") or review_choices(execution)
     configured = policy.get("enabled") is False or (review_role and (
         policy.get("review_auto_enabled") is False or options.get("model_selection") == "configured"))
-    choice = execution.get("models", {}).get(role) or (
-        {"fallback": "configured"} if configured else assignment.get("launch_models", {}).get(role, {}))
+    if policy.get("worker_policy"):
+        default = assignment.get("launch_models", {}).get(role, {"fallback": "configured"})
+    else:
+        default = {"fallback": "configured"} if configured else assignment.get("launch_models", {}).get(role, {})
+    choice = execution.get("models", {}).get(role) or default
     if review_role:
         normalized = options["roles"][review_role]
         if (normalized["model"] is not None or normalized["effort"] is not None or
@@ -159,10 +165,10 @@ def report_reference(state, assignment, reference):
                  "Model report belongs to another assignment")
 
 
-def observations(state, pr):
+def observations(state, pr, *, all_prs=False):
     folder = Path(state["store"])
     output, unavailable = [], False
-    allowed = {item["id"] for item in state["history"] if item["pr"] in (None, pr)}
+    allowed = {item["id"] for item in state["history"] if all_prs or item["pr"] in (None, pr)}
     try:
         base = review.safe_path(folder, "models")
         if not base.exists():

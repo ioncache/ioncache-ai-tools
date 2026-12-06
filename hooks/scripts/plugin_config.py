@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -26,6 +27,7 @@ RETIRED_FEATURES = frozenset({
 class FeatureSettings:
     catalog: frozenset[str]
     disabled: frozenset[str]
+    development_models: dict | None = None
 
 
 def defaults():
@@ -78,24 +80,40 @@ def settings(document, catalog, *, preserve_unknown=False):
     return retained
 
 
+def model_restrictions(document, *, complete=False):
+    values = document.get('development_models', {})
+    if not isinstance(values, dict) or values.keys() - {'disallowed', 'advisory_only'}:
+        raise ValueError('development_models supports disallowed and advisory_only lists')
+    for names in values.values():
+        if not isinstance(names, list) or any(
+                not isinstance(name, str) or len(name) > 256 or
+                not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]*', name) for name in names):
+            raise ValueError('model restrictions must be lists of model IDs or family names, without wildcards')
+    defaults = json.loads(DEFAULTS.read_text(encoding='utf-8')).get('development_models', {}) if complete else {}
+    return {**defaults, **values}
+
+
 def reconcile(document, catalog, complete=True):
     values = settings(document, catalog, preserve_unknown=True)
     if complete:
         for name, enabled in catalog.items():
             values.setdefault(name, enabled)
     result = {'features': values}
+    restrictions = model_restrictions(document, complete=complete)
+    if restrictions:
+        result['development_models'] = restrictions
     projects = document.get('projects', {})
     if not isinstance(projects, dict):
         raise ValueError('projects must be an object')
     if projects:
         result['projects'] = {
-            root: {'features': settings(overrides, catalog, preserve_unknown=True)}
+            root: reconcile(overrides, catalog, complete=False)
             for root, overrides in projects.items()
         }
     return result
 
 
-def project_settings(document, project, catalog):
+def project_settings(document, project, catalog, *, model_overrides=None):
     project = Path(project).resolve()
     values = {}
     for root, overrides in document.get('projects', {}).items():
@@ -108,6 +126,9 @@ def project_settings(document, project, catalog):
             continue
         for name, enabled in settings(overrides, catalog).items():
             values[name] = values.get(name, True) and enabled
+        if model_overrides is not None:
+            for key, names in model_restrictions(overrides).items():
+                model_overrides.setdefault(key, set()).update(names)
     return values
 
 
@@ -193,7 +214,7 @@ def sync_file(path, catalog, complete=True, legacy=None, *, strict=True, updates
 
 
 def synchronize(project, harness=None, *, strict=False, catalog=None, persist=True, global_only=False,
-                read_observer=None):
+                read_observer=None, model_policies=None):
     catalog = defaults() if catalog is None else catalog
     disabled = set()
     for host, (global_path, project_path) in paths(project).items():
@@ -215,8 +236,11 @@ def synchronize(project, harness=None, *, strict=False, catalog=None, persist=Tr
                 if not persist and read_observer is not None:
                     read_observer(global_path.resolve(), None, global_config, True)
             values = settings(global_config, catalog)
+            restrictions = model_restrictions(global_config, complete=True)
             if not global_only:
-                values.update(project_settings(global_config, project, catalog))
+                embedded = {}
+                values.update(project_settings(global_config, project, catalog, model_overrides=embedded))
+                restrictions.update({key: sorted(names) for key, names in embedded.items()})
             if not global_only and project_path.exists():
                 if persist:
                     project_config = sync_file(project_path, catalog, complete=False, strict=strict)
@@ -226,6 +250,9 @@ def synchronize(project, harness=None, *, strict=False, catalog=None, persist=Tr
                     if read_observer is not None:
                         read_observer(path, original, project_config, False)
                 values.update(settings(project_config, catalog))
+                restrictions.update(model_restrictions(project_config))
+            if model_policies is not None:
+                model_policies.append(restrictions)
             disabled.update(name for name, enabled in values.items() if not enabled)
         except (OSError, ValueError, TypeError, RuntimeError) as error:
             if strict:
@@ -242,8 +269,12 @@ def feature_settings(data, *, refresh=False):
     if isinstance(snapshot, FeatureSettings) and not refresh:
         return snapshot
     catalog = defaults()
-    disabled = synchronize(data.get('cwd') or os.getcwd(), data.get('_ioncache_harness', 'claude'), catalog=catalog)
-    return FeatureSettings(frozenset(catalog), frozenset(disabled))
+    policies = []
+    disabled = synchronize(data.get('cwd') or os.getcwd(), data.get('_ioncache_harness', 'claude'),
+                           catalog=catalog, model_policies=policies)
+    restrictions = {key: sorted({name for policy in policies for name in policy.get(key, [])})
+                    for key in ('disallowed', 'advisory_only')}
+    return FeatureSettings(frozenset(catalog), frozenset(disabled), restrictions)
 
 
 def enabled(name, data):

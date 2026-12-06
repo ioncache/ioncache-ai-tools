@@ -118,12 +118,16 @@ repaired, retry the lookup before applying the default intake.
      still match them. Then pass the returned identity to `init` yourself; do
      not ask the human to repeat consent or transcribe the hash.
 
-   Resolve native model and effort choices before launch under
-   [MODELS.md](MODELS.md), including suitable implementation, adjudication and
-   fixing choices. Bookkeeping runs in Python, not a model.
-   Present the role table, evidence, cost trade-offs and configured-only
-   limitations explicitly, not buried in constraints. Put explicit overrides in
-   `configuration.execution.models` or `configuration.execution.review_options`.
+   Use the host's configured subagent default for every role under
+   [MODELS.md](MODELS.md). Omit model and effort unless the user typed that
+   override for the role and this run. Do not choose a top-tier development
+   model or assign high effort automatically. Bookkeeping runs in Python.
+   Record any override and its run-scoped `model_requests`; do not promote a
+   generated menu choice or inherited role map into user authorization.
+   A necessary model question is separate from permissions and names the real
+   configured default first, recommended. After stopping or abandoning the run,
+   direct agents use configured defaults, not its expired approval. Replacement
+   runs need fresh requests or no overrides. No token or cost gate is required.
    Size review allowances using the rule in CONTRACT.md, including independent
    category, adjudication, validation, owner and correction calls.
    Include `permissions.publish_audit` explicitly in new manifests, proposing
@@ -204,12 +208,11 @@ collection, monitoring and recovery. Codex has no packaged execution adapter.
 ### Claude dispatch
 
 The launching agent owns a script-driven dispatch loop. Resolve
-`../../scripts/development_handoff.py` relative to this skill. Save the resolved
-role map from MODELS.md as private JSON, then run:
+`../../scripts/development_handoff.py` relative to this skill. Ordinary runs need
+no role-map file. Use MODELS.md only for explicitly requested overrides:
 
 ```sh
-python3 "/absolute/plugin/scripts/development_handoff.py" prepare "/private/development-run" \
-  --models-file "/private/role-models.json"
+python3 "/absolute/plugin/scripts/development_handoff.py" prepare "/private/development-run"
 ```
 
 Python pins the executor's resources and version inside the private run store,
@@ -289,6 +292,11 @@ adapter. Copilot uses its separate native protocol above. Do not imply cloud
 hosting or shared controls have been provisioned.
 
 ## Watch from launch
+
+Every human progress update includes each role's selected model and effort,
+grouping roles with the same selection. Distinguish configured defaults and
+unknown names from separately observed native identities; `status` and
+`summary` expose both. Do not turn model observations into extra notifications.
 
 At launch, give the human the absolute store path and this exact command with
 the installed script path filled in. It works in another session or terminal

@@ -20,7 +20,7 @@ letters, digits, and hyphens, beginning with a letter.
 | `objective` | Agreed outcome |
 | `configuration.planning` | Independent `provider` and `location` strings |
 | `configuration.design` | Independent `provider` and `location` strings |
-| `configuration.execution` | `provider` and `environment` strings; optional `models` role map and `review_options` overrides under MODELS.md |
+| `configuration.execution` | `provider` and `environment` strings; optional `models` and `review_options` overrides require matching run-scoped `model_requests` under MODELS.md |
 | `repository` | Exact `remote` name and `url`, plus `default_branch` |
 | `artifacts` | Records with `id`, `role`, `source`, `snapshot`, `sha256` |
 | `prs` | PR records below |
@@ -269,10 +269,12 @@ available native resource controls during preflight and disclose gaps.
 
 ## Script-owned dispatch
 
-`development_handoff.py prepare STORE --models-file FILE` generates a complete
-native script, never a model-transcribed state object. The private role map uses
-MODELS.md. `--configured-models` explicitly selects native defaults; disabled
-automatic model selection also leaves unspecified roles configured.
+`development_handoff.py prepare STORE` generates a complete native script,
+never a model-transcribed state object. Unspecified roles use the host's
+configured subagent defaults, with no model or effort argument.
+An optional `--models-file FILE` supplies only matching user-requested overrides
+under MODELS.md. Policy rejection precedes reservation. `--configured-models`
+remains an explicit spelling of the default, not a waiver of manifest overrides.
 The first preparation pins executable resources, their digests, source and plugin
 version in `EXECUTOR.json` and `executor/`, separate from the approved manifest.
 All subsequent handoff commands use that pinned helper. No historical approval

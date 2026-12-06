@@ -4,8 +4,8 @@ Installation and basic usage: [../README.md](../README.md).
 
 [../config/defaults.json](../config/defaults.json) is the complete catalog of
 active guards, services, and skills. Entries ship as `true` except
-`response-validation`, which ships as `false` to avoid extra model usage and
-latency unless enabled.
+`response-validation` and `autonomous-development-model-selection`, which ship
+as `false` to avoid unsolicited model usage or worker upgrades.
 
 ## Native Claude settings pane
 
@@ -319,8 +319,8 @@ decision or a completed standards check.
 
 ## Synchronization and recovery
 
-Autonomous development has independent `autonomous-development-progress` and
-`autonomous-development-model-selection` controls. Disabling progress removes
+Autonomous development has independent progress and model-policy controls.
+Disabling `autonomous-development-progress` removes
 worker checkpoint writes, not the read-only `watch` command or assignment state.
 `autonomous-development-quiet-monitoring` independently enables stage-only
 output when launching agents use `watch --quiet`. Disabling it restores detailed
@@ -328,10 +328,38 @@ watch output, not per-event user messages. Detailed `watch` remains the command
 default. Both modes preserve inactivity observations. `summary` is an explicit
 read-only diagnostic command, not an execution feature: it remains available
 with execution disabled or settings unreadable and never persists configuration.
-Disabling automatic role selection leaves unspecified roles configured while
-preserving explicit model/effort choices. `review-auto-model-selection` separately
-controls unspecified review roles. None of these switches disables acceptance
+Ordinary workers inherit host subagent defaults with model and effort omitted.
+`autonomous-development-model-selection` ships off; its old opt-in does not
+waive the new `autonomous-development-model-policy` checks. The latter rejects
+disallowed/advisory-only worker models and requires matching user-typed,
+run-scoped requests for explicit model or effort overrides. Its opt-out does not
+enable automatic selection. Standalone `review-auto-model-selection` does not
+override development's configured-default policy. None of these switches disables acceptance
 checks, refunds attempts, or changes native permissions.
+
+Model restrictions live outside the boolean feature catalog:
+
+```json
+{
+  "features": {"autonomous-development-model-policy": true},
+  "development_models": {
+    "disallowed": ["fable"],
+    "advisory_only": []
+  }
+}
+```
+
+Edit these lists in the existing plugin-owned global or project JSON files.
+The checkbox UI manages the boolean safeguard, not these lists. Synchronization
+preserves them, adds missing global defaults and keeps project overrides sparse.
+Within each host, precedence is defaults, global, embedded project, project file.
+Matching embedded aliases union restrictions; effective host restrictions are
+also unioned, so another host cannot silently lift a prohibition.
+Use family names or full IDs without wildcards. Matching is case-insensitive
+at identifier boundaries. An advisory-only entry prohibits development workers;
+it does not authorize advisory calls. See
+[../skills/autonomous-development/MODELS.md](../skills/autonomous-development/MODELS.md)
+for requests, native-default visibility and recovery. No token or cost cap is imposed.
 
 `autonomous-development-copilot` enables the experimental Copilot execution
 adapter by default. It neither selects that provider nor enables experimental

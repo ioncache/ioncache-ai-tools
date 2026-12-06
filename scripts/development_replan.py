@@ -140,6 +140,8 @@ def continue_run(folder, args):
         plan.require(not state.get("successor") or state["successor"] == str(successor),
                      "Run already has a different successor")
         validate_successor(state, approved, carry)
+        run.worker_models.validate(approved["manifest"]["configuration"]["execution"],
+                                   settings, store=successor)
         if not previous:
             state["replan_intent"] = intent
             state["outcome"] = "incomplete"

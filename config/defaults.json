@@ -12,7 +12,8 @@
     "autonomous-development-follow-ups": true,
     "autonomous-development-focused-acceptance": true,
     "autonomous-development-incremental-planning": true,
-    "autonomous-development-model-selection": true,
+    "autonomous-development-model-policy": true,
+    "autonomous-development-model-selection": false,
     "autonomous-development-native-stacks": true,
     "autonomous-development-progress": true,
     "autonomous-development-publication-observation": true,
@@ -102,5 +103,9 @@
     "skill:verify-unresolved-pr-comments": true,
     "skill:write-pr-descriptions": true,
     "writer-quality-guidance": true
+  },
+  "development_models": {
+    "disallowed": ["fable"],
+    "advisory_only": []
   }
 }

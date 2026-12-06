@@ -179,10 +179,11 @@ def configuration(value):
             text(item)
     execution = value["execution"]
     require(isinstance(execution, dict) and {"provider", "environment"} <= execution.keys() <=
-            {"provider", "environment", "models", "review_options"}, "Invalid execution configuration")
+            {"provider", "environment", "models", "review_options", "model_requests"},
+            "Invalid execution configuration")
     for name in ("provider", "environment"):
         text(execution[name])
-    if "models" in execution or "review_options" in execution:
+    if any(key in execution for key in ("models", "review_options", "model_requests")):
         import development_models
         development_models.configuration(execution)
 
