@@ -138,8 +138,22 @@ def test_command_path_matches_previous_table_for_same_assessments(github, tmp_pa
         r"| 2 | reviewer | - | Use \`value\` \| &lt;tag&gt; | Low | Fix | Yes: Read the caller. | Keep the value. No other change. |",
         r"| 3 | (unknown) | - | Use \`value\` \| &lt;tag&gt; | Low | Investigate | Unverified: Read the caller. | Keep the value. No other change. |",
         "",
-        "Fix: 1; decide or investigate: 1; respond without changes: 1; incomplete verification: 1.",
+        "Fix: 1; decide or investigate: 1; respond without changes: 1; resolve: 0; awaiting reviewer: 0; "
+        "incomplete verification: 1.",
     ]
+
+
+@pytest.mark.parametrize("action,response,summary", [
+    ("Resolve", "The current code handles the reported case.", "resolve: 1; awaiting reviewer: 0"),
+    ("Await reviewer", "The reviewer needs to confirm the intended behavior.", "resolve: 0; awaiting reviewer: 1"),
+])
+def test_discussed_thread_does_not_count_as_a_new_response(github, action, response, summary):
+    snapshot = feedback.collect(URL)
+    assessment = decision(snapshot)
+    assessment["rows"][2] = row(["first", "reply"], action, response=response)
+    result = feedback.render(snapshot, assessment)
+    assert f"| {action} | Yes: Read the caller. | {response} |" in result.splitlines()[2]
+    assert f"respond without changes: 0; {summary};" in result.splitlines()[-1]
 
 
 @pytest.mark.parametrize("problem,detail", [
@@ -275,7 +289,8 @@ def test_empty_feedback_and_opt_out(github, tmp_path, capsys):
         github.data[name] = []
     snapshot = feedback.collect(URL)
     result = feedback.render(snapshot, {"identity": snapshot["identity"], "rows": [], "omissions": {}})
-    assert result.endswith("Fix: 0; decide or investigate: 0; respond without changes: 0; incomplete verification: 0.")
+    assert result.endswith("Fix: 0; decide or investigate: 0; respond without changes: 0; resolve: 0; "
+                           "awaiting reviewer: 0; incomplete verification: 0.")
     global_path, _ = feedback.plugin_config.paths(str(tmp_path))["copilot"]
     global_path.parent.mkdir(parents=True, exist_ok=True)
     settings = '{"features": {"review-pr-feedback": false}}'

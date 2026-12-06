@@ -43,7 +43,7 @@ query($id:ID!, $after:String) {{
     }}
   }}
 }}"""
-ACTIONS = ("Fix", "Decide", "Investigate", "No fix")
+ACTIONS = ("Fix", "Decide", "Investigate", "No fix", "Resolve", "Await reviewer")
 VALIDITY = ("Yes", "Partially", "No", "Unverified")
 FAILURE = (
     "Failed to verify unresolved PR comments because review thread data with "
@@ -337,7 +337,8 @@ def render(snapshot, assessment):
     counts = {action: sum(row["action"] == action for row in rows) for action in ACTIONS}
     incomplete = sum(row["validity"] == "Unverified" for row in rows)
     table.extend(["", f"Fix: {counts['Fix']}; decide or investigate: {counts['Decide'] + counts['Investigate']}; "
-                  f"respond without changes: {counts['No fix']}; incomplete verification: {incomplete}."])
+                  f"respond without changes: {counts['No fix']}; resolve: {counts['Resolve']}; "
+                  f"awaiting reviewer: {counts['Await reviewer']}; incomplete verification: {incomplete}."])
     return "\n".join(table)
 
 
