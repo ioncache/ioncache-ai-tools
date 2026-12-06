@@ -108,14 +108,24 @@ An invalid draft receives at most two correction turns in the same native
 session, with the exact error and role-specific contract. Category corrections
 also supply report identity fields. This is continuation
 of the same assignment, not another worker, discovery pass, or Stop-hook gate.
-No permissions change and no check is waived. Partial reports remain partial.
+No permissions change and no check is waived.
 Each checked draft's original bytes and each supplied correction are retained
-under the write-denied job directory. Checker unavailability or a native error
-ends correction without claiming a valid report. The normal collection checks
+under the write-denied job directory. Checker unavailability ends correction
+without claiming a valid report. The normal collection checks
 still run. Disabling this feature does not disable those checks or other recovery.
 Legacy phases without assessment bindings keep their full assessment format
 and skip native report-adjudicator correction. Collection still requires their
 supplied report identities to match the original attempt.
+
+`review-native-continuation` also enables bounded continuation on Copilot and
+Codex, and resumes an interrupted process using its recorded native session.
+Claude uses streaming input while the original process remains available.
+With `review-coverage-recovery`, valid partial category drafts finish missing
+source work in that same context. Format repair and continuation share at most
+two follow-up turns; unchanged failures stop earlier. Cancellation never resumes.
+Original drafts and each process receipt remain available. Missing native
+identity leaves an explicit failure, never a fresh replacement reviewer.
+Disabling format repair does not disable source-work or interruption recovery.
 
 Claude receipts retain the observed permission mode, exposed tools, loaded
 plugin metadata, plugin errors and reported permission denials. Correction
@@ -126,13 +136,14 @@ followed by a permitted alternative does not itself make the whole assignment fa
 
 Assessment starts when its report completes; only merge waits for the collection.
 Each pending claim receives at most one independent validation assignment.
-Named coverage gaps may receive one same-category supplement and a separate
+Named coverage gaps may receive one same-reviewer continuation and a separate
 assessment before merge. Failed or unresolved recovery stays incomplete; it
 does not launch another roster or recursively add recovery workers.
 With partial consolidation enabled, structurally valid partial category reports
 can contribute independently settled findings even when the assessor calls its
 own coverage complete. Original partial outcomes and limitations remain in the
-consolidated report; it cannot establish complete coverage, posting or acceptance.
+consolidated report; only a bound, independently assessed continuation that
+satisfies the original reads can resolve those gaps and permit posting.
 An unrecoverable completion-evidence gap retains the rejected supplement and
 merges the original findings as incomplete. Rejected initial, supplemental and
 assessment output with no collected result keeps the run open for PACKETS.md

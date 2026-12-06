@@ -28,7 +28,8 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
                         "review-source-batches", "review-canonical-output", "review-runner",
                         "review-live-progress", "review-coverage-recovery", "review-native-report-correction",
-                        "review-claude-auto-permissions", "review-contaminated-category-recovery")
+                        "review-claude-auto-permissions", "review-contaminated-category-recovery",
+                        "review-pr-source", "review-native-continuation", "review-publication-recovery")
 
 
 class PostingConflict(ValueError):
@@ -264,6 +265,9 @@ def read_configuration(skill, project=None):
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
         "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
         "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
+        "pr_source_enabled": "review-pr-source" in catalog and "review-pr-source" not in disabled,
+        "publication_recovery_enabled": "review-publication-recovery" in catalog and
+        "review-publication-recovery" not in disabled,
         "input_reuse_enabled": "review-input-reuse" in catalog and "review-input-reuse" not in disabled,
         "dispatch_enabled": "review-dispatch" in catalog and "review-dispatch" not in disabled,
         "assessment_decisions_enabled": "review-assessment-decisions" in catalog and
@@ -280,6 +284,8 @@ def read_configuration(skill, project=None):
         "review-contaminated-category-recovery" not in disabled,
         "native_report_correction_enabled": "review-native-report-correction" in catalog and
         "review-native-report-correction" not in disabled,
+        "native_continuation_enabled": "review-native-continuation" in catalog and
+        "review-native-continuation" not in disabled,
         "report_json_recovery_enabled": "review-report-json-recovery" in catalog and
         "review-report-json-recovery" not in disabled,
         "worker_isolation_enabled": "review-worker-isolation" in catalog and "review-worker-isolation" not in disabled,

@@ -2,11 +2,23 @@
 
 import json
 from pathlib import Path
+import subprocess
 
 import review_assembly
 import review_assignments as records
 import review_comments as comments
 import review_setup
+
+
+def recovery_enabled(runtime):
+    return all(config.get("publication_recovery_enabled", False) for config in (
+        runtime.config, runtime.plan["request"]["review_options"]["configuration"]))
+
+
+def posting_facts(runtime, url):
+    root = Path(runtime.plan["request"]["root"])
+    source = runtime.setup["scope"].get("pr")
+    return comments.context(url, root, source=source) if source else comments.context(url, root)
 
 
 def context(runtime, directory):
@@ -15,21 +27,23 @@ def context(runtime, directory):
     path = directory / "posting-context.json"
     if path.exists():
         return review_setup.read(path)
-    target = runtime.plan["request"]["target"]
-    root = Path(runtime.plan["request"]["root"])
-    try:
-        if comments.parse_pr_url(target):
-            url = target
-        else:
-            if target.startswith(("pr:", "branch:")):
-                target = target.split(":", 1)[1]
-            response = comments.command(["gh", "pr", "view", target, "--json", "url"], cwd=root)
-            url = json.loads(response)["url"]
-        value = comments.context(url, root)
-        if not value["eligible"]:
-            value = {"skip": "; ".join(row["message"] for row in value["reasons"])}
-    except (OSError, ValueError, KeyError) as error:
-        value = {"skip": f"Posting eligibility unavailable: {error}"}
+    target = runtime.setup["scope"].get("pr", {}).get("url", runtime.plan["request"]["target"])
+    for attempt in range(2 if recovery_enabled(runtime) else 1):
+        try:
+            if comments.parse_pr_url(target):
+                url = target
+            else:
+                query = target.split(":", 1)[1] if target.startswith(("pr:", "branch:")) else target
+                response = comments.command(["gh", "pr", "view", query, "--json", "url"],
+                                            cwd=Path(runtime.setup["project"]))
+                url = json.loads(response)["url"]
+            value = posting_facts(runtime, url)
+            if not value["eligible"]:
+                value = {"skip": "; ".join(row["message"] for row in value["reasons"])}
+            break
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            value = {"skip": f"Posting eligibility unavailable: {error}"}
+            review_setup.retain(directory / f"posting-context-failure-{attempt}.json", value)
     review_setup.retain(path, value)
     return value
 
@@ -84,9 +98,22 @@ def publish(runtime, directory, publication, facts):
     if not approval["approved"]:
         receipt = {"outcome": "skipped", "reason": "; ".join(approval["evidence"])}
     else:
-        review_setup.verify_sources(runtime.setup)
-        current = comments.context(facts["url"], Path(runtime.plan["request"]["root"]))
-        receipt = comments.post(current, bundle, approval["input_identity"])
+        for attempt in range(2 if recovery_enabled(runtime) else 1):
+            attempt_path = directory / f"publication-attempt-{attempt}.json"
+            if attempt_path.exists():
+                receipt = review_setup.read(attempt_path)
+            else:
+                review_setup.verify_sources(runtime.setup)
+                try:
+                    current = posting_facts(runtime, facts["url"])
+                    receipt = comments.post(current, bundle, approval["input_identity"])
+                except (comments.ApiError, subprocess.TimeoutExpired) as error:
+                    receipt = {"outcome": "failed", "status": getattr(error, "status", None), "reason": str(error)}
+                review_setup.retain(attempt_path, receipt)
+            status = receipt.get("status")
+            if receipt["outcome"] != "failed" or not (
+                    status is None or status in (429, 500, 502, 503, 504)):
+                break
     receipt["finding_outcomes"] = {key: bundle[key] for key in
                                    ("withheld", "already_raised", "outside_diff", "not_posted")}
     review_setup.retain(receipt_path, receipt)

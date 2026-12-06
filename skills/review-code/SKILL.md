@@ -205,10 +205,10 @@ With the default report-assembly setting, follow [ASSEMBLY.md](ASSEMBLY.md):
 the merge adjudicator returns decisions and necessary corrections; the helper copies
 unchanged records, applies those decisions, and renders the findings. Do not
 have a model regenerate complete assessments or rewrite the rendered report.
-When an adjudicator identifies bounded missing source work in an otherwise
-complete report, use PACKETS.md's coverage supplement before merge. One fresh
-same-category worker completes only the named gaps; another independently
-assesses that supplement. Preserve both originals and all new candidates.
+When an adjudicator identifies bounded missing source work in a valid complete
+or partial report, continue the original reviewer before merge using PACKETS.md.
+That same native session completes only the named gaps; an independent worker
+assesses the continuation. Preserve both originals and all new candidates.
 This is not a replacement review or permission to repeat completed discovery.
 Disabled, unavailable or exhausted recovery leaves explicit incomplete coverage.
 With partial consolidation enabled, merge settled findings with those remaining

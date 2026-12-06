@@ -205,6 +205,91 @@ def test_pinned_head_base_and_explicit_scope(source):
     assert ".gitignore" in all_files["scope"]["files"]
     assert "ignored.txt" not in all_files["scope"]["files"]
 
+@pytest.mark.parametrize("recovery", ["none", "pull-ref", "interrupted"])
+def test_pr_source_preserves_original_commits_without_touching_the_callers_worktree(
+        source, tmp_path, monkeypatch, recovery):
+    import review_comments
+    import review_inputs
+
+    remote = tmp_path / "remote"
+    shutil.copytree(source, remote)
+    base = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
+    (remote / "tracked.secret").write_bytes(b"tracked despite global excludes\x00\n")
+    (remote / ".gitattributes").write_text("app.txt export-ignore\n")
+    (remote / "pointer").symlink_to("missing")
+    (remote / "script.sh").write_text("exit 0\n")
+    (remote / "script.sh").chmod(0o755)
+    review_ledger.git(remote, ["add", "-f", "app.txt", "tracked.secret", ".gitattributes", "pointer", "script.sh"])
+    review_ledger.git(remote, ["commit", "-qm", "PR source fixture"])
+    head = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
+    review_ledger.git(remote, ["update-ref", "refs/pull/123/head", head])
+    url = "https://github.com/fixture/project/pull/123"
+    original = review_comments.command
+    commands = []
+
+    def command(argv, **kwargs):
+        commands.append(argv)
+        if argv[:3] == ["gh", "pr", "view"]:
+            assert argv[3] == "123" and argv[-2:] == ["--repo", "fixture/project"]
+            return json.dumps({"url": url, "headRefOid": head, "baseRefOid": base,
+                               "baseRefName": "main"}).encode()
+        if argv[:2] == ["git", "fetch"] and argv[-1] == head and recovery == "pull-ref":
+            raise review_comments.ApiError("Direct object fetch unavailable", None)
+        argv = [str(remote) if arg == "https://github.com/fixture/project.git" else arg for arg in argv]
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(review_comments, "command", command)
+    before = review_ledger.fingerprint(None, source)
+    branches = review_ledger.git(source, ["show-ref"])
+    if recovery == "interrupted":
+        write = setup.review_pr_source.write_blobs
+
+        def interrupt(*args):
+            write(*args)
+            raise OSError("Interrupted before retaining source receipt")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(setup.review_pr_source, "write_blobs", interrupt)
+            with pytest.raises(OSError, match="Interrupted"):
+                setup.start(source, None, url, [], head=head)
+    result = setup.start(source, None, url, [], head=head)
+    scope = result["scope"]
+    assert scope["head"] == head and scope["base"] == base
+    assert scope["pr"]["url"] == url
+    assert scope["pr"]["head"] == head and scope["pr"]["base"] == base
+    root = Path(scope["root"])
+    assert root != source and not root.is_relative_to(source)
+    assert (root / "app.txt").read_text() == "after\n"
+    assert (root / "tracked.secret").read_bytes() == (remote / "tracked.secret").read_bytes()
+    assert (root / "script.sh").stat().st_mode & 0o111
+    assert os.readlink(root / "pointer") == "missing"
+    assert review_ledger.git(root, ["rev-parse", "HEAD"]).decode().strip() == head
+    assert not review_ledger.git(root, ["status", "--porcelain"]).strip()
+    assert review_ledger.fingerprint(None, source) == before
+    assert review_ledger.git(source, ["show-ref"]) == branches
+    assert not any("checkout" in argv or "switch" in argv or "worktree" in argv for argv in commands)
+    manifest = setup.finish(result["setup_file"], decisions_for(result))
+    assert setup.read(manifest["plan"])["request"]["root"] == str(root)
+    assert setup.verify_sources(setup.load(result["setup_file"]))["source_integrity"] == "unchanged"
+    bundle = tmp_path / "inputs.json"
+    review_inputs.freeze(result["setup_file"], bundle)
+    assert review_inputs.reuse(bundle)["plan_identity"] != manifest["plan_identity"]
+    assert review_ledger.fingerprint(None, source) == before
+    (root / "app.txt").write_text("changed private source\n")
+    with pytest.raises(ValueError, match="Pinned PR source changed"):
+        setup.start(source, None, url, [], head=head)
+
+
+def test_pr_source_opt_out_keeps_local_review_without_fetch_or_branch_switch(source, monkeypatch):
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-pr-source": False})
+    monkeypatch.setattr(setup.review_pr_source, "prepare",
+                        lambda *args, **kwargs: pytest.fail("Disabled source preparation ran"))
+    result = setup.start(source, "HEAD", "https://github.com/fixture/project/pull/123", [])
+    assert result["scope"]["root"] == str(source)
+    assert "pr" not in result["scope"]
+
 
 def test_storage_refuses_repository_and_symlink_destinations(source, tmp_path, monkeypatch):
     monkeypatch.setattr(setup.review_records, "initialize", lambda *args: {"enabled": False})

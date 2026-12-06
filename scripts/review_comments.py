@@ -189,7 +189,7 @@ def prior_threads(owner, name, number, login):
     return threads
 
 
-def context(pr_url, root):
+def context(pr_url, root, *, source=None):
     """Return posting facts and an eligibility verdict. Never writes to GitHub or the worktree."""
     target = parse_pr_url(pr_url)
     if target is None:
@@ -206,19 +206,27 @@ def context(pr_url, root):
     if pull["state"] != "OPEN":
         reasons.append(reason("state", f"The pull request is {pull['state'].lower()}, not open"))
     head = git(root, "rev-parse", "HEAD").strip()
-    if head != pull["headRefOid"]:
+    if source is not None:
+        require(parse_pr_url(source["url"]) == target and source["repository"] == repo and source["number"] == number,
+                "Pinned PR source belongs to a different publication destination")
+        if head != source["head"]:
+            reasons.append(reason("source", "Private source HEAD no longer matches the pinned reviewed commit"))
+    elif head != pull["headRefOid"]:
         reasons.append(reason("head", "Local HEAD is not the pull request head commit"))
     if git(root, "status", "--porcelain=v1", "--untracked-files=normal").strip():
         reasons.append(reason("dirty", "The worktree has local changes, so the review would not match "
                               "the pull request commit"))
     merge_base = None
-    if not commit_available(root, pull["baseRefOid"]):
+    base = source["base"] if source is not None else pull["baseRefOid"]
+    if source is None and not commit_available(root, base):
         try:
             git(root, "fetch", "--no-tags", "--quiet", "origin", pull["baseRefName"])
         except ApiError:
             pass
-    if commit_available(root, pull["baseRefOid"]):
-        merge_base = git(root, "merge-base", pull["baseRefOid"], head).strip()
+    if commit_available(root, base):
+        merge_base = git(root, "merge-base", base, head).strip()
+        if source is not None:
+            require(merge_base == source["merge_base"], "Pinned PR comparison history changed")
     else:
         reasons.append(reason("base", "The pull request base commit is not available locally"))
     pending = graphql(PENDING_QUERY, {"owner": owner, "name": name, "number": number, "login": login})
@@ -228,7 +236,7 @@ def context(pr_url, root):
     return {
         "eligible": not reasons, "reasons": reasons, "url": pull["url"], "repository": repo,
         "number": number, "viewer": login, "visibility": repository.get("visibility"),
-        "base": pull["baseRefOid"], "head": pull["headRefOid"], "reviewed_commit": head,
+        "base": base, "head": pull["headRefOid"], "reviewed_commit": head,
         "merge_base": merge_base,
         "prior_threads": prior_threads(owner, name, number, login),
     }
@@ -802,12 +810,22 @@ def main(argv=None):
     send.add_argument("--pr-url", required=True)
     send.add_argument("--out", required=True)
     send.add_argument("--approved", required=True)
+    for subcommand in (check, make, send):
+        subcommand.add_argument("--setup", type=Path, help="use the retained standalone source and PR identity")
     args = cli.parse_args(argv)
     try:
-        # The reviewed tree is the whole worktree, even when run from a subdirectory.
-        root = Path(command(["git", "rev-parse", "--show-toplevel"]).decode().strip()).resolve()
+        source = None
+        if args.setup:
+            import review_setup
+
+            setup = review_setup.load(args.setup)
+            review_setup.verify_sources(setup)
+            root = Path(setup["scope"]["root"])
+            source = setup["scope"].get("pr")
+        else:
+            root = Path(command(["git", "rev-parse", "--show-toplevel"]).decode().strip()).resolve()
         if args.operation == "context":
-            print(json.dumps(context(args.pr_url, root), indent=2))
+            print(json.dumps(context(args.pr_url, root, source=source), indent=2))
             return 0
         out = Path(args.out).resolve()
         require(not out.is_relative_to(root.resolve()), "--out must be a private directory outside the reviewed worktree")
@@ -832,7 +850,7 @@ def main(argv=None):
         built = read_json(out / "build.json")
         bundle = {"payload": read_json(out / "payload.json"), "fallback": read_json(out / "fallback.json"),
                   "visibility": built.get("visibility"), "destination": built.get("destination")}
-        receipt = post(context(args.pr_url, root), bundle, args.approved)
+        receipt = post(context(args.pr_url, root, source=source), bundle, args.approved)
         write_json(out / "receipt.json", receipt)
         print(json.dumps(receipt, indent=2))
         return 0 if receipt["outcome"] == "posted" else 1

@@ -330,7 +330,9 @@ class Dispatch:
         if not self.config.get("coverage_recovery_enabled", False) or any(
                 row["validation"] == "pending" for row in report["assessments"]):
             return
-        descriptor = review_coverage.descriptor(self.plan, attempt, report)
+        if not self.config.get("native_continuation_enabled", False):
+            return
+        descriptor = review_coverage.descriptor(self.plan, attempt, report, same_reviewer=True)
         if descriptor is None:
             return
         self.pending_recoveries.add(attempt["id"])
@@ -338,12 +340,17 @@ class Dispatch:
         path = self.path("job", assignment)
         created = not path.exists()
         filename = str(self.path("output", assignment))
-        packet = review_coverage.packet(self.plan, attempt, report, assignment, filename)
+        packet = review_coverage.packet(self.plan, attempt, report, assignment, filename, same_reviewer=True)
         packet_path = self.retain("packet", assignment, packet)
         job = assignments.seal({
             "assignment": assignment, "role": "category-reviewer", "category": packet["review_type"],
             "packet": packet_path, "packet_identity": packet["identity"], "result_file": filename,
-            "prompt": assignments.launch_prompt(packet_path, "category-reviewer", compact=True)})
+            "continue_from": attempt["id"],
+            "prompt": assignments.launch_prompt(packet_path, "category-reviewer", compact=True) +
+                      "\nContinue your original category assignment in this same session. "
+                      "Complete only the named missing source work, retaining your original findings, "
+                      "rejected hypotheses and read evidence. Do not rediscover completed work. "
+                      "The earlier report remains immutable; write only this continuation's assigned result."})
         review_setup.retain(path, job)
         self.record({
             "id": "dispatch-reserve-" + assignment, "type": "reserve",
@@ -410,6 +417,7 @@ class Dispatch:
         if row["status"] == "reserved":
             self.actions.append({
                 **{key: job[key] for key in ("assignment", "role", "category", "packet", "result_file", "prompt")},
+                **({"continue_from": job["continue_from"]} if "continue_from" in job else {}),
                 "action": "launch-native" if created else "reconcile-native",
                 "selection_role": ("reviewer" if job["role"] == "category-reviewer" else
                                    "validator" if job["role"] == "finding-validator" else "lead"),

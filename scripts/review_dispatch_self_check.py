@@ -45,6 +45,9 @@ class Fixture:
         return result
 
     def register(self, assignment, worker=None):
+        if worker is None and self.jobs[assignment].get("continue_from"):
+            worker = review_run.load(self.manifest["run_log"])["assignments"][
+                self.jobs[assignment]["continue_from"]]["worker"]
         return self.call("register", assignment, worker=worker or "native-" + assignment,
                          source="Offline native tool-return fixture, not a real launch")
 
@@ -401,6 +404,28 @@ def test_unsettled_candidate_cannot_allocate_a_coverage_supplement(review):
     report["assessments"][0]["validation"] = "pending"
     assert review_coverage.descriptor(review.plan, attempt, report) is None
 
+def test_honest_partial_discovery_finishes_in_original_reviewer_without_erasing_evidence(review):
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    original_id = "security-initial"
+    review.register(original_id)
+    partial = review.report(original_id, partial=True)
+    partial["coverage"]["read_log"] = []
+    partial["limitations"] = ["The app.txt source read was interrupted"]
+    review.write(original_id, partial)
+    result = review.terminal(original_id)
+    judge = next(row for row in result["actions"] if row.get("role") == "report-adjudicator")
+    result = review.finish_assessment(judge, coverage="incomplete", gaps=GAPS)
+    continuation = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+    assert continuation["continue_from"] == original_id
+    original = Path(review.jobs[original_id]["result_file"]).read_bytes()
+    result = review.finish_assessment(review.finish_review(continuation["assignment"]))
+    assert result["progress"]["coverage_complete"], result
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "complete"
+    state = review_run.load(review.manifest["run_log"])
+    assert state["assignments"][original_id]["worker"] == state["assignments"][continuation["assignment"]]["worker"]
+    assert Path(review.jobs[original_id]["result_file"]).read_bytes() == original
+
 
 @pytest.mark.parametrize("legacy_receipt", [False, True])
 def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_discovery(review, legacy_receipt):
@@ -556,7 +581,7 @@ def test_disabled_unregistered_supplement_requires_native_nonlaunch_reconciliati
     assert not any(row.get("role") == "category-reviewer" for row in result["actions"])
 
 
-def test_supplement_cannot_replace_the_original_assessment_or_reuse_its_worker(review):
+def test_continuation_cannot_replace_the_original_assessment_or_use_another_worker(review):
     judge, recovery = begin_recovery(review)
     review.finish_assessment(review.finish_review("correctness-initial"))
     result = review.finish_assessment(review.finish_review(recovery["assignment"]))
@@ -573,7 +598,7 @@ def test_supplement_cannot_replace_the_original_assessment_or_reuse_its_worker(r
     supplement["worker"] = "native-" + judge["assignment"]
     checked = review_progress.progress(review.plan, changed, adjudication)
     assert not checked["merge_ready"]
-    assert any("reused a worker" in error for error in checked["errors"])
+    assert any("original reviewer session" in error for error in checked["errors"])
 
 
 def test_category_opt_out_archives_recovery_without_requiring_inactive_assessments(review):

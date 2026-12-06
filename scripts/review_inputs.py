@@ -29,8 +29,11 @@ def verify(value):
                         "Frozen configuration changed; restore it or prepare a distinct comparison cohort")
     scope = value["scope"]
     assignments.require(isinstance(scope["path_filters"], list), "Frozen path filters need a list")
-    actual = setup.source_scope(Path(value["project"]), scope["base"], files=scope["path_filters"],
+    actual = setup.source_scope(Path(scope["root"] if "pr" in scope else value["project"]),
+                                scope["base"], files=scope["path_filters"],
                                 all_files=scope["all_files"], head=scope["head"])
+    if "pr" in scope:
+        actual["pr"] = scope["pr"]
     normalized_scope = {**scope, "path_filters": actual["path_filters"]}
     assignments.require(actual == normalized_scope,
                         "Frozen source scope changed; restore it or prepare a distinct cohort")

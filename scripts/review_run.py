@@ -282,7 +282,7 @@ def reviewer_reservation(state, data):
     require(not state["systemic"], "All initial reviewers failed; retain evidence and finalize incomplete")
     recovery = data.get("coverage_recovery")
     if recovery is not None:
-        from review_coverage import validate
+        from review_coverage import is_continuation, validate
 
         validate(recovery)
         parent = state["assignments"].get(recovery["attempt"])
@@ -291,7 +291,9 @@ def reviewer_reservation(state, data):
         require(parent is not None and parent["role"] == "category-reviewer" and
                 parent["category"] == category and parent["packet_identity"] == recovery["packet_identity"] and
                 parent["status"] == "completed" and parent["result"] is not None and
-                parent["result"]["outcome"] == "complete" and not parent.get("coverage_recovery"),
+                (parent["result"]["outcome"] == "complete" or
+                 is_continuation(recovery) and parent["result"]["outcome"] == "incomplete") and
+                not parent.get("coverage_recovery"),
                 "Recovery needs a completed original category report, not a discovery restart")
         require(not any(row.get("coverage_recovery", {}).get("attempt") == recovery["attempt"]
                         for row in state["assignments"].values()),
@@ -371,7 +373,17 @@ def register(state, record):
     text(data["source"], "Native registration source")
     require(data["worker"] is None or isinstance(data["worker"], str) and data["worker"].strip(),
             "Native worker must be an observed identity or null for failed allocation")
-    require(data["worker"] is None or all(other["worker"] != data["worker"]
+    from review_coverage import is_continuation
+
+    continuation = row.get("coverage_recovery", {})
+    parent = state["assignments"].get(continuation.get("attempt"))
+    if is_continuation(continuation):
+        require(parent is not None and parent["terminal"] is not None and
+                data["worker"] is not None and data["worker"] == parent["worker"] and
+                row["category"] == parent["category"],
+                "Coverage continuation must retain its completed original reviewer session")
+    require(data["worker"] is None or all(other["worker"] != data["worker"] or
+            is_continuation(continuation) and other is parent
             for other in state["assignments"].values()), "Native worker identity reused")
     row.update(worker=data["worker"], status="registered", reconstructed=data.get("reconstructed", False),
                registration=observation(record, "caller registration observation: " + data["source"]))
@@ -527,7 +539,9 @@ def verification(state, record):
         require(not state["systemic"], "Systemic initial failure cannot become a complete review")
         for original in state["initial"]:
             require(any(row["role"] == "category-reviewer" and
-                        (key == original or row["retry_of"] == original) and
+                        (key == original or row["retry_of"] == original or
+                         row.get("coverage_recovery", {}).get("kind") == "same-reviewer" and
+                         row["coverage_recovery"]["attempt"] == original) and
                         row["result"] is not None and row["result"]["outcome"] == "complete"
                         for key, row in state["assignments"].items()), "Initial shard coverage remains incomplete")
         require(all(not row["required"] or row["role"] == "category-reviewer" or

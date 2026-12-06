@@ -621,17 +621,18 @@ bounded source investigations. Missing reports, invalid original discovery,
 contamination and vague limitations are not supplement opportunities. Actual
 contamination has only the explicit open-development exception below.
 
-The standalone dispatcher prepares at most one supplement per otherwise-complete
-original report. It uses the original category's frozen instructions, no original
-finding checklist, a fresh identity and distinct result/progress files. It binds
+The standalone dispatcher prepares at most one continuation per valid complete
+or partial original report. It resumes the original native reviewer with the
+same frozen category instructions and distinct result/progress files. It binds
 the original attempt, packet, report and assessment identities. It completes only
 the named work and reads each gap file and necessary caller in full. Direct and
-autonomous-development callers use the same helper:
+controller-owned development callers use the same helper; the latter retain
+their existing supplement contract without `--continue-reviewer`:
 
 ```sh
 python3 -B "/absolute/plugin/scripts/review_assignments.py" coverage-packet \
   "/private/plan.json" "/private/original-attempt.json" "/private/bound-assessment.json" \
-  --assignment "security-coverage" --result-file "/private/security-coverage.json"
+  --assignment "security-coverage" --result-file "/private/security-coverage.json" --continue-reviewer
 ```
 
 #### Contaminated-category replacement in an open development assignment
@@ -669,7 +670,11 @@ available without weakening isolation, reporting or other recovery checks.
 
 #### Supplement accounting
 
-Save this packet unchanged and dispatch one Category reviewer. Add its attempt
+Save this packet unchanged. With `coverage_recovery.kind: same-reviewer`, resume
+the original category worker only after its previous process has ended. Its
+observed native identity must match the original. Unavailable identity or resume
+support leaves the gap incomplete, not permission for a fresh reviewer.
+Other controller-owned packets keep their existing dispatch contract. Add the attempt
 with the parent's `round`, keep the original active, and append the supplement
 to that category's active list. Its parent-bound round neither advances nor
 resets category replacement accounting, even after a sibling's startup retry.

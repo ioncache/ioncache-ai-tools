@@ -11,6 +11,7 @@ import tempfile
 import review_assignments as assignments
 import review_ledger as storage
 import review_options
+import review_pr_source
 import review_records
 import review_run
 from report_json import strict_loads
@@ -122,7 +123,7 @@ def decision_template(scope):
 
 
 def start(project, base, target, argv, *, files=None, all_files=False, head=None,
-          scratch_parent=None, context=None, option_context=None):
+          scratch_parent=None, context=None, option_context=None, repository=None):
     started = {"at": review_run.now(), "kind": "observation",
                "source": "review_setup.py start; earlier invocation/target resolution excluded"}
     project = Path(project).resolve()
@@ -137,7 +138,13 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
                 "Run context accepts only observed harness and lead provenance")
         review_records.observation(context.get("harness", {}), ("name", "version"))
         review_records.observation(context.get("lead", {}), ("model", "effort"))
-    scope = source_scope(project, base, files=files, all_files=all_files, head=head)
+    if review_pr_source.is_pr(target) and config.get("pr_source_enabled", False):
+        root, facts = review_pr_source.prepare(project, target, repository=repository, head=head)
+        scope = source_scope(root, base or facts["merge_base"], files=files, all_files=all_files, head=facts["head"])
+        scope["pr"] = facts
+    else:
+        require(base is not None, "Non-PR reviews require an explicit comparison base")
+        scope = source_scope(project, base, files=files, all_files=all_files, head=head)
     return initialize(project, target, scope, options, started, scratch_parent, context)
 
 
@@ -415,8 +422,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     begin = commands.add_parser("start", allow_abbrev=False)
     begin.add_argument("--root", type=Path, default=Path.cwd())
-    begin.add_argument("--base", required=True)
+    begin.add_argument("--base")
     begin.add_argument("--target", required=True)
+    begin.add_argument("--repo", dest="repository")
     begin.add_argument("--head")
     begin.add_argument("--file", action="append")
     begin.add_argument("--all-files", action="store_true")
@@ -438,7 +446,8 @@ def main(argv=None):
             result = start(args.root, args.base, args.target, options, files=args.file,
                            all_files=args.all_files, head=args.head, scratch_parent=args.scratch_parent,
                            context=read(args.context) if args.context else None,
-                           option_context=read(args.option_context) if args.option_context else None)
+                           option_context=read(args.option_context) if args.option_context else None,
+                           repository=args.repository)
         elif args.command == "finish":
             result = finish(args.setup, read(args.decisions))
         elif args.command == "verify":

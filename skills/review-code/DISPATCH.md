@@ -67,16 +67,18 @@ report immediately, retains the original, and reserves its independent report
 adjudicator without waiting for other category workers.
 For decision-only packets, binding also expands explicit judgments from the
 original candidate data. The caller does not reconstruct full assessments.
-Named actionable coverage gaps prepare one bounded same-category supplement
-and then its independent report assessment under PACKETS.md. These use normal
-`launch-native` actions and preserved reservations, not replacement discovery.
+Named actionable coverage gaps prepare one bounded same-reviewer continuation
+and then its independent report assessment under PACKETS.md. A `launch-native`
+action with `continue_from` resumes the observed worker of that original
+assignment, never a fresh context. Confirm its previous process is terminal
+before resuming. Unknown or unavailable session identity leaves the gap open.
 The helper does not merge while a reserved supplement is still pending.
 Disabling coverage recovery after reservation does not establish nonlaunch.
 Reconcile that reservation before abandoning it or collecting its existing worker.
 
 | Action | Caller responsibility |
 | --- | --- |
-| `launch-native` | Dispatch the exact generated `prompt` in a fresh native context when capacity is available. Use the returned `selection` and `selection_role`; disclose actual choices. Then deliver native registration and terminal events through this helper. |
+| `launch-native` | Resume the original worker when `continue_from` is present; otherwise dispatch the exact `prompt` in a fresh native context. Use the returned `selection` and `selection_role`; disclose actual choices. Deliver native registration and terminal events through this helper. |
 | `reconcile-native` | This reservation already existed. Resolve it against native history and your dispatch queue. Register an already-launched worker; dispatch only if positively established never launched. Never blindly replay a launch. |
 | `reconcile-disabled-recovery` | Coverage recovery was disabled after reservation. Record `abandon` only with positive nonlaunch evidence. Otherwise register and collect the existing native worker. Never replace it. |
 | `posting-context` | Apply POSTING.md's eligibility check. Supply `--posting FILE` with `base`, `reviewed_commit`, `merge_base`, and `prior_threads`, or `{"skip": "actual ineligibility or skip reason"}`. This does not publish. |

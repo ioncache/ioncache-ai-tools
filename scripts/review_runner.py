@@ -333,6 +333,8 @@ class Runner:
         state = review_run.load(runtime.log)
         outcome = "systemic" if state["systemic"] else (
             "incomplete" if cancelled else state["verification"]["data"]["outcome"])
+        if outcome == "complete" and state["posting_requested"] and state["posting"]["data"]["outcome"] != "complete":
+            outcome = "incomplete"
         final = next((row for row in result.get("actions", []) if row["action"] == "finalize"), {})
         inputs = final.get("comparison_inputs")
         if inputs is None and result.get("handoff") and result.get("adjudication"):

@@ -473,6 +473,18 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(set(files), {"app.py"})
         self.assertIsNone(rc.anchor_problem({"path": "app.py", "side": "RIGHT", "line": 2}, files))
 
+    def test_pinned_pr_source_keeps_original_comparison_when_remote_head_and_base_move(self):
+        pinned = {"url": PR_URL, "repository": "acme/widgets", "number": 7,
+                  "head": self.head, "base": self.base, "merge_base": self.base}
+        fake = FakeGitHub(head="c" * 40, base="d" * 40)
+        with mock.patch.object(rc, "api", fake):
+            result = rc.context(PR_URL, self.root, source=pinned)
+        self.assertTrue(result["eligible"], result["reasons"])
+        self.assertEqual(result["reviewed_commit"], self.head)
+        self.assertEqual(result["merge_base"], self.base)
+        self.assertEqual(result["base"], self.base)
+        self.assertEqual(result["head"], "c" * 40)
+
     def test_build_command_reads_the_real_merge_base_diff_and_reviewed_lines(self):
         facts_value, _ = self.context()
         out = Path(self.temp.name) / "session" / "post"

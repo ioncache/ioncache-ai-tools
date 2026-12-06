@@ -1819,7 +1819,10 @@ class ReviewAssignmentTests(unittest.TestCase):
         assessment.update(coverage="incomplete", coverage_gaps=[
             {"id": "producer", "description": "Trace the producer's boundary.", "files": ["producer.py"]}])
         supplement = self.attempt(review_coverage.packet(
-            plan, parent, assessment, "security-a-coverage", str(self.scratch / "coverage.json")))
+            plan, parent, assessment, "security-a-coverage", str(self.scratch / "coverage.json"),
+            same_reviewer=True))
+        supplement["worker"] = parent["worker"]
+        supplement["result"]["worker"] = parent["worker"]
         supplement["result"]["coverage"].update(
             resolved_gaps=["producer"], read_log=copy.deepcopy(parent["result"]["coverage"]["read_log"]))
         handoff["active"]["security"] = [parent["id"], retry["id"], supplement["id"]]

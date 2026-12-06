@@ -831,7 +831,8 @@ def attempt_index(plan, records, errors, assessments):
                     startup_retry(plan, attempt, indexed)
                 normalized, changes = repair_result(attempt)
                 indexed[key].update(normalized_result=normalized, format_changes=changes)
-                require(not reused_worker, "Observed worker context reused")
+                continuation = recovery and recovery.get("kind") == "same-reviewer"
+                require(not reused_worker or continuation, "Observed worker context reused")
                 assessment = assessments.get(key)
                 if assessment is not None:
                     checked_isolation_assessment(attempt, assessment)
@@ -844,7 +845,7 @@ def attempt_index(plan, records, errors, assessments):
     return indexed, workers, rounds
 
 
-def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True):
+def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True, recovered=()):
     from review_coverage import replaced_attempts
 
     require(isinstance(active, dict), "Active map must be a caller-owned object")
@@ -879,7 +880,7 @@ def active_coverage(plan, active, indexed, errors, limitations, *, require_compl
                               "or report the collection failure")
                 complete = False
                 continue
-            if result["outcome"] != "complete" and assessment is None and not attempt["packet"].get(
+            if result["outcome"] != "complete" and key not in recovered and assessment is None and not attempt["packet"].get(
                     "coverage_recovery"):
                 message = (f"Active attempt {key}: reported {result['outcome']} work; "
                            "inspect the preserved coverage and limitations")
@@ -968,7 +969,6 @@ def check(plan, handoff, adjudication=None):
     if "adjudicator" not in roles:
         errors.append("Record the separately completed adjudicator, then check the final handoff; "
                       "do not repeat completed discovery categories")
-    missing = active_coverage(plan, handoff["active"], indexed, errors, limitations)
     progress = None
     if plan["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True):
         from review_progress import progress as adjudication_progress
@@ -986,6 +986,8 @@ def check(plan, handoff, adjudication=None):
             else:
                 errors.append("Incremental adjudication is unfinished; collect report assessments and "
                               "the final merge, then check with --adjudication; do not repeat discovery")
+    recovered = {row["attempt"] for row in (progress or {}).get("coverage_resolutions", [])}
+    missing = active_coverage(plan, handoff["active"], indexed, errors, limitations, recovered=recovered)
     return {"structurally_complete": not errors and not missing,
             "missing_categories": missing, "errors": errors, "limitations": limitations,
             "report_repairs": repairs,
@@ -1255,6 +1257,7 @@ def main():
     recovery_parser.add_argument("attempt")
     recovery_parser.add_argument("assessment")
     recovery_parser.add_argument("--assignment", required=True)
+    recovery_parser.add_argument("--continue-reviewer", action="store_true")
     recovery_parser.add_argument("--result-file", required=True)
     recovery_parser.add_argument("--replace-contaminated", action="store_true")
     check_parser = commands.add_parser("check")
@@ -1296,10 +1299,13 @@ def main():
         elif args.command == "coverage-packet":
             import review_coverage
 
+            require(not (args.replace_contaminated and args.continue_reviewer),
+                    "Contaminated replacement cannot resume the original reviewer")
             make_packet = (review_coverage.replacement_packet if args.replace_contaminated
                            else review_coverage.packet)
             value = make_packet(read_json(args.plan), read_json(args.attempt),
-                                read_json(args.assessment), args.assignment, args.result_file)
+                                read_json(args.assessment), args.assignment, args.result_file,
+                                **({"same_reviewer": True} if args.continue_reviewer else {}))
         elif args.command == "check-report":
             value = check_report(read_json(args.plan), read_json(args.attempt))
         elif args.command == "check-result":
