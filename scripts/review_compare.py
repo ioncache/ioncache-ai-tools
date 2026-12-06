@@ -11,6 +11,7 @@ import sys
 import report_json
 import review_assignments as records
 import review_options
+import review_process
 import review_records
 import review_run
 import review_timing
@@ -313,11 +314,16 @@ def execution(state):
     config, origin = read(configuration)
     records.verify_identity(config)
     records.require(config["plan"] == state["plan"]["identity"], "Execution profile belongs to another plan")
+    effective = review_process.model_configuration(config, directory)
     sources, workers, processes = [origin], [], []
+    if effective != config:
+        _, model_origin = read(directory / "model-defaults.json")
+        sources.append(model_origin)
     for path in sorted(directory.glob("job-*/job.json")):
         job, job_origin = read(path)
         records.verify_identity(job)
-        records.require(job["profile"] == config["profile"], "Native job differs from the frozen execution profile")
+        records.require(job["profile"] in (config["profile"], effective["profile"]),
+                        "Native job differs from the frozen execution profile")
         row = state["assignments"][job["assignment"]]
         receipt_path = path.with_name("receipt.json")
         receipt, receipt_origin = read(receipt_path) if receipt_path.exists() else ({}, None)
@@ -336,6 +342,8 @@ def execution(state):
         sources.extend([job_origin, *([receipt_origin] if receipt_origin else [])])
     profile = {key: config["profile"][key] for key in ("host", "executable", "version", "allow_tools")}
     profile["plugin_source"] = config["profile"].get("plugin_source")
+    if "subagent_model" in effective["profile"]:
+        profile["subagent_model"] = effective["profile"]["subagent_model"]
     return {
         "complete": bool(workers) and all(
             all(row[key] is not None for key in ("model", "effort")) and row["source_status"] == "verified"

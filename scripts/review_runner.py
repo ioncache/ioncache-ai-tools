@@ -111,7 +111,7 @@ class Runner:
             records.require(plugin_dir is None or str(Path(plugin_dir).resolve()) ==
                             saved["profile"].get("plugin_source", {}).get("root"),
                             "Resume the original pinned plugin source")
-            return saved
+            return review_process.model_configuration(saved, self.directory, capture=True)
         records.require(host is not None, "Choose a native host before starting the runner")
         records.require(concurrency is None or type(concurrency) is int and concurrency > 0,
                         "Concurrency must be a positive caller-supplied limit")
@@ -122,7 +122,7 @@ class Runner:
         value = records.seal({"schema": 1, "plan": self.runtime.plan["identity"],
                               "profile": native, "concurrency": concurrency})
         review_setup.retain(self.config_path, value)
-        return value
+        return review_process.model_configuration(value, self.directory, capture=True)
 
     def jobs(self):
         return sorted(path.parent for path in self.directory.glob("job-*/job.json"))
