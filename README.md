@@ -104,9 +104,10 @@ Append a target or task when needed, for example
 
 Code reviews assess reports as they arrive. A merge adjudicator verifies and reconciles
 findings; code assembles the report without rewriting unchanged evidence. They do
-not install dependencies or routinely rerun suites; targeted checks use isolated
-copies and existing dependencies. Use `/ioncache-ai-tools:review-code --checks source`
-for source-only review. Configure `review:incremental-adjudication` and
+not install dependencies or routinely rerun suites. Reviews default to
+source-only inspection, generally faster and lower cost. Choose
+`/ioncache-ai-tools:review-code --checks targeted` to permit bounded checks in
+isolated copies with existing dependencies. Configure `review:incremental-adjudication` and
 `review:targeted-checks` independently through the plugin's settings skill.
 Reviewers account for each claim's supporting sources before finishing;
 `review:claim-sources` independently controls that structured accounting.
@@ -141,7 +142,7 @@ The `review:canonical-output` setting controls this independently of progress.
 
 | Invocation | Default | Guidance |
 | --- | --- | --- |
-| `/ioncache-ai-tools:review-code` | Enabled | Review files, branches, repositories, or PRs without fixes; defaults to the active PR or branch changes.<br><br>Arguments (target, review and posting flags): [Argument details](docs/skill-arguments.md#review-code).<br><br><strong>Token usage:</strong> Separate specialist reviewers and adjudication add model calls. Large reviews and additional validation passes can be token-heavy. |
+| `/ioncache-ai-tools:review-code` | Enabled | Review files, branches, repositories, or PRs without fixes; defaults to the active PR or branch changes, with source-only checks.<br><br>Usage, check modes, pipeline and limitations: [docs/review-code.md](docs/review-code.md).<br><br><strong>Token usage:</strong> Separate specialist reviewers and adjudication add model calls. Large reviews and additional validation passes can be token-heavy. |
 | `/ioncache-ai-tools:review-dependabot-pr` | Enabled | Check dependency-update PRs against actual usage without changing them.<br><br>Task arguments (PR or saved run): [Argument details](docs/skill-arguments.md#review-dependabot-pr).<br><br><strong>Token usage:</strong> May launch separate package-review workers. Usage grows with the number of dependencies and the analysis each requires. |
 | `/ioncache-ai-tools:verify-unresolved-pr-comments` | Enabled | Evaluate active-PR feedback without editing, posting, resolving threads, or running tests.<br><br>No arguments; uses the current branch's PR: [Argument details](docs/skill-arguments.md#verify-unresolved-pr-comments).<br><br><strong>Token usage:</strong> Using an agent-backed PR integration adds model calls; direct API retrieval does not require a separate reviewer. |
 | `/ioncache-ai-tools:post-pr-review-comments` | Enabled | Draft or edit comments and post requested replies; never submit a review.<br><br>Task arguments (PR, findings, requested action): [Argument details](docs/skill-arguments.md#post-pr-review-comments).<br><br><strong>Token usage:</strong> Separate correctness and clarity reviewers add model calls before presentation or posting. Revised comments can require repeated checks. |

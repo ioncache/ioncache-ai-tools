@@ -24,11 +24,13 @@ The one exception to not posting is `--post-comments`. After the review
 completes, the top-level caller alone publishes reportable findings by
 following [POSTING.md](POSTING.md). Review workers never post.
 
-Reviewing is not a routine test-suite run. The default permits only bounded,
-claim-directed checks in isolated disposable copies with suitable existing
-dependencies. Never install dependencies automatically or write the reviewed
-tree, including ignored files. `--checks source` disables execution.
-Explicit caller constraints and native permissions still apply.
+Reviewing defaults to `--checks source`: inspect source and documentation without
+executing tests or probes. This generally takes less time and model usage.
+`--checks targeted` is an explicit opt-in to bounded, claim-directed checks in
+isolated disposable copies with suitable existing dependencies, not routine
+suites. Never install dependencies automatically or write the reviewed tree,
+including ignored files. Explicit caller constraints and native permissions
+still apply.
 
 ## Assigned roles
 

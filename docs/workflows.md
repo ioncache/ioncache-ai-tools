@@ -184,6 +184,9 @@ https://code.claude.com/docs/en/workflows.
 
 ## Review options
 
+The skill guide, check modes and pipeline diagrams are in
+[review-code.md](review-code.md).
+
 ```text
 /ioncache-ai-tools:review-code --help
 /ioncache-ai-tools:review-code this PR --model-selection configured
@@ -320,8 +323,10 @@ No fixed elapsed-time improvement has been established.
 Whole-file read logs include every owned file, even when used only to establish
 non-applicability. Reports reuse scoped source evidence without inheriting other
 workers' conclusions. Public IDs come from discovery categories, not adjudication.
-`--checks targeted` permits only useful isolated probes with existing dependencies;
-`--checks source` or `review-targeted-checks: false` disables execution.
+The default `--checks source` disables tests and probes and is generally faster
+and lower cost. Explicit `--checks targeted` permits only useful isolated probes
+with existing dependencies; `review-targeted-checks: false` disables them even
+when requested.
 Neither mode permits automatic dependency installs or grants DEV/prod access.
 
 Before allocation, inventory repository standards, path applicability, and

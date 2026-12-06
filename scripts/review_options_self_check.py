@@ -56,6 +56,7 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         options = json.loads(result.stdout)
         self.assertEqual(options["target"], [])
+        self.assertEqual(options["effective_checks"], "source")
         self.assertEqual(options["effective_model_selection"], "auto")
         self.assertEqual(options["roles"]["lead"],
                          {"model": None, "effort": None, "fallback": "configured"})
@@ -82,7 +83,7 @@ class ReviewOptionsTests(unittest.TestCase):
                 return json.loads(output.getvalue())
 
         defaults = options()
-        self.assertEqual(defaults["effective_checks"], "targeted")
+        self.assertEqual(defaults["effective_checks"], "source")
         self.assertTrue(defaults["configuration"]["incremental_adjudication_enabled"])
         self.assertTrue(defaults["configuration"]["report_assembly_enabled"])
         self.assertTrue(defaults["configuration"]["partial_consolidation_enabled"])
@@ -91,6 +92,7 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertTrue(defaults["configuration"]["native_report_correction_enabled"])
         self.assertTrue(defaults["configuration"]["claude_auto_permissions_enabled"])
         self.assertEqual(options("--checks", "source")["effective_checks"], "source")
+        self.assertEqual(options("--checks", "targeted")["effective_checks"], "targeted")
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
                             {"review-targeted-checks": False})
         opted_out = options("--checks", "targeted")
@@ -99,7 +101,7 @@ class ReviewOptionsTests(unittest.TestCase):
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
                             {"review-incremental-adjudication": False})
         aggregate = options()
-        self.assertEqual(aggregate["effective_checks"], "targeted")
+        self.assertEqual(aggregate["effective_checks"], "source")
         self.assertFalse(aggregate["configuration"]["incremental_adjudication_enabled"])
         self.assertTrue(aggregate["configuration"]["report_assembly_enabled"])
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
@@ -107,7 +109,7 @@ class ReviewOptionsTests(unittest.TestCase):
         manual = options()
         self.assertFalse(manual["configuration"]["report_assembly_enabled"])
         self.assertTrue(manual["configuration"]["incremental_adjudication_enabled"])
-        self.assertEqual(manual["effective_checks"], "targeted")
+        self.assertEqual(manual["effective_checks"], "source")
         self.assertTrue(manual["configuration"]["work_progress_enabled"])
         self.write_settings("project/.github/copilot/ioncache-ai-tools.local.json",
                             {"review-work-progress": False})
@@ -160,6 +162,23 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertEqual(options["roles"]["validator"]["model"], "other")
         self.assertEqual(options["strategy"], "specialists")
         self.assertIn("fallback", options["specified"])
+
+    def test_check_choices_survive_context_and_resume_without_implicit_execution(self):
+        for skill in review_options.SKILLS:
+            with self.subTest(skill=skill):
+                options = review_options.parse_options(skill, [])
+                self.assertEqual(options["checks"], "source")
+                chosen = review_options.merge_context(options, {"choices": {
+                    "checks": {"value": "targeted", "source": "User requested an isolated probe"}}})
+                self.assertEqual(chosen["checks"], "targeted")
+                explicit = review_options.parse_options(skill, ["--checks", "source"])
+                self.assertEqual(review_options.merge_context(explicit, {"choices": {
+                    "checks": {"value": "targeted", "source": "Earlier user preference"}}})["checks"], "source")
+        saved = review_options.parse_options("review-validate-fix-loop", ["--checks", "targeted"])
+        resumed = review_options.parse_options("review-validate-fix-loop", ["--resume", "saved-ledger"])
+        self.assertEqual(review_options.merge_context(resumed, {"saved": saved})["checks"], "targeted")
+        del saved["checks"]
+        self.assertEqual(review_options.merge_context(resumed, {"saved": saved})["checks"], "source")
 
     def test_run_details_changes_presentation_and_survives_resume_without_changing_roles(self):
         for skill in review_options.SKILLS:

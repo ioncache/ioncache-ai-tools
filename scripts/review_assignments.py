@@ -320,7 +320,7 @@ def check_policy(request):
     config = options["configuration"]
     for key in ("incremental_adjudication_enabled", "targeted_checks_enabled"):
         require(type(config.get(key, True)) is bool, f"{key} must be boolean")
-    checks = options.get("effective_checks", "targeted")
+    checks = options.get("effective_checks", options.get("checks", "source"))
     require(checks in ("targeted", "source"), "Checks must be targeted or source")
     return checks if config.get("targeted_checks_enabled", True) else "source"
 
