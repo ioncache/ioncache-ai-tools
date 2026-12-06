@@ -30,6 +30,10 @@ Evidence comes from assigned result paths, frozen dispatch reservations,
 submitted archives and retained ledger references. Private checkpoints,
 prepared source pages, packets and scratch artifacts are not finding reports;
 the controller does not search worker directories for extra JSON files.
+Native ledger events are replayed to identify candidates by their original
+finding ID and stable behavior key. This interprets retained history without
+reopening the ledger or establishing acceptance. Invalid history remains
+archived with an explicit limitation that the adjudicator must acknowledge.
 
 Continue with the normal generated-batch adapter. It now dispatches only:
 
@@ -55,6 +59,11 @@ Failed or stale checks can be repaired and rerun within that same fix assignment
 they do not advance to commit. Rejected candidates remain in private evidence,
 and unresolved fixes remain visible in successor carry-over. These dispositions
 do not establish review acceptance or publication of a private correction.
+Renewed assessments do not inherit earlier materiality, duplicate suppression
+or disclosure clearance. Current explicitly nonmaterial findings remain
+count-only. Verified fixes carry the exact checked private snapshot into the
+successor inventory; an older publication receipt is preserved and does not
+make that correction public.
 
 The private run history and recovery archive retain the user's decision,
 shutdown evidence, partial reports, adjudication, checks and commit. Audit

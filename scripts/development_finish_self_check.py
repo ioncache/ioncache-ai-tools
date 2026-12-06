@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import development_finish as finish
+import development_dispatch as dispatch
 import development_replan as replan
 import development_run as run
 import development_run_self_check as fixtures
@@ -18,13 +19,26 @@ class ControlledFinishTests(unittest.TestCase):
         self.fixture = fixtures.DevelopmentRunTests(methodName="runTest")
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
+        self.fixture.lifecycle = getattr(self, "lifecycle", 1)
+        if self.fixture.lifecycle == 2:
+            config = Path(self.fixture.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+            config.parent.mkdir(parents=True, exist_ok=True)
+            config.write_text(json.dumps({"features": {run.operations.PUBLICATION_FEATURE: False}}))
         self.fixture.plan["configuration"]["execution"]["provider"] = getattr(self, "provider", "claude-workflows")
         self.fixture.init()
         self.fixture.preflight()
         self.root = self.fixture.prepare()
         self.fixture.next()
         (self.root / "app.txt").write_text("work before interrupted review\n")
-        self.fixture.finish()
+        if self.fixture.lifecycle == 2:
+            checks = run.operations.execute_verification(run.load(self.fixture.store), self.fixture.state["assignment"])
+            self.fixture.finish({**{key: checks[key] for key in ("verification", "verification_receipt")},
+                                 "verification_assessment": "Approved fixture checks passed"})
+            for role in ("commit", "draft"):
+                self.assertEqual(self.fixture.next()["role"], role)
+                self.fixture.execute_fixture(self.fixture.state["assignment"])
+        else:
+            self.fixture.finish()
         self.assignment = self.fixture.next()
         self.assertEqual(self.assignment["role"], "review")
         directory = self.fixture.store / "reports" / self.assignment["id"]
@@ -32,7 +46,7 @@ class ControlledFinishTests(unittest.TestCase):
         self.report = Path(self.assignment["result_file"])
         self.report.write_text(json.dumps({"candidates": [{"id": "finding-one", "claim": "Check this"}]}))
         self.state = run.load(self.fixture.store)
-        self.settings = SimpleNamespace(catalog={finish.FEATURE}, disabled=set())
+        self.settings = SimpleNamespace(catalog={finish.FEATURE, run.followups.reporting.FEATURE}, disabled=set())
         self.args = SimpleNamespace(pr="first", reason="Split before reviewing again",
                                     authorization="User explicitly requested adjudication, one fix and local commit",
                                     shutdown_evidence="Native reviewers and owner exited")
@@ -41,11 +55,35 @@ class ControlledFinishTests(unittest.TestCase):
         finish.start(self.state, self.args, self.settings)
 
     def decisions(self):
-        source = self.state["finish"]["inventory"][0]["id"]
-        return {"sources": [{"source": source, "evidence": "Examined the surviving candidate",
-                             "limitation": "Unvalidated report; not completed coverage"}],
-                "decisions": [{"source": source, "candidate": "finding-one", "verdict": "fix",
-                               "reason": "Confirmed against the actual source", "evidence": ["app.txt"]}]}
+        inventory = self.state["finish"]["inventory"]
+        return {"sources": [{"source": item["id"], "evidence": "Examined retained evidence",
+                             "limitation": item.get("limitation", "Partial review; not completed coverage")}
+                            for item in inventory],
+                "decisions": [{"source": item["id"], "candidate": candidate, "verdict": "fix",
+                               "reason": "Confirmed against the actual source", "evidence": ["app.txt"]}
+                              for item in inventory for candidate in item["candidates"]]}
+
+    def native_ledger(self):
+        ledger = self.fixture.review(self.root, record=False, advance=False)["ledger"]
+        saved = self.fixture.review_cli(self.root, ["status", ledger])
+        for event in (
+                {"type": "finding", "key": "native-behavior-key", "summary": "Retained native finding",
+                 "locations": ["app.txt:1"], "severity": "Medium", "evidence": ["Original native evidence"]},
+                {"type": "decision", "id": "F001", "validation": "valid", "disposition": "open",
+                 "severity": "Medium", "evidence": [json.dumps({"assessment": {
+                     "material": True, "sensitive": False,
+                     "public": {"title": "Retained native finding", "summary": "Fixture behavior needs correction",
+                                "reason": "Validated native assessment", "locations": ["app.txt:1"]}}})]}):
+            saved = self.fixture.review_cli(
+                self.root, ["apply", ledger, "--revision", str(saved["revision"])],
+                {**event, "actor": "fixture-owner", "reason": "Offline native finding assessment"})
+        self.state["active"]["finding_ledger"] = ledger
+        self.state["active"]["resume_ledger"] = ledger
+        self.state["history"][-1] = self.state["active"]
+        self.report.write_text('{"candidates":[]}')
+        run.save(self.fixture.store, self.state)
+        self.fixture.state = self.fixture.cli("status", self.fixture.store)
+        return Path(ledger)
 
     def test_shutdown_archives_unsubmitted_reports_without_acceptance_or_refunds(self):
         attempts = copy.deepcopy(self.state["attempts"])
@@ -112,6 +150,14 @@ class ControlledFinishTests(unittest.TestCase):
         self.state.setdefault("handoffs", {})["retained-review"] = {
             "id": "retained-review", "assignment": self.assignment["id"], "status": "prepared",
             "spec": {"jobs": [{"result_file": str(registered)}]}, "submitted": {}}
+        reserved = directory / "reserved-only.json"
+        dispatch.checkpoint(self.state, {
+            "assignment": self.assignment["id"], "calls": 2,
+            "reservations": {str(reserved): {
+                "dispatch": 2, "started": True, "role": "reviewer", "identity": "frozen-request"}},
+            "reports": [{"role": "reviewer", "result_file": str(reserved), "outcome": "interrupted"}]})
+        reserved_bytes = b'{"candidates":[{"key":"reservation-only"}]}\n'
+        reserved.write_bytes(reserved_bytes)
         private = [Path(str(registered) + suffix)
                    for suffix in (".progress.json", ".packet.json", ".candidate.json")]
         pages = Path(str(registered) + ".progress.json.sources")
@@ -125,10 +171,79 @@ class ControlledFinishTests(unittest.TestCase):
         self.start()
         inventory = self.state["finish"]["inventory"]
         self.assertEqual({item["source"] for item in inventory},
-                         {str(self.report), str(registered), str(ledger)})
+                         {str(self.report), str(registered), str(ledger), str(reserved)})
+        reserved_source = next(item for item in inventory if item["source"] == str(reserved))
+        self.assertEqual(reserved_source["candidates"], ["reservation-only"])
+        self.assertEqual(Path(reserved_source["path"]).read_bytes(), reserved_bytes)
         self.assertEqual(next(item for item in inventory if item["source"] == str(ledger))["candidates"],
                          ["ledger-key"])
         self.assertTrue(all(path.exists() for path in private))
+
+    def test_native_ledger_decisions_preserve_behavior_keys_and_archived_bytes(self):
+        for verdict in ("reject", "defer"):
+            with self.subTest(verdict=verdict):
+                other = type(self)(methodName="runTest")
+                try:
+                    other.setUp()
+                    ledger = other.native_ledger()
+                    original = ledger.read_bytes()
+                    self.assertNotIn("findings", json.loads(original))
+                    other.exercise_generated_finish(finding_key="native-behavior-key", verdict=verdict)
+                    source = next(item for item in other.state["finish"]["inventory"]
+                                  if item["source"] == str(ledger))
+                    self.assertEqual(source["candidates"], ["F001"])
+                    inventory = other.state["prs"]["first"]["finding_inventory"]
+                    self.assertEqual(len(inventory), 1)
+                    self.assertEqual(inventory[0]["validation"], "invalid" if verdict == "reject" else "valid")
+                    presentation = run.followups.presentation(other.state["prs"]["first"], other.settings)
+                    self.assertEqual(len(presentation["known_issues"]), 0 if verdict == "reject" else 1)
+                    self.assertEqual(Path(source["path"]).read_bytes(), original)
+                    self.assertEqual(ledger.read_bytes(), original)
+                finally:
+                    other.doCleanups()
+
+    def test_invalid_native_history_remains_archived_with_an_explicit_limitation(self):
+        ledger = self.native_ledger()
+        value = json.loads(ledger.read_bytes())
+        value["events"][-1]["id"] = "F999"
+        original = run.plan.encode(value)
+        ledger.write_bytes(original)
+        self.start()
+        source = next(item for item in self.state["finish"]["inventory"] if item["source"] == str(ledger))
+        self.assertEqual(source["candidates"], [])
+        self.assertIn("Invalid retained review ledger", source["limitation"])
+        self.assertEqual(Path(source["path"]).read_bytes(), original)
+        data = self.decisions()
+        next(item for item in data["sources"] if item["source"] == source["id"])["limitation"] = ""
+        with self.assertRaisesRegex(ValueError, "explicit limitation"):
+            finish.adjudication(self.state, data)
+        finish.adjudication(self.state, self.decisions())
+        self.assertIsNone(self.state["prs"]["first"]["accepted"])
+
+    def test_renewed_assessment_does_not_inherit_prior_suppression_or_disclosure(self):
+        self.report.write_text(json.dumps({"candidates": [
+            {"key": "renewed", "material": True}, {"key": "current-nonmaterial", "material": False},
+            {"key": "unclassified"}]}))
+        prior = {"validation": "invalid", "disposition": "ignored", "material": False,
+                 "duplicate_of": "old-duplicate", "sensitive": False,
+                 "public": {"title": "Old clearance", "summary": "Old text", "reason": "Old reason",
+                            "locations": []}, "evidence": ["Retained prior evidence"]}
+        self.state["prs"]["first"]["finding_inventory"] = [
+            {**prior, "key": key} for key in ("renewed", "current-nonmaterial", "unclassified")]
+        self.start()
+        data = self.decisions()
+        for decision in data["decisions"]:
+            decision["verdict"] = "needs-input"
+        finish.adjudication(self.state, data)
+        progress = self.state["prs"]["first"]
+        presentation = run.followups.presentation(progress, self.settings)
+        self.assertEqual({item["key"] for item in presentation["known_issues"]}, {"renewed", "unclassified"})
+        self.assertEqual(presentation["counted_only"], 1)
+        for finding in progress["finding_inventory"]:
+            self.assertIsNone(finding["duplicate_of"])
+            self.assertIsNone(finding["sensitive"])
+            self.assertIsNone(finding["public"])
+            self.assertIn("Retained prior evidence", finding["evidence"])
 
     def test_finish_decisions_reconcile_existing_and_new_finding_inventory(self):
         candidates = [
@@ -199,8 +314,10 @@ class ControlledFinishTests(unittest.TestCase):
         self.assertEqual(len({item["key"] for item in inventory}), 2)
         self.assertEqual({item["claim"] for item in inventory}, {"First candidate", "Second candidate"})
 
-    def exercise_generated_finish(self, verification_failure=None, unresolved=False):
+    def exercise_generated_finish(self, verification_failure=None, unresolved=False,
+                                  finding_key="finding-one", verdict="fix"):
         fixture = self.fixture
+        published = copy.deepcopy(self.state["prs"]["first"].get("published"))
         original_manifest = (fixture.store / "MANIFEST.json").read_bytes()
         fixture.mutate("finish-review", "--pr", "first", "--reason", self.args.reason,
                        "--authorization", self.args.authorization,
@@ -219,8 +336,15 @@ class ControlledFinishTests(unittest.TestCase):
             self.assertIn("scratch_directory", job)
             if role == "adjudicator":
                 data = self.decisions()
+                for decision in data["decisions"]:
+                    decision["verdict"] = verdict
             elif role == "fixer":
-                (self.root / "app.txt").write_text("confirmed finding fixed\n")
+                fixes = [{"source": item["source"], "candidate": item["candidate"],
+                          "outcome": "unresolved" if unresolved else "fixed",
+                          "evidence": "Corrected app.txt and passed approved checks"}
+                         for item in self.state["finish"]["adjudication"]["decisions"] if item["verdict"] == "fix"]
+                if fixes:
+                    (self.root / "app.txt").write_text("confirmed finding fixed\n")
                 if verification_failure:
                     if verification_failure == "failed":
                         with patch.object(run.operations, "command_result", side_effect=lambda root, check, timeout: {
@@ -233,8 +357,7 @@ class ControlledFinishTests(unittest.TestCase):
                         (self.root / "app.txt").write_text("drift after verification\n")
                     invalid = {key: rejected_checks[key] for key in ("verification", "verification_receipt")}
                     invalid.update(verification_assessment="Claimed check success",
-                                   fixes=[{"source": "1", "candidate": "finding-one", "outcome": "fixed",
-                                           "evidence": "Claimed correction"}])
+                                   fixes=fixes)
                     candidate = {"outcome": "complete", "summary": "Unusable check evidence",
                                  "evidence": ["Retained failed or stale check"], "data": invalid}
                     if verification_failure == "stale":
@@ -253,9 +376,7 @@ class ControlledFinishTests(unittest.TestCase):
                 self.assertEqual(checks["outcome"], "passed")
                 data = {key: checks[key] for key in ("verification", "verification_receipt")}
                 data["verification_assessment"] = "Observed exit zero meets the approved expectation"
-                data["fixes"] = [{"source": "1", "candidate": "finding-one",
-                                 "outcome": "unresolved" if unresolved else "fixed",
-                                 "evidence": "Corrected app.txt and passed approved checks"}]
+                data["fixes"] = fixes
             else:
                 fixture.git("add", "app.txt", root=self.root)
                 fixture.git("commit", "-qm", "checked local correction", root=self.root)
@@ -272,21 +393,44 @@ class ControlledFinishTests(unittest.TestCase):
         self.assertEqual(helper("prepare")["action"], "inspect")
         self.assertFalse(finish.audit_summary(self.state, "first")["pushed"])
         inventory = self.state["prs"]["first"]["finding_inventory"]
-        self.assertEqual(inventory[0]["key"], "finding-one")
-        self.assertEqual(inventory[0]["disposition"], "open" if unresolved else "fixed")
+        self.assertEqual(inventory[0]["key"], finding_key)
+        expected = {"fix": "open" if unresolved else "fixed", "reject": "rejected", "defer": "deferred"}[verdict]
+        self.assertEqual(inventory[0]["disposition"], expected)
+        verified_digest = run.plan.digest(run.plan.encode(self.state["finish"]["verified"]))
+        self.assertEqual(inventory[0]["snapshot"], verified_digest)
         self.assertEqual(run.followups.presentation(self.state["prs"]["first"], self.settings)["fixed"],
-                         0 if unresolved else 1)
+                         1 if verdict == "fix" and not unresolved and not published else 0)
+        if published:
+            self.assertEqual(self.state["lifecycle"], 2)
+            self.assertNotEqual(verified_digest, published["review_snapshot"])
+            self.assertEqual(self.state["prs"]["first"]["published"], published)
+            presentation = run.followups.presentation(self.state["prs"]["first"], self.settings)
+            self.assertIn("private correction", presentation["known_issues"][0]["reason"])
+            self.assertIn("publication has not been established", presentation["known_issues_report"])
+            self.assertIn("publication has not been established", presentation["known_issues_pr_draft"])
+            self.assertEqual(self.state["prs"]["first"]["finding_inventory"], inventory)
         carry = replan.export(self.state, {f"split-{key}": [key] for key in self.state["prs"]})
         self.assertEqual(carry["sources"]["first"]["finding_inventory"], inventory)
+        self.assertEqual(carry["sources"]["first"]["finding_inventory"][0]["snapshot"], verified_digest)
         public = {"summary": "Local correction without re-review.", "method": "Retained findings adjudicated.",
                   "verification": "Approved checks passed.", "findings": [], "regressions": [],
                   "limitations": ["Partial review only; no acceptance or publication."]}
+        records = [run.audit.review_record(path) for path in
+                   run.audit.review_locations(self.state, run.audit.archive_assignment(self.state, "first"))]
+        public["findings"] = [{
+            "review": record["id"], "id": finding["id"], "summary": "Retained native fixture finding",
+            "rationale": "Controlled-finish decisions are separate from the unchanged native review.",
+            "key": finding_key, "locations": ["app.txt:1"], "tracking_issues": [],
+            "decisions": [{"sequence": decision["sequence"], "reason": "Original native fixture assessment"}
+                          for decision in finding["decisions"]]}
+            for record in records if record["available"] for finding in record["findings"]]
         archive = run.audit.archive(self.state, "first", public)
         bundle = json.loads((Path(archive["directory"]) / "audit.json").read_bytes())
         self.assertEqual(bundle["code_commit"], self.state["finish"]["commit"])
         self.assertIsNone(bundle["accepted_code_commit"])
         self.assertEqual(bundle["controlled_finish"]["fixes"],
-                         {"fixed": 0, "unresolved": 1} if unresolved else {"fixed": 1, "unresolved": 0})
+                         {"fixed": int(verdict == "fix" and not unresolved),
+                          "unresolved": int(verdict == "fix" and unresolved)})
         self.assertIn("not re-reviewed", (Path(archive["directory"]) / "AUDIT.md").read_text())
 
     def test_generated_claude_and_copilot_finish_without_new_review_or_publication(self):
@@ -313,6 +457,28 @@ class ControlledFinishTests(unittest.TestCase):
 
     def test_unresolved_fix_remains_visible_in_successor_evidence(self):
         self.exercise_generated_finish(unresolved=True)
+
+    def test_native_ledger_fix_records_the_verified_private_snapshot_after_publication(self):
+        other = type(self)(methodName="runTest")
+        other.lifecycle = 2
+        try:
+            other.setUp()
+            ledger = other.native_ledger()
+            original = ledger.read_bytes()
+            progress = other.state["prs"]["first"]
+            self.assertIsNotNone(progress["published"])
+            published = copy.deepcopy(progress["published"])
+            published["review_snapshot"] = run.plan.digest(run.plan.encode(published["snapshot"]))
+            progress["published"] = copy.deepcopy(published)
+            progress["finding_inventory"] = [{
+                "key": "native-behavior-key", "validation": "valid", "disposition": "open",
+                "material": True, "snapshot": published["review_snapshot"], "ledger": str(ledger)}]
+            run.save(other.fixture.store, other.state)
+            other.fixture.state = other.fixture.cli("status", other.fixture.store)
+            other.exercise_generated_finish(finding_key="native-behavior-key")
+            self.assertEqual(ledger.read_bytes(), original)
+        finally:
+            other.doCleanups()
 
     def test_unrelated_assignment_and_missing_commit_permission_preserve_original_review(self):
         before = copy.deepcopy(self.state)
