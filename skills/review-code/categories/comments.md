@@ -12,6 +12,23 @@ tools use it. Readable implementation does not replace a public contract.
 Use the target language's established format; do not impose JSDoc on another
 language or omit native documentation because no dedicated guide is shipped.
 
+For Python docstrings, Javadoc and other native formats, leave mechanical
+requirements to the project's configured linters or documentation tools:
+block and tag presence, signature matching, syntax and formatting. Do not
+duplicate those checks with a manual audit or invent blanket requirements for
+every function, parameter, error or example. When writing, follow established
+project conventions and preserve useful contract information.
+
+Review whether descriptions, types, examples and failure conditions accurately
+state what callers can rely on. Missing information is material when it creates
+a concrete misunderstanding or maintenance risk, not merely because a block
+or tag is absent. Name that consequence; style-only deviations are not findings.
+Do not assume the implementation is correct and rewrite a contract to match a bug.
+
+If an expected mechanical check is unavailable or was not run, record that
+limitation and continue semantic review. Do not treat it as a pass, perform a
+manual lint sweep or add tooling just to satisfy this guidance.
+
 Keep both kinds accurate and about the present contract. Do not add narration
 about an assistant's edits or invent documentation obligations unsupported by
 the project.
