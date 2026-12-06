@@ -26,6 +26,10 @@ The controller retires only that review assignment and reconciles its batches.
 It retains their spending and archives surviving evidence. A file without a
 validated submission stays labelled unvalidated. A missing or unreadable file
 stays unavailable, not a clean review.
+Evidence comes from assigned result paths, frozen dispatch reservations,
+submitted archives and retained ledger references. Private checkpoints,
+prepared source pages, packets and scratch artifacts are not finding reports;
+the controller does not search worker directories for extra JSON files.
 
 Continue with the normal generated-batch adapter. It now dispatches only:
 
@@ -43,6 +47,14 @@ existing PR draft. If the fix pass cannot finish, preserve its work and evidence
 as incomplete; never invent a pass because the allowance ran out. A surviving
 report can be validated and collected for its original assignment without
 relaunching that worker.
+
+Independent decisions update the PR's retained finding inventory, including
+new deferred and `needs-input` candidates. A fix is recorded as fixed only after
+the fixer reports its outcome and verification passes for the current source.
+Failed or stale checks can be repaired and rerun within that same fix assignment;
+they do not advance to commit. Rejected candidates remain in private evidence,
+and unresolved fixes remain visible in successor carry-over. These dispositions
+do not establish review acceptance or publication of a private correction.
 
 The private run history and recovery archive retain the user's decision,
 shutdown evidence, partial reports, adjudication, checks and commit. Audit
