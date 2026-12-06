@@ -293,30 +293,41 @@ with filesystem access to that store; no original host session is required:
 
 ```sh
 python3 "/absolute/plugin/scripts/development_run.py" watch "/private/development-run"
+python3 "/absolute/plugin/scripts/development_run.py" summary "/private/development-run"
 ```
 
-The launching agent must also run this monitor immediately after launch.
+The launching agent must run `watch STORE --quiet` immediately after launch.
 Verify its first output and check preflight early. Use the default 300-second
 inactivity threshold unless observed worker behavior warrants another value.
 Continue watching through execution, rather than ending
 the turn and relying only on the workflow-completion notification. A native
 process-monitor tool may run this same command and deliver its output; do not
 replace it with repeated model calls or an independent monitoring protocol.
+Quiet mode emits the initial state, logical stage changes and problems, not each
+batch, worker start or report. Suppressed activity still refreshes inactivity
+detection. Detailed `watch` remains available for private diagnosis.
 Claude's Monitor tool kills its command after `timeout_ms`, five minutes by
 default and at most 30, and stops monitors that emit too many events. Pass the
 maximum timeout and re-arm the same command when it expires. An expiry is not a
 stall or a stopped run; only the command's own exit codes report state.
 
-Report promptly when the monitor reports blocked, interrupted, waiting,
-exhausted, complete, unavailable state, or no durable advancement. The default
-inactivity threshold is 300 seconds and can be changed with `--stale-after`.
-Give a visible update at least every five minutes during long work, even if the
-worker is active without a new checkpoint. State the current phase, durable
-advancement, outstanding worker activity, and any blocker. A monitor exit is not
-a failed task assertion; a native return is not verified completion.
+Monitor events and native notifications are internal signals, not requests for
+a response. Never relay each event or announce monitor rearming. Give
+user-visible updates for meaningful stage changes, blockers or terminal state.
+During otherwise unchanged long work, give a brief update no more often than
+once every 15 minutes. Use `summary STORE` and the headings Done, In progress,
+Still to do and Budget. Explain PR/task goals, reported versus accepted review
+work, remaining stages and observed allowance consumption, not internal IDs.
+Keep raw diagnostics private; missing findings or usage evidence is unknown,
+not zero. `summary STORE --json` supplies the same projection for callers.
+
+Inspect blocked, interrupted, waiting, exhausted, complete, unavailable or stale
+observations promptly. The default inactivity threshold is 300 seconds and can
+be changed with `--stale-after`. A monitor exit is not a failed task assertion;
+a native return is not verified completion.
 Inactivity is an observation, not proof of a dead worker. Inspect native status
 and outstanding effects before deciding whether recovery is needed. If the
-worker is still legitimately active, report that and restart the same monitor
+worker is still legitimately active, restart the same monitor
 with a suitable threshold; never automatically cancel, retire, or relaunch it.
 Do not spin on repeated unchanged inactivity notices.
 

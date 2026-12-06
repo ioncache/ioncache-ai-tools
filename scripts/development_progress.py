@@ -7,11 +7,13 @@ import re
 import time
 
 import development_manifest as plan
+import development_summary as human
 from review_assignments import PROJECT_ID
 import review_ledger as review
 
 
 FEATURE = "autonomous-development-progress"
+QUIET_FEATURE = "autonomous-development-quiet-monitoring"
 ROLES = ("review-owner", "reviewer", "adjudicator", "validator", "fixer")
 EVENTS = ("started", "checkpoint", "reported")
 
@@ -148,16 +150,37 @@ def emit(value):
     print(json.dumps(value, sort_keys=True, ensure_ascii=True), flush=True)
 
 
+def quiet_enabled(root):
+    import plugin_config
+
+    catalog = plugin_config.defaults()
+    disabled = plugin_config.synchronize(str(root), catalog=catalog, persist=False, strict=True)
+    return QUIET_FEATURE in catalog and QUIET_FEATURE not in disabled
+
+
+def summary(state, *, as_json=False):
+    value = human.project(state, snapshot(state))
+    return json.dumps(value, indent=2) if as_json else human.render(value)
+
+
 def watch(folder, load, args):
     previous = None
+    previous_stage = None
+    quiet = getattr(args, "quiet", False)
     changed = time.monotonic()
     last_update = None
     while True:
         try:
-            value = snapshot(load(folder))
-        except (OSError, ValueError, KeyError, TypeError):
+            state = load(folder)
+            value = snapshot(state)
+            if previous is None and quiet:
+                quiet = quiet_enabled(state["root"])
+            semantic = human.semantic_key(state, value) if quiet else None
+            output = human.project(state, value) if quiet else value
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             emit({"event": "unavailable", "store": str(folder),
-                  "reason": "Durable run state unavailable; no completion can be inferred"})
+                  "reason": "Durable run state or monitoring configuration unavailable; "
+                  "no completion can be inferred"})
             return 2
         if value != previous:
             updates = [value["updated_at"]] + [item["updated_at"] for item in value["review_progress"]
@@ -165,9 +188,13 @@ def watch(folder, load, args):
             latest = max((stamp for stamp in updates if stamp is not None), default=None)
             if previous is not None:
                 changed = time.monotonic()
-            last_update = latest
-            emit({"event": "state", **value})
+                last_update = None
+            else:
+                last_update = latest
+            if not quiet or previous is None or semantic != previous_stage:
+                emit({"event": "state", **output})
             previous = value
+            previous_stage = semantic
         if value["outcome"] != "running":
             return 0 if value["outcome"] == "completed" else 1
         if value["progress_error"]:
@@ -176,7 +203,7 @@ def watch(folder, load, args):
         if last_update is not None:
             elapsed = max(elapsed, time.time() - last_update)
         if elapsed >= args.stale_after:
-            emit({"event": "stalled", **value,
+            emit({"event": "stalled", **output,
                   "notice": "No durable advancement observed; this does not prove the worker stopped"})
             return 3
         time.sleep(args.interval)
@@ -190,10 +217,15 @@ def positive_seconds(value):
 
 
 def add_commands(commands):
+    command = commands.add_parser("summary", help="Show human progress without locking or changing state")
+    command.add_argument("store")
+    command.add_argument("--json", action="store_true", help="Emit the human projection as JSON")
     command = commands.add_parser("watch", help="Follow durable state without locking or changing it")
     command.add_argument("store")
     command.add_argument("--interval", type=positive_seconds, default=1.0)
     command.add_argument("--stale-after", type=positive_seconds, default=300.0)
+    command.add_argument("--quiet", action="store_true",
+                         help="Emit logical stage changes and problems, not per-job activity")
     command = commands.add_parser("progress", help="Record private advisory review progress, not acceptance")
     command.add_argument("store")
     command.add_argument("--assignment", required=True)

@@ -320,6 +320,12 @@ decision or a completed standards check.
 Autonomous development has independent `autonomous-development-progress` and
 `autonomous-development-model-selection` controls. Disabling progress removes
 worker checkpoint writes, not the read-only `watch` command or assignment state.
+`autonomous-development-quiet-monitoring` independently enables stage-only
+output when launching agents use `watch --quiet`. Disabling it restores detailed
+watch output, not per-event user messages. Detailed `watch` remains the command
+default. Both modes preserve inactivity observations. `summary` is an explicit
+read-only diagnostic command, not an execution feature: it remains available
+with execution disabled or settings unreadable and never persists configuration.
 Disabling automatic role selection leaves unspecified roles configured while
 preserving explicit model/effort choices. `review-auto-model-selection` separately
 controls unspecified review roles. None of these switches disables acceptance

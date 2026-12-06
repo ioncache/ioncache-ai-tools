@@ -267,10 +267,20 @@ https://git-scm.com/docs/git#_environment_variables
 
 ## Visibility and coverage limits
 
-Give five-minute user-visible updates during long work and disclose blockers
-immediately. Separate native activity, script checkpoints, report validation,
-semantic acceptance, monitor failure and intentional cancellation. Watch
-inactivity alone never authorizes cancellation or a replacement worker.
+Use `watch STORE --quiet` for internal observation and `summary STORE` for human
+updates. Never relay monitor events, batch transitions or rearming. Native
+notifications do not each require a response. Report meaningful stage changes,
+blockers and terminal state; otherwise update no more often than every
+15 minutes during long work. Use Done, In progress, Still to do and Budget.
+Describe goals and category names, not internal assignment or batch IDs.
+Keep detailed diagnostics private and unknown findings or spending unknown.
+
+Separate native activity, script checkpoints, report validation, semantic
+acceptance, monitor failure and intentional cancellation. Suppressed quiet
+observations still refresh inactivity detection. Watch inactivity alone never
+proves completion or authorizes cancellation or a replacement worker.
+Detailed `watch` and read-only `summary` remain available when execution or
+progress recording is disabled.
 
 Offline checks establish only the exercised local contracts. Execution
 establishes host capabilities as [WORKERS.md](WORKERS.md) preflight defines;
