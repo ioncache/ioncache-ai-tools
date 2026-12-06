@@ -4,12 +4,14 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import development_manifest as plan
 import development_jobs as jobs
 import development_stacks as stacks
+import development_run as run
 
 
 class NativeStackTests(unittest.TestCase):
@@ -166,6 +168,42 @@ class NativeStackTests(unittest.TestCase):
         self.assertEqual(result["tool"], "branches")
         self.assertFalse(result["available"])
         remote.assert_not_called()
+
+    def test_enabled_publication_assignment_links_its_published_predecessors(self):
+        state = {"store": self.directory.name, "lifecycle": 2,
+                 "manifest": {"repository": {"url": "https://github.com/owner/project"},
+                              "permissions": {"push": False, "create_pr": True, "mark_ready": True},
+                              "prs": [{"id": f"pr-{number}", "branch": f"feature-{number}",
+                                       "target": "main" if number == 1 else f"feature-{number - 1}",
+                                       "dependencies": [] if number == 1 else [f"pr-{number - 1}"]}
+                                      for number in (1, 2, 3)]},
+                 "prs": {f"pr-{number}": {
+                     "url": f"https://github.com/owner/project/pull/{number}",
+                     "commit": "f" * 40, "published": {"commit": str(number) * 40}}
+                         for number in (1, 2, 3)}}
+        assignment = {"id": "owned-publication", "pr": "pr-3", "role": "draft",
+                      "root": self.directory.name}
+        settings = SimpleNamespace(catalog={stacks.FEATURE}, disabled=set())
+        url = "https://github.com/owner/project/pull/3"
+        with self.assertRaisesRegex(plan.ManifestError, "push was not approved"):
+            stacks.execute(state, assignment, settings, url)
+        self.assertEqual(self.mutations, [])
+        state["manifest"]["permissions"]["push"] = True
+        before = copy.deepcopy(state)
+        with patch.object(run, "git", return_value="3" * 40) as git:
+            for role in ("draft", "publish", "ready"):
+                assignment["role"] = role
+                result = stacks.execute(state, assignment, settings, url)
+                self.assertEqual(result["tool"], "github-rest")
+                self.assertTrue(result["available"])
+            self.assertEqual(git.call_count, 3)
+            git.assert_called_with(Path(self.directory.name), "rev-parse", "HEAD")
+        self.assertEqual(self.members, [1, 2, 3])
+        self.assertEqual(self.mutations, [("/stacks", {"pull_requests": [1, 2, 3]})])
+        self.assertEqual(state, before)
+        receipts = list((Path(self.directory.name) / "operations" / assignment["id"]).glob("stack-*.json"))
+        self.assertEqual(len(receipts), 3)
+        self.assertTrue(all(json.loads(path.read_bytes())["after"]["number"] == 9 for path in receipts))
 
     def test_publication_accepts_native_receipts_and_retains_legacy_readability(self):
         assignment = {"pr_stack": {"parent": "lower"}}
