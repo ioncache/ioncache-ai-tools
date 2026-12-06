@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.6 (2026-12-06)
+
+### New
+
+* None.
+
+### Updated
+
+* focus JSDoc guidance on contract accuracy ([#164](https://github.com/ioncache/ioncache-ai-tools/issues/164)) ([62a3177](https://github.com/ioncache/ioncache-ai-tools/commit/62a3177d8304ba8cd313eab43aa74b156b2b9e18))
+
+### Fixed
+
+* **review:** honor configured subagent models ([#165](https://github.com/ioncache/ioncache-ai-tools/issues/165)) ([3b1f9b1](https://github.com/ioncache/ioncache-ai-tools/commit/3b1f9b103b37d7fa03f93267666ea8e7819834fe))
+
 ## 1.16.5 (2026-12-06)
 
 ### New
