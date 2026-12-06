@@ -124,10 +124,14 @@ def materialize(state, assignment, phase, selection, *, adjudication=None):
     manifest.require(checked["structurally_complete"],
                      "Collected phase is incomplete; recover its existing evidence: " + json.dumps(checked))
     checked["report_json_repairs"] = jobs.require_collected_review(state, assignment, handoff, adjudication)
+    from review_coverage import replaced_attempts
+
+    replaced = replaced_attempts({item["id"]: item for item in attempts
+                                 if item["packet"]["result_file"] in active_paths})
     passes = [{"name": item["packet"]["review_type"],
                "worker": item["worker"] or "unobserved (non-identity marker)",
                "result": "complete", "evidence": item["packet"]["result_file"]}
-              for item in attempts if item["packet"]["result_file"] in active_paths]
+              for item in attempts if item["packet"]["result_file"] in active_paths and item["id"] not in replaced]
     return handoff, passes, checked
 
 
@@ -250,7 +254,10 @@ def observed_workers(handoff):
 
 
 def require_passes(event, handoff):
+    from review_coverage import replaced_attempts
+
     active = {key for values in handoff["active"].values() for key in values}
+    active -= replaced_attempts({item["id"]: item for item in handoff["attempts"] if item["id"] in active})
     expected = Counter((item["packet"]["review_type"], item["worker"])
                        for item in handoff["attempts"] if item["id"] in active)
     observed = Counter((item["name"], None if item["worker"] == "unobserved (non-identity marker)"

@@ -28,7 +28,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
                         "review-source-batches", "review-canonical-output", "review-runner",
                         "review-live-progress", "review-coverage-recovery", "review-native-report-correction",
-                        "review-claude-auto-permissions")
+                        "review-claude-auto-permissions", "review-contaminated-category-recovery")
 
 
 class PostingConflict(ValueError):
@@ -275,6 +275,8 @@ def read_configuration(skill, project=None):
         "live_progress_enabled": "review-live-progress" in catalog and "review-live-progress" not in disabled,
         "coverage_recovery_enabled": "review-coverage-recovery" in catalog and
         "review-coverage-recovery" not in disabled,
+        "contaminated_category_recovery_enabled": "review-contaminated-category-recovery" in catalog and
+        "review-contaminated-category-recovery" not in disabled,
         "native_report_correction_enabled": "review-native-report-correction" in catalog and
         "review-native-report-correction" not in disabled,
         "report_json_recovery_enabled": "review-report-json-recovery" in catalog and

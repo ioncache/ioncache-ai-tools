@@ -18,6 +18,7 @@ import development_dispatch as dispatches
 import development_executor as executor
 import development_execution as execution
 import development_jobs as jobs
+import development_scratch as scratch
 from development_jobs import MAX_JSON_BYTES, read_bytes
 import development_manifest as plan
 import development_models as models
@@ -158,7 +159,8 @@ def require_launchable(folder, record, assignment, requests):
     """
     executor_root = Path(record["spec"]["pluginRoot"])
     for request in requests:
-        spec = {**record["spec"], "jobs": [jobs.job(assignment, request, executor_root)]}
+        preview = {**request, "dispatch": assignment["review_dispatch"]["calls"] + 1}
+        spec = {**record["spec"], "jobs": [jobs.job(assignment, preview, executor_root)]}
         limit = MAX_JSON_BYTES if execution.provider(spec) == execution.COPILOT else SCRIPT_BYTES
         plan.require(len(script_text(folder, spec).encode()) <= limit,
                      f"Request for {request['result_file']} is too large to launch in one Workflow "
@@ -254,6 +256,7 @@ def request_identity(request):
 
 def reserve_requests(state, assignment, requests):
     requests = jobs.review_requests(assignment, requests)
+    jobs.check_replacements(state, assignment, requests)
     saved = assignment["review_dispatch"]
     capacity = jobs.check_dispatch_budget(assignment, requests, saved["calls"])
     if not jobs.capacity_slots(capacity) and "recovery_capacity" not in saved:
@@ -355,6 +358,7 @@ def prepare(folder, args):
                              "executor": executor.verify(folder)[1]["identity"]}
         spec["jobs"] = launchable_jobs(folder, spec)
         for item in spec["jobs"]:
+            scratch.allocate(assignment, item)
             Path(item["result_file"]).parent.mkdir(parents=True, exist_ok=True)
         record = {"id": batch_id, "assignment": assignment["id"], "status": "prepared", "spec": spec,
                   "started": {}, "submitted": {}, "failures": {},
@@ -485,7 +489,10 @@ def restart(folder, state, record, job, key, assignment):
     plan.require(restarts < MAX_RESTARTS,
                  "Worker restart allowance exhausted; leave the job for collection or reconciliation "
                  "and return this limitation without repeating its effects")
+    private = scratch.allocate(assignment, job, restarts + 1)
     entry["restarts"] = restarts + 1
+    if private:
+        entry.setdefault("restart_scratch", []).append(private["scratch_directory"])
     persist(folder, state)
     rejection = record.get("rejected", {}).get(key)
     reported = key in record["submitted"] and rejection is None
@@ -498,7 +505,8 @@ def restart(folder, state, record, job, key, assignment):
         instruction = ("An earlier attempt of this job started and may have left partial effects. Inspect the "
                        "existing report, candidate and actual state, reconcile, then do only the remaining work.")
     return {"result_file": job["result_file"], "assignment": assignment["id"], "restart": restarts + 1,
-            "reported": reported, "instruction": instruction}
+            **private, "reported": reported,
+            "instruction": private.get("scratch_instructions", "") + instruction}
 
 
 def start(folder, args):
@@ -519,10 +527,11 @@ def start(folder, args):
             run.unchanged(record["before"], run.capture(Path(assignment["root"])))
         if assignment["requires_dispatch_claim"]:
             run.require_cached_review_usable(state, assignment["pr"], Path(assignment["root"]))
-        record["started"][key] = {"revision": state["revision"] + 1}
+        private = scratch.allocate(assignment, job)
+        record["started"][key] = {"revision": state["revision"] + 1, **private}
         progress(state, record, job, "started", settings)
         persist(folder, state)
-        return {"result_file": job["result_file"], "assignment": assignment["id"]}
+        return {"result_file": job["result_file"], "assignment": assignment["id"], **private}
 
 
 def report_for(assignment, record, number, *, expected=None, bind_reference=False, retain=True):
@@ -605,6 +614,11 @@ def preview_review(state, development, settings):
         pass
 
 
+def preview_dispatch(state, assignment, report):
+    if report.get("outcome") == "dispatch":
+        jobs.check_replacements(state, assignment, report["requests"])
+
+
 def check_report(folder, args):
     state = run.load(folder)
     catalog = plugin_config.defaults()
@@ -620,6 +634,8 @@ def check_report(folder, args):
                      "Full-report precheck must use this job's assigned result file")
         snapshot = report_for(assignment, record, args.job,
                               expected=record["submitted"].get(str(args.job)), bind_reference=True, retain=False)
+        if job["role"] == "review-owner":
+            preview_dispatch(state, assignment, snapshot["report"])
         repair = record.get("report_json_repairs", {}).get(str(args.job), {}).get(snapshot["receipt"]["sha256"])
         return {"valid": True, "accepted": False, "json_repairs": repair,
                 "next": "Finish, then collect for the unchanged acceptance checks"}
@@ -629,6 +645,7 @@ def check_report(folder, args):
     report, development = candidate_reports(assignment, job, candidate)
     if job["role"] == "review-owner" and report["outcome"] == "dispatch":
         require_launchable(folder, record, assignment, report["requests"])
+        preview_dispatch(state, assignment, report)
     if job["role"] == "review-owner" and report["outcome"] == "complete":
         if development is None:
             path = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
@@ -694,6 +711,8 @@ def submit(folder, args):
         if previous and not rejected:
             try:
                 snapshot = report_for(assignment, record, args.job, expected=previous, bind_reference=True)
+                if job["role"] == "review-owner":
+                    preview_dispatch(state, assignment, snapshot["report"])
                 preview_review(state, snapshot["development"], settings)
             except HandoffError:
                 raise
@@ -729,6 +748,8 @@ def submit(folder, args):
             elif job["role"] == "reviewer" and assignment.get("review_report_envelope_enabled", False):
                 write_candidate(assignment, record, SimpleNamespace(job=args.job, candidate=job["result_file"]))
             snapshot = report_for(assignment, record, args.job)
+            if job["role"] == "review-owner":
+                preview_dispatch(state, assignment, snapshot["report"])
             preview_review(state, snapshot["development"], settings)
         except review.EvidenceUnavailable as error:
             raise HandoffError("state_unavailable", f"{error}. No report correction attempt consumed.") from error

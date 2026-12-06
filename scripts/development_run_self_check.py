@@ -224,11 +224,19 @@ class DevelopmentRunTests(unittest.TestCase):
         self.init()
         batch = self.handoff("prepare")
         self.claim_handoff(batch)
+        job = development.load(self.store)["handoffs"][batch["batch"]]["spec"]["jobs"][0]
+        scratch_paths = {job["scratch_directory"]}
+        Path(job["scratch_directory"], "notes.json").write_text("original")
         # Claude restarts a stalled agent from the same prompt; its replacement calls start again.
         for count in range(1, handoffs.MAX_RESTARTS + 1):
             restarted = self.handoff("start", "--batch", batch["batch"], "--job", "1")
             self.assertEqual((restarted["restart"], restarted["reported"]), (count, False))
             self.assertIn("reconcile", restarted["instruction"])
+            self.assertNotIn(restarted["scratch_directory"], scratch_paths)
+            self.assertTrue(Path(restarted["scratch_directory"]).is_dir())
+            self.assertFalse(Path(restarted["scratch_directory"], "notes.json").exists())
+            self.assertIn(restarted["scratch_directory"], restarted["instruction"])
+            scratch_paths.add(restarted["scratch_directory"])
         exhausted = self.handoff("start", "--batch", batch["batch"], "--job", "1", ok=False)
         self.assertIn("restart allowance exhausted", exhausted["error"])
         job = development.load(self.store)["handoffs"][batch["batch"]]["spec"]["jobs"][0]
@@ -239,6 +247,57 @@ class DevelopmentRunTests(unittest.TestCase):
         self.handoff("collect", "--batch", batch["batch"])
         self.assertTrue(development.load(self.store)["preflight"])
         self.assertEqual(self.cli("status", self.store)["consumed_assignments"], 1)
+
+    def test_worker_scratch_rejects_aliases_and_preserves_frozen_packets(self):
+        import development_scratch
+
+        self.store.mkdir()
+        assignment = {"id": "A0001", "store": str(self.store), "root": str(self.root)}
+        packet = assignments.seal({"progress_file": str(self.store / "reports/checkpoint.json")})
+        job = {"role": "reviewer", "dispatch": 1, "result_file": str(self.store / "reports/result.json"),
+               "packet": packet}
+        original = copy.deepcopy(packet)
+        directory = development_scratch.directory(assignment, job)
+        job["scratch_directory"] = str(directory)
+        private = development_scratch.allocate(assignment, job)
+        self.assertEqual(packet, original)
+        self.assertEqual(private["scratch_directory"], str(directory))
+        for change in ("lexical", "symlink", "report", "packet"):
+            with self.subTest(change=change):
+                changed = copy.deepcopy(job)
+                if change == "lexical":
+                    changed["dispatch"] = "../reports"
+                elif change == "symlink":
+                    directory.rmdir()
+                    directory.symlink_to(self.root, target_is_directory=True)
+                elif change == "report":
+                    changed["result_file"] = str(directory / "result.json")
+                else:
+                    changed["packet"]["progress_file"] = str(directory / "checkpoint.json")
+                with self.assertRaises(ValueError):
+                    development_scratch.allocate(assignment, changed)
+                if change == "symlink":
+                    directory.unlink()
+                    directory.mkdir()
+                self.assertEqual(development_scratch.allocate(assignment, job)["scratch_directory"], str(directory))
+        self.assertFalse(list(self.root.glob("attempt-*")))
+        self.assertEqual(development_scratch.allocate(assignment, {
+            key: value for key, value in job.items() if key != "scratch_directory"}), {})
+
+    def test_worker_scratch_opt_out_keeps_original_reporting(self):
+        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"features": {"autonomous-development-worker-scratch": False}}))
+        self.init()
+        batch = self.handoff("prepare")
+        job = self.claim_handoff(batch)[0]
+        self.assertNotIn("scratch_directory", job)
+        self.assertNotIn("PRIVATE SCRATCH:", job["prompt"])
+        self.assertFalse((self.store / "scratch").exists())
+        self.submit_fixture(batch, 1, {"outcome": "complete", "summary": "Original report path",
+                                     "evidence": ["Offline fixture"], "data": self.capability_records()})
+        self.handoff("collect", "--batch", batch["batch"])
+        self.assertTrue(development.load(self.store)["preflight"])
 
     def test_external_effect_roles_never_restart(self):
         # A restart cannot be told apart from a second launch, so these never run twice.
@@ -416,8 +475,10 @@ class DevelopmentRunTests(unittest.TestCase):
         ]
         packet = next(iter(phase["packets"].values()))
         requests.append({"role": "reviewer", "prompt": "", "result_file": packet["result_file"], "packet": packet})
-        jobs = [handoffs.jobs.job(assignment, request, self.store / "executor") for request in requests]
+        jobs = [handoffs.jobs.job(assignment, {**request, "dispatch": number}, self.store / "executor")
+                for number, request in enumerate(requests, 1)]
         for job in jobs:
+            self.assertIn(job["scratch_directory"], job["prompt"])
             writer = job["role"] in ("implement", "fixer")
             self.assertEqual("# Writing quality" in job["prompt"], writer)
             self.assertEqual("Before reporting, self-check your actual diff" in job["prompt"], writer)
@@ -3554,14 +3615,19 @@ class DevelopmentRunTests(unittest.TestCase):
             self.assertIn(error, rejected["error"])
         self.assertEqual((self.store / "RUN.json").read_bytes(), before)
 
-    def recover_generated_gap(self, owner, phase, handoff, adjudication, scratch):
+    def recover_generated_gap(self, owner, phase, handoff, adjudication, scratch, *, contaminated=False):
         parent = handoff["attempts"][0]
         assessed = next(row for row in adjudication["reports"] if row["attempt"] == parent["id"])
         filename = str(scratch / "coverage-supplement.json")
-        packet = review_coverage.packet(phase, parent, assessed, "coverage-supplement", filename)
+        make_packet = review_coverage.replacement_packet if contaminated else review_coverage.packet
+        packet = make_packet(phase, parent, assessed, "coverage-supplement", filename)
         report = copy.deepcopy(parent["result"])
         report.update(assignment=packet["assignment"], packet_identity=packet["identity"])
-        report["coverage"].update(files=[], resolved_gaps=["producer-trace"])
+        if contaminated:
+            report["outcome"] = "complete"
+            report["coverage"].update(files=packet["scope_files"], isolation="uncontaminated", context_conflicts=[])
+        else:
+            report["coverage"].update(files=[], resolved_gaps=["producer-trace"])
         request = {"role": "reviewer", "prompt": "", "result_file": filename, "packet": packet}
         state = development.load(self.store)
         assignment = development.request(state, development.feature(Path(state["root"])))
@@ -3577,6 +3643,10 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(limited, before)
         owner, reports = self.collect_review_stage(owner, [request], {filename: report})
         state = development.load(self.store)
+        if contaminated:
+            assignment = development.request(state, development.feature(Path(state["root"])))
+            with self.assertRaisesRegex(ValueError, "already dispatched"):
+                handoffs.jobs.check_replacements(state, assignment, [request])
         limited = copy.deepcopy(state)
         limited["manifest"]["limits"]["review_dispatches"] = state["active"]["review_dispatch"]["calls"] + 4
         assignment = development.request(limited, development.feature(Path(state["root"])))
@@ -3591,7 +3661,7 @@ class DevelopmentRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be reset"):
             handoffs.dispatches.checkpoint(limited, {"assignment": assignment["id"], **checkpoint})
         self.assertEqual(limited, before)
-        attempt = {"id": packet["assignment"], "round": parent["round"], "packet": packet,
+        attempt = {"id": packet["assignment"], "round": parent["round"] + int(contaminated), "packet": packet,
                    "worker": None, "result": reports[0],
                    "observation": {"kind": "caller", "source": "Collected offline coverage supplement"}}
         handoff["attempts"].append(attempt)
@@ -3611,7 +3681,7 @@ class DevelopmentRunTests(unittest.TestCase):
             assessment_packet, attempt, reports[0], None))
         return owner
 
-    def generated_review_fixture(self, *, incremental=True, staged=False, coverage_gap=False,
+    def generated_review_fixture(self, *, incremental=True, staged=False, coverage_gap=False, contaminated=False,
                                  amend_assessment=False):
         self.plan["limits"]["review_dispatches"] = 40
         root, owner, _ = self.review_handoff_fixture()
@@ -3629,6 +3699,9 @@ class DevelopmentRunTests(unittest.TestCase):
                                 {"type": "start_review", "actor": "fixture-owner", "reason": json.dumps(phase)})
         data["ledger"] = ledger["ledger"]
         handoff = json.loads(Path(data["handoff"]).read_bytes())
+        if contaminated:
+            handoff["attempts"][0]["result"]["coverage"].update(
+                isolation="contaminated", context_conflicts=["Adopted a sibling category's standards"])
         requests, results = [], {}
         for attempt in handoff["attempts"]:
             packet = attempt["packet"]
@@ -3655,6 +3728,10 @@ class DevelopmentRunTests(unittest.TestCase):
                     results[path].update(coverage="incomplete", coverage_gaps=[{
                         "id": "producer-trace", "description": "Trace the missing producer contract.",
                         "files": attempt["packet"]["scope_files"][:1]}])
+                if contaminated and index == 0:
+                    results[path].update(coverage="incomplete", contamination_confirmed={
+                        "sources": ["Original worker context conflict"],
+                        "evidence": ["The report adopted a sibling standard, not just ambient instructions"]})
                 packet = assignments.assessment_packet(
                     phase, "report-adjudicator", f"assessment-{index}", path,
                     [attempt["packet"]["result_file"]], attempt=attempt)
@@ -3672,8 +3749,9 @@ class DevelopmentRunTests(unittest.TestCase):
                     packet, attempt = bindings[request["result_file"]]
                     adjudication["reports"].append(
                         review_progress.bind_assessment(packet, attempt, report, None))
-            if coverage_gap:
-                owner = self.recover_generated_gap(owner, phase, handoff, adjudication, scratch)
+            if coverage_gap or contaminated:
+                owner = self.recover_generated_gap(
+                    owner, phase, handoff, adjudication, scratch, contaminated=contaminated)
                 Path(data["handoff"]).write_bytes(manifest.encode(handoff))
             if amend_assessment:
                 adjudication["reports"][0]["evidence"].append("Owner-amended clean assessment")
@@ -3721,6 +3799,39 @@ class DevelopmentRunTests(unittest.TestCase):
             "evidence": ["Collected all discovery, independent assessment and merge jobs"],
             "data": data,
         }}
+
+    @pytest.mark.stable_storage
+    def test_generated_contaminated_category_replacement_preserves_spending_and_originals(self):
+        owner, data, phase, adjudication = self.generated_review_fixture(contaminated=True)
+        state = development.load(self.store)
+        assignment = development.request(state, development.feature(Path(state["root"])))
+        handoff = json.loads(Path(data["handoff"]).read_bytes())
+        original, replacement = handoff["attempts"][0], handoff["attempts"][-1]
+        self.assertEqual(original["result"]["outcome"], "complete")
+        self.assertEqual(original["result"]["coverage"]["isolation"], "contaminated")
+        self.assertEqual(replacement["round"], original["round"] + 1)
+        jobs = [job for batch in state["handoffs"].values() for job in batch["spec"]["jobs"]]
+        scratch = [job["scratch_directory"] for job in jobs]
+        self.assertEqual(len(scratch), len(set(scratch)))
+        self.assertTrue(all(Path(path).is_dir() and path in job["prompt"] for path, job in zip(scratch, jobs)))
+        self.assertEqual(len([job for job in jobs if job["role"] == "reviewer"]), len(phase["required"]) + 1)
+        self.assertEqual(state["active"]["review_dispatch"]["calls"], 2 * len(phase["required"]) + 9)
+        request = {"role": "reviewer", "prompt": "", "result_file": replacement["packet"]["result_file"],
+                   "packet": replacement["packet"]}
+        with self.assertRaisesRegex(ValueError, "never reopen a completed ledger"):
+            handoffs.jobs.check_replacements(state, assignment, [request])
+        disabled = {**assignment, "contaminated_category_recovery_enabled": False}
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            handoffs.jobs.check_replacements(state, disabled, [request])
+        missing = copy.deepcopy(adjudication)
+        missing["reports"] = [report for report in missing["reports"] if report["attempt"] != replacement["id"]]
+        self.assertFalse(assignments.check(phase, handoff, missing)["structurally_complete"])
+        self.submit_fixture(owner, 1, self.owner_completion(data))
+        self.handoff("collect", "--batch", owner["batch"])
+        saved = development.load(self.store)
+        self.assertEqual(saved["history"][-1]["review_dispatch"], state["active"]["review_dispatch"])
+        self.assertEqual(saved["prs"]["first"]["review"]["coverage"]["replacement_rounds_used"]
+                         [original["packet"]["review_type"]], 1)
 
     def test_only_merge_adjudicators_accept_incomplete_judgments(self):
         judgment = {"schema": 1, "input_identity": "fixture-input", "outcome": "incomplete",
@@ -3921,7 +4032,8 @@ class DevelopmentRunTests(unittest.TestCase):
         dependency["prs"]["dependent"] = {"base": original["base"]}
         dependency["active"].update(pr="dependent", role="prepare", task=None)
         assignment = development.request(dependency, settings)
-        dependency_job = handoffs.jobs.job(assignment, {"role": "prepare"}, self.store / "executor")
+        dependency_job = handoffs.jobs.job(assignment, {
+            "role": "prepare", "dispatch": 1, "result_file": assignment["result_file"]}, self.store / "executor")
         for job, key in ((ordinary_job, "progress"), (dependency_job, "dependencies")):
             payload = json.loads(job["prompt"].split("\nAssignment data: ", 1)[1])
             projected = payload[key] if key == "progress" else payload[key]["first"]
@@ -4065,6 +4177,8 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.assertEqual(binding, {"packet": str(packet_path), "role": "category-reviewer"})
                 packet = json.loads(packet_path.read_text())
                 self.assertEqual(packet, job["packet"])
+                self.assertIn(job["scratch_directory"], job["prompt"])
+                self.assertNotIn("scratch_directory", packet)
                 self.assertEqual(bool(packet.get("progress_file")), progress)
                 history = self.store / f"native-reviewer-{index}.jsonl"
                 history.write_text(json.dumps({"type": "user", "agentId": f"reviewer-{index}",

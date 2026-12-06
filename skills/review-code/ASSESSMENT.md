@@ -89,7 +89,7 @@ Return the compliance decision and evidence to the caller. The caller removes
 rejected attempts from the active map, without rewriting their original reports,
 only after representation errors have been repaired or explicitly diagnosed as
 unrecoverable. Missing or noncompliant work does not authorize replacement
-category reviews. Retain precise incomplete coverage. Adjudicator source inspection and another
+category reviews, except the bounded open-development replacement below. Retain precise incomplete coverage. Adjudicator source inspection and another
 category's findings cannot replace the missing independent assignment.
 An otherwise-complete original report may receive PACKETS.md's separately
 bound coverage supplement when enabled. For bounded, actionable missing source
@@ -101,6 +101,13 @@ category's rules in a fresh context and receives its own independent assessment.
 That assessment judges the named work and new candidates, not the original
 findings again. Neither assessment is rewritten to claim the original pass
 was complete; code records the bound resolution separately.
+In an open generated development review with contaminated-category recovery
+enabled, confirm actual adoption of conflicting standards with
+`contamination_confirmed: {sources: [references], evidence: [reasons]}` and
+`coverage: "incomplete"`. Ambient presence or reference reads alone do not qualify.
+Settle the original candidates independently. A fresh replacement covers the
+entire frozen category and needs a separate assessment of all its candidates
+and coverage. Keep both original and replacement provenance in the merge.
 Where partial consolidation is enabled, assess each original candidate despite
 a coverage gap. Mark coverage incomplete and settle each candidate as valid,
 invalid or uncertain on its own evidence; use pending only for unfinished

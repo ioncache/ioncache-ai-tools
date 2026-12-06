@@ -162,6 +162,10 @@ supported by named source gaps. Reserve at most one same-category supplement
 per original report, plus independent assessment, within existing dispatch
 capacity. Preserve the original reports and judgments. Wait for this work, not
 another discovery roster. A supplement cannot trigger another supplement.
+An open generated development assignment may instead use PACKETS.md's explicit
+adjudicator-confirmed contaminated-category replacement. This is one full
+affected-category job with a counted replacement round, not a supplement or a
+new roster. The standalone dispatcher does not automatically apply this exception.
 With partial consolidation enabled, remaining assessed gaps do not prevent
 merging settled findings. Deliver that incomplete report; do not launch a
 validator merely to confirm the same gap, restart discovery, claim acceptance
@@ -645,6 +649,8 @@ All-initial failure is systemic: stop reviewer dispatch, retain diagnostics,
 collect terminal outcomes and report the systemic cause. Never rerun all
 categories, reset the roster under a new phase name, or retry partial/completed
 work, contamination, missing reads, malformed reports or disagreements.
+The bounded open-development contamination exception in PACKETS.md is separate
+from this standalone startup-retry policy and cannot reopen completed coverage.
 Format-only repairs preserve original evidence and do not create attempts.
 Bounded coverage supplements are distinct from startup retries: they add only
 named missing source work and independent assessment, retaining the completed

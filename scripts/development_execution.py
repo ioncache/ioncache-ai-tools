@@ -125,6 +125,7 @@ def worker_prompt(spec, job, number):
     return (
         descriptor + "Before any assigned work, run this argv with separately quoted arguments:\n"
         f"Start arguments: {json.dumps(commands['Start'])}\n"
+        "Use the start receipt's PRIVATE SCRATCH instructions when present; its exact path owns this attempt.\n"
         "If start reports a restart, follow its instruction: reconcile the earlier attempt's effects, "
         "never repeat them. If start fails, do not repeat work or effects. Inspect the existing report "
         "and return the limitation.\nRecord requested and observed model identity with this argv:\n"
