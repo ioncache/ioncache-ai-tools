@@ -53,6 +53,8 @@ def report_sources(state, pr):
 def candidate_values(value):
     if not isinstance(value, dict):
         return []
+    if "events" in value:
+        return reporting.records(review.replay(value, review.check_snapshot_transition))
     values = value.get("candidates", value.get("findings", []))
     if isinstance(values, dict):
         return [{**item, "key": item.get("key", key)} if isinstance(item, dict) else item
@@ -79,10 +81,15 @@ def archive_sources(state, pr, directory):
             if entry.get("submitted_sha256") and entry["sha256"] != entry["submitted_sha256"]:
                 entry.update(validation="unvalidated", limitation="Submitted archive no longer matches its receipt")
             try:
-                entry["candidates"] = candidate_keys(json.loads(content))
+                value = json.loads(content)
             except (ValueError, RecursionError):
                 entry["candidates"] = []
                 entry["limitation"] = "Not parseable as JSON; retained bytes are evidence only"
+            else:
+                try:
+                    entry["candidates"] = candidate_keys(value)
+                except (ValueError, KeyError, TypeError, RecursionError) as error:
+                    entry.update(candidates=[], limitation=f"Invalid retained review ledger: {error}")
         except (OSError, ValueError) as error:
             entry.update(path=None, sha256=None, candidates=[], limitation=str(error))
         inventory.append(entry)
@@ -94,9 +101,9 @@ def retained_candidates(source):
         return {}
     try:
         value = json.loads(jobs.read_bytes(Path(source["path"])))
-    except (ValueError, RecursionError):
+        return dict(zip(candidate_keys(value), candidate_values(value)))
+    except (ValueError, KeyError, TypeError, RecursionError):
         return {}
-    return dict(zip(candidate_keys(value), candidate_values(value)))
 
 
 def finding_updates(state):
@@ -117,7 +124,7 @@ def finding_updates(state):
         original_key = candidate.get("key") or candidate.get("id")
         key = str(original_key) if original_key and decision["candidate"] == identifier else (
             f"controlled-finish:{source['sha256'] or source['id']}:{decision['candidate']}")
-        record = grouped.setdefault(key, {**candidate, **prior.get(key, {}), "key": key,
+        record = grouped.setdefault(key, {"candidate": candidate, "prior": prior.get(key), "key": key,
                                           "snapshot": snapshot, "controlled_finish_decisions": []})
         result = fixes.get((decision["source"], decision["candidate"]))
         record["controlled_finish_decisions"].append({
@@ -137,11 +144,17 @@ def project_finding(item):
             disposition = "fixed"
         outcomes.add((validation, disposition))
     validation, disposition = next(iter(outcomes)) if len(outcomes) == 1 else ("uncertain", "open")
-    return {**item, "validation": validation, "disposition": disposition,
-            "reason": "\n".join(decision["reason"] for decision in decisions),
-            "evidence": list(dict.fromkeys([
-                *reporting.text_list(item.get("evidence")),
-                *(evidence for decision in decisions for evidence in decision["evidence"])]))}
+    prior = item["prior"] or {}
+    incoming = {**item["candidate"], "key": item["key"], "snapshot": item["snapshot"],
+                "controlled_finish_decisions": decisions, "validation": validation, "disposition": disposition,
+                "reason": "\n".join(decision["reason"] for decision in decisions),
+                "evidence": list(dict.fromkeys([
+                    *reporting.text_list(prior.get("evidence")),
+                    *reporting.text_list(item["candidate"].get("evidence")),
+                    *(evidence for decision in decisions for evidence in decision["evidence"])]))}
+    if len(outcomes) != 1:
+        incoming.update(material=None, duplicate_of=None, sensitive=None, public=None)
+    return reporting.merge([prior] if prior else [], [incoming])[0]
 
 
 def retain_findings(state):
@@ -258,8 +271,9 @@ def adjudication(state, data):
         plan.text(item["evidence"])
         plan.require(isinstance(item["limitation"], str), "Source limitation must be text")
         original = next(source for source in inventory if source["id"] == item["source"])
-        plan.require(original["path"] is not None or bool(item["limitation"].strip()),
-                     "Unavailable evidence needs an explicit limitation, not a clean result")
+        plan.require((original["path"] is not None and not original.get("limitation")) or
+                     bool(item["limitation"].strip()),
+                     "Unavailable or invalid evidence needs an explicit limitation, not a clean result")
     decisions = data.get("decisions")
     plan.require(isinstance(decisions, list), "Partial adjudication needs explicit decisions, even when empty")
     required = {(item["id"], key) for item in inventory for key in item["candidates"]}
