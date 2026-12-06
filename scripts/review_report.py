@@ -23,21 +23,17 @@ def enabled(runtime):
         runtime.config, runtime.plan["request"]["review_options"]["configuration"]))
 
 
-def execution_selection(runtime, *, final=False):
+def execution_selection(runtime):
     configuration = runtime.private / "runner/configuration.json"
     entry = runtime.private.parent / "entry.json"
     if configuration.exists():
         saved = review_setup.read(configuration)
-        records.verify_identity(saved)
-        profile = dict(saved["profile"])
-        profile.setdefault("subagent_model", None)
+        profile = review_process.model_configuration(saved, configuration.parent)["profile"]
         mode = "native-cli"
     elif entry.exists():
         saved = review_setup.read(entry)
         records.verify_identity(saved)
         profile = {"host": saved["host"]}
-        if final:
-            profile["subagent_model"] = None
         mode = "direct"
     else:
         return None
@@ -153,7 +149,7 @@ def build_document(runtime):
     return records.seal({
         "schema": 1, "run": state["run"], "outcome": evidence["outcome"],
         "request": runtime.plan["request"], "selection": runtime.manifest["selection"],
-        "execution": execution_selection(runtime, final=True),
+        "execution": execution_selection(runtime),
         "input_definition": definition,
         "required_categories": runtime.plan["required"],
         "deferred_categories": runtime.manifest["deferred_categories"],

@@ -109,6 +109,9 @@ For Claude runner workers, a null role model uses `CLAUDE_CODE_SUBAGENT_MODEL`
 when nonempty. This applies to lead, reviewer and validator workers. The runner
 captures that setting in its native configuration and passes it through
 `--model`; it does not turn the role's null choice into an explicit override.
+Resuming an older configuration without that setting retains one captured value
+alongside the original configuration. New launches reuse that value and preserve
+its presence or absence in the worker environment; existing job records stay unchanged.
 An explicit role model takes precedence. With the variable unset or empty,
 Claude chooses its native session default. Provider model names and aliases
 are passed unchanged; Claude handles unsupported values through its native
@@ -116,7 +119,9 @@ launch behavior. See https://code.claude.com/docs/en/sub-agents#choose-a-model
 and https://code.claude.com/docs/en/model-config#setting-your-model.
 
 Generated startup and final reports disclose the execution route and known launch
-model. Final reports name each worker's observed model even without
+model when retained evidence establishes it. Direct startup reports leave
+unspecified launch models unknown rather than reading the reporting process's
+environment. Final reports name each worker's observed model even without
 `--run-details`. Unknown native model identities stay unknown, not inferred
 from an alias or the main session. Direct dispatch still omits unspecified
 model arguments and uses native subagent settings.

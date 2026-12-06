@@ -163,9 +163,10 @@ def test_claude_native_launch_uses_configured_model_and_retains_actual_model(
     executable = runtime.private / "claude"
     executable.write_text(
         "#!" + sys.executable + "\n"
-        "import json, sys\n"
+        "import json, os, sys\n"
         "if '--version' in sys.argv:\n"
         "    print('fixture-cli'); sys.exit(0)\n"
+        f"assert os.environ.get('CLAUDE_CODE_SUBAGENT_MODEL') == {configured!r}\n"
         "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
         "selected = sys.argv[sys.argv.index('--model') + 1] if '--model' in sys.argv else 'opus'\n"
         "print(json.dumps({'type':'assistant','session_id':session,\n"
@@ -178,6 +179,7 @@ def test_claude_native_launch_uses_configured_model_and_retains_actual_model(
     else:
         monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
     job = review_process.prepare(directory, action, runtime, review_process.profile("claude"))
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "changed-before-native-launch")
     review_process.supervise(directory)
     receipt = review_setup.read(directory / "receipt.json")
     assert receipt["status"] == "completed"

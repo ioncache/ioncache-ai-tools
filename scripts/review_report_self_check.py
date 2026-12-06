@@ -97,12 +97,14 @@ def test_startup_discloses_route_and_configured_subagent_model(source, monkeypat
     else:
         review_setup.save(runtime.private.parent / "entry.json",
                           review_assignments.seal({"host": "claude"}))
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "unverified-reporting-default")
     text = review_report.startup(runtime)
     assert f"Execution route: {mode} (claude)." in text
     for role in ("lead", "reviewer", "validator"):
-        assert f"{role}: launch model {configured or 'unknown'} (" in text
-    assert ("CLAUDE_CODE_SUBAGENT_MODEL" in text) is bool(configured)
+        assert f"{role}: launch model {(configured if mode == 'native-cli' else None) or 'unknown'} (" in text
+    assert ("CLAUDE_CODE_SUBAGENT_MODEL" in text) is bool(configured and mode == "native-cli")
     assert "changed-after-configuration" not in text
+    assert "unverified-reporting-default" not in text
 
 
 def test_report_names_observed_models_without_run_details_and_keeps_frozen_selection(source, monkeypatch):

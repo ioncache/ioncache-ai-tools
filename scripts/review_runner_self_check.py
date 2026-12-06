@@ -32,6 +32,47 @@ def native(monkeypatch):
     return profile
 
 
+@pytest.mark.parametrize("configured", [None, "sonnet"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_legacy_model_configuration_is_pinned_across_launches_and_resume(
+        source, native, monkeypatch, configured, existing):
+    review = Fixture(source)
+    runner = review_runner.Runner(review.path)
+    runner.directory.mkdir()
+    legacy = review_assignments.seal({
+        "schema": 1, "plan": runner.runtime.plan["identity"], "profile": native, "concurrency": None})
+    review_setup.save(runner.config_path, legacy)
+    original = runner.config_path.read_bytes()
+    if configured is None:
+        monkeypatch.delenv("CLAUDE_CODE_SUBAGENT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
+    first_action, second_action = review.manifest["launches"]
+    first = legacy if existing else runner.configuration()
+    first_job = review_process.prepare(runner.job_directory(first_action["assignment"]), first_action,
+                                       runner.runtime, first["profile"])
+    first_bytes = (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes()
+    pinned = runner.configuration()
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "changed-after-first-launch")
+    resumed = review_runner.Runner(review.path)
+    second = resumed.configuration()
+    second_job = review_process.prepare(resumed.job_directory(second_action["assignment"]), second_action,
+                                        resumed.runtime, second["profile"])
+    assert first_job["model_resolution"]["model"] == (None if existing else configured)
+    assert second_job["model_resolution"]["model"] == configured
+    assert second == pinned
+    assert review_report.execution_selection(resumed.runtime)["roles"]["reviewer"]["model"] == configured
+    assert runner.config_path.read_bytes() == original
+    assert (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes() == first_bytes
+    resumed.launch(first_action, second)
+    assert (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes() == first_bytes
+    execution, processes, sources = review_compare.execution(resumed.runtime.state)
+    assert execution["profile"]["subagent_model"] == configured
+    assert len(processes) == 2
+    assert any(item["path"] == str(runner.directory / "model-defaults.json") for item in sources)
+    assert resumed.configuration() == second
+
+
 def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False, model="fixture-model",
                    coverage_gap=False, partial=False):
     launches = []

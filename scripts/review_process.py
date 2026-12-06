@@ -66,11 +66,34 @@ def profile(host, allow=(), plugin_dir=None):
     return value
 
 
+def model_configuration(configuration, directory, *, capture=False):
+    records.verify_identity(configuration)
+    native = configuration["profile"]
+    if native["host"] != "claude" or "subagent_model" in native:
+        return configuration
+    path = storage.safe_path(directory, "model-defaults.json")
+    if capture and not path.exists():
+        review_setup.retain(path, records.seal({
+            "configuration": configuration["identity"],
+            "subagent_model": os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") or None,
+        }))
+    if not path.exists():
+        return configuration
+    saved = review_setup.read(path)
+    records.verify_identity(saved)
+    records.require(saved["configuration"] == configuration["identity"],
+                    "Retained model default belongs to another runner configuration")
+    return records.seal({
+        **{key: value for key, value in configuration.items() if key != "identity"},
+        "profile": {**native, "subagent_model": saved["subagent_model"]},
+    })
+
+
 def model_resolution(native_profile, choice):
     if choice["model"]:
         return {"model": choice["model"], "source": "explicit role selection"}
     if native_profile["host"] == "claude":
-        configured = native_profile.get("subagent_model", os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL"))
+        configured = native_profile.get("subagent_model")
         if configured:
             return {"model": configured, "source": "CLAUDE_CODE_SUBAGENT_MODEL"}
     return {"model": None, "source": "native default; resolved name unavailable before execution"}
@@ -342,6 +365,12 @@ def supervise(directory):
             with os.fdopen(review_run.regular_fd(files["stdout"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as out, \
                     os.fdopen(review_run.regular_fd(files["stderr"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as err:
                 environment = os.environ.copy()
+                if job["profile"]["host"] == "claude" and "subagent_model" in job["profile"]:
+                    configured = job["profile"]["subagent_model"]
+                    if configured:
+                        environment["CLAUDE_CODE_SUBAGENT_MODEL"] = configured
+                    else:
+                        environment.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
                 environment.pop(review_source.JOB_ENV, None)
                 if job["profile"].get("plugin_source"):
                     environment[review_source.JOB_ENV] = str(files["job"])
