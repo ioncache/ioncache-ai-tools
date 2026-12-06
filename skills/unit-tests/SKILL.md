@@ -8,7 +8,9 @@ description: Use when writing or explicitly reviewing unit tests in the target p
 Apply [../review-code/categories/unit-tests.md](../review-code/categories/unit-tests.md).
 Keep this purpose bounded; do not load other categories or generic composers.
 
-After any authorized test file change, run the modified test file and fix
-failures until it passes within the task's limits. Do not consider test changes
-complete while tests fail. This writing requirement grants no edits or execution
-outside a read-only review's permissions.
+After any authorized test file change, run the modified test file and resolve
+failures against the intended contract. Do not loosen, delete, or rewrite an
+assertion to make incorrect behavior pass. If the expected behavior genuinely
+changed, explain why before updating the assertion. Do not consider test
+changes complete while tests fail. This writing requirement grants no edits
+or execution outside a read-only review's permissions.
