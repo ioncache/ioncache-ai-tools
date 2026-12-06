@@ -468,6 +468,25 @@ def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_calle
     assert not any(set(argv) & {"checkout", "switch", "worktree"} for argv in commands)
 
 
+def test_partial_publication_run_keeps_posting_context_during_native_collection(
+        source, native, monkeypatch, capsys):
+    fixture = Fixture(source, ["--post-comments"])
+    commit = review_publication.comments.git(source, "rev-parse", "HEAD").strip()
+    facts = {"eligible": True, "base": commit, "head": commit, "reviewed_commit": commit,
+             "merge_base": commit, "prior_threads": [], "visibility": "PUBLIC",
+             "repository": "fixture/repo", "number": 1, "url": "https://github.com/fixture/repo/pull/1"}
+    monkeypatch.setattr(review_publication, "context", lambda *args: facts)
+    launches = install_launch(monkeypatch, fixture, partial=True)
+    assert review_runner.main(["run", fixture.path, "--host", "claude"]) == 1
+    text = capsys.readouterr().out
+    state = review_run.load(fixture.manifest["run_log"])
+    assert "Frozen posting context changed" not in text
+    assert state["verification"]["data"]["assembly_file"]
+    assert state["closed"]["outcome"] == "incomplete"
+    assert any(name.startswith("merge-adjudicator") for name in launches)
+    assert not any(name.startswith("publication-inspection") for name in launches)
+
+
 @pytest.mark.parametrize("uncertain_launch", [False, True])
 def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
         source, native, monkeypatch, capsys, uncertain_launch):

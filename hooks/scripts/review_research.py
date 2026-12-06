@@ -264,6 +264,8 @@ def _pre(operation, state):
     now = time.time()
     lease = state.get('lease')
     if lease and lease['expires_at'] > now:
+        if lease['owner'] == _digest(identity):
+            return None
         return _pending(request, lease, operation['directory'] / f'{operation["key"]}.{lease["token"]}.source.json')
     reader = _digest({key: value for key, value in identity.items() if key != 'call'})
     reference = state.get('source')

@@ -137,7 +137,7 @@ class Runner:
         }
         if (self.directory / "publication.json").exists():
             return review_run.record(self.runtime.log, event)
-        return review_dispatch.operate(self.runtime.manifest_path, event)
+        return review_dispatch.operate(self.runtime.manifest_path, event, posting=getattr(self, "posting", None))
 
     def collect(self, directory):
         files = review_process.paths(directory)
@@ -382,7 +382,7 @@ class Runner:
             return self.output()
         result = None
         previous_log = None
-        facts = review_publication.context(self.runtime, self.directory)
+        facts = self.posting = review_publication.context(self.runtime, self.directory)
         while True:
             if (self.directory / "publication.json").exists():
                 if self.publication(None, configuration, facts):

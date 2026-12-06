@@ -152,6 +152,23 @@ class ReviewResearchTests(unittest.TestCase):
         self.assertIsNone(invoke('claude', 'PreToolUse', original))
         self.assertEqual(len(self.states()), len(variants) + 2)
 
+    def test_duplicate_pre_hooks_do_not_block_their_own_native_fetch(self):
+        for harness in ('claude', 'codex', 'copilot'):
+            with self.subTest(harness=harness):
+                owner = native(harness)
+                self.assertIsNone(invoke(harness, 'PreToolUse', owner))
+                before = {path: path.read_bytes() for path in self.states()}
+                self.assertIsNone(invoke(harness, 'PreToolUse', owner))
+                self.assertEqual({path: path.read_bytes() for path in self.states()}, before)
+                competitor = native(harness, call='other-call')
+                self.assertIn('already in flight', reason(invoke(harness, 'PreToolUse', competitor)))
+                self.assertIsNone(self.complete(harness, owner))
+                self.assertIsNone(self.complete(harness, owner))
+                hit = invoke(harness, 'PreToolUse', competitor)
+                self.assertIn('The default is false.', reason(hit))
+                self.assertIsNone(invoke(harness, 'PreToolUse', native(harness, call='refresh')))
+        self.assertEqual(len(self.records()), 3)
+
     def test_expired_owner_cannot_replace_recovery_source(self):
         with mock.patch.object(review_research.time, 'time', return_value=1000):
             old = native('copilot')
