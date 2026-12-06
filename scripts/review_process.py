@@ -55,6 +55,8 @@ def profile(host, allow=(), plugin_dir=None):
                     "Native tool approval rules must be nonempty strings")
     value = {"host": host, "executable": str(Path(executable).absolute()),
              "version": version.stdout.strip(), "allow_tools": list(allow)}
+    if host == "claude":
+        value["subagent_model"] = os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL") or None
     if plugin_dir is not None:
         records.require(host == "copilot", "Loaded-source receipts currently support only Copilot")
         source = review_source.describe(plugin_dir)
@@ -62,6 +64,16 @@ def profile(host, allow=(), plugin_dir=None):
                         "Run the helper from the same plugin source that native workers will load")
         value["plugin_source"] = source
     return value
+
+
+def model_resolution(native_profile, choice):
+    if choice["model"]:
+        return {"model": choice["model"], "source": "explicit role selection"}
+    if native_profile["host"] == "claude":
+        configured = native_profile.get("subagent_model", os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL"))
+        if configured:
+            return {"model": configured, "source": "CLAUDE_CODE_SUBAGENT_MODEL"}
+    return {"model": None, "source": "native default; resolved name unavailable before execution"}
 
 
 def command(job):
@@ -109,8 +121,9 @@ def command(job):
         if choice["effort"]:
             args += ["-c", "model_reasoning_effort=" + json.dumps(choice["effort"])]
         args += [job["prompt"]]
-    if choice["model"]:
-        args += ["--model", choice["model"]]
+    resolved = job.get("model_resolution") or model_resolution(job["profile"], choice)
+    if resolved["model"]:
+        args += ["--model", resolved["model"]]
     if job["profile"].get("plugin_source"):
         args += ["--plugin-dir", job["profile"]["plugin_source"]["root"]]
     if job.get("plugin_root") and host in ("copilot", "claude"):
@@ -403,6 +416,7 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
                         job["profile"] == native_profile, "Native assignment changed; retain the original job")
         return job
     role = launch.get("selection_role", "reviewer" if launch["role"] == "category-reviewer" else "lead")
+    choice = runtime.manifest["selection"]["roles"][role]
     helpers = helpers or {name: str(Path(__file__).with_name(name + ".py").resolve())
                           for name in ("review_work", "review_assignments")}
     prompt = launch["prompt"] + "\nNative execution aliases (same helpers and arguments): " + json.dumps(helpers)
@@ -442,7 +456,8 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},
         "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
         "session": str(uuid4()), "profile": native_profile, "root": runtime.plan["request"]["root"],
-        "private": str(runtime.private), "selection": runtime.manifest["selection"]["roles"][role],
+        "private": str(runtime.private), "selection": choice,
+        "model_resolution": model_resolution(native_profile, choice),
         "plugin_root": str(Path(__file__).resolve().parents[1]),
         "directory": str(directory), **permissions, **correction,
     })

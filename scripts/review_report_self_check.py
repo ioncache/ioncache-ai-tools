@@ -80,6 +80,57 @@ def test_startup_table_escapes_cell_boundaries_without_shortening_identifiers(so
     assert f"| Snapshot | {runtime.plan['request']['snapshot']} |" in value
 
 
+@pytest.mark.parametrize("configured", [None, "sonnet"])
+@pytest.mark.parametrize("mode", ["native-cli", "direct"])
+def test_startup_discloses_route_and_configured_subagent_model(source, monkeypatch, configured, mode):
+    runtime = review_dispatch.Dispatch(Fixture(source).path)
+    if configured is None:
+        monkeypatch.delenv("CLAUDE_CODE_SUBAGENT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
+    if mode == "native-cli":
+        path = runtime.private / "runner/configuration.json"
+        path.parent.mkdir()
+        review_setup.save(path, review_assignments.seal({"profile": {
+            "host": "claude", "subagent_model": configured}}))
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "changed-after-configuration")
+    else:
+        review_setup.save(runtime.private.parent / "entry.json",
+                          review_assignments.seal({"host": "claude"}))
+    text = review_report.startup(runtime)
+    assert f"Execution route: {mode} (claude)." in text
+    for role in ("lead", "reviewer", "validator"):
+        assert f"{role}: launch model {configured or 'unknown'} (" in text
+    assert ("CLAUDE_CODE_SUBAGENT_MODEL" in text) is bool(configured)
+    assert "changed-after-configuration" not in text
+
+
+def test_report_names_observed_models_without_run_details_and_keeps_frozen_selection(source, monkeypatch):
+    original = Fixture.call
+
+    def native_model(self, kind, assignment, **data):
+        if kind == "terminal":
+            data["model"] = {"name": "fixture-actual-sonnet", "source": data["evidence_file"]}
+        return original(self, kind, assignment, **data)
+
+    monkeypatch.setattr(Fixture, "call", native_model)
+    review = finalized(source)
+    runner = review_runner.Runner(review.path)
+    runner.directory.mkdir()
+    review_setup.save(runner.config_path, review_assignments.seal({"profile": {
+        "host": "claude", "subagent_model": "sonnet"}}))
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "different-current-default")
+    value = review_report.build_document(runner.runtime)
+    text = review_report.render(value)
+    assert "Execution route: native-cli (claude)." in text
+    assert "launch model sonnet (CLAUDE_CODE_SUBAGENT_MODEL)" in text
+    assert "different-current-default" not in text
+    assert "### Agents" not in text
+    for agent in value["timing"]["agents"]:
+        assert f"Agent {agent['id']} ({agent['role']}): observed model fixture-actual-sonnet." in text
+    assert all(choice["model"] is None for choice in value["selection"]["roles"].values())
+
+
 def test_changed_final_artifact_cannot_be_rendered_as_verified(source):
     review = finalized(source)
     state = review_run.load(review.manifest["run_log"])

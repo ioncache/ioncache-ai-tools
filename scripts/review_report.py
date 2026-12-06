@@ -12,6 +12,7 @@ import review_assignments as records
 import review_dispatch
 import review_inputs
 import review_ledger as storage
+import review_process
 import review_run
 import review_setup
 import review_timing
@@ -20,6 +21,39 @@ import review_timing
 def enabled(runtime):
     return all(config.get("canonical_output_enabled", False) for config in (
         runtime.config, runtime.plan["request"]["review_options"]["configuration"]))
+
+
+def execution_selection(runtime, *, final=False):
+    configuration = runtime.private / "runner/configuration.json"
+    entry = runtime.private.parent / "entry.json"
+    if configuration.exists():
+        saved = review_setup.read(configuration)
+        records.verify_identity(saved)
+        profile = dict(saved["profile"])
+        profile.setdefault("subagent_model", None)
+        mode = "native-cli"
+    elif entry.exists():
+        saved = review_setup.read(entry)
+        records.verify_identity(saved)
+        profile = {"host": saved["host"]}
+        if final:
+            profile["subagent_model"] = None
+        mode = "direct"
+    else:
+        return None
+    return {"mode": mode, "host": profile["host"],
+            "roles": {role: review_process.model_resolution(profile, choice)
+                      for role, choice in runtime.manifest["selection"]["roles"].items()}}
+
+
+def selection_disclosure(selection, execution):
+    lines = [selection["disclosure"]]
+    if execution is not None:
+        lines.append(f"Execution route: {execution['mode']} ({execution['host']}).")
+        for role, resolved in sorted(execution["roles"].items()):
+            lines.append(f"{role}: launch model {resolved['model'] or 'unknown'} ({resolved['source']}).")
+        lines.append("Launch choices are not observed model identities.")
+    return "\n".join(lines)
 
 
 def startup(runtime):
@@ -43,7 +77,7 @@ def startup(runtime):
         lines.append(f"| {label} | {cell} |")
     return "\n".join([
         *lines, "", "**Selection**", "",
-        runtime.manifest["selection"]["disclosure"],
+        selection_disclosure(runtime.manifest["selection"], execution_selection(runtime)),
         "", "**Manifest**", "", str(runtime.manifest_path),
     ]) + "\n"
 
@@ -119,6 +153,7 @@ def build_document(runtime):
     return records.seal({
         "schema": 1, "run": state["run"], "outcome": evidence["outcome"],
         "request": runtime.plan["request"], "selection": runtime.manifest["selection"],
+        "execution": execution_selection(runtime, final=True),
         "input_definition": definition,
         "required_categories": runtime.plan["required"],
         "deferred_categories": runtime.manifest["deferred_categories"],
@@ -155,12 +190,16 @@ def render(value):
         records.require(value["outcome"] != "complete", "Complete review lacks an assembled handback")
         lines.append("No consolidated findings are available. Retained work is incomplete, not a clean review.")
     lines += ["", "## Execution and limitations", "",
-              "Selection: " + value["selection"]["disclosure"],
+              "Selection: " + selection_disclosure(value["selection"], value.get("execution")),
               f"Checks: {options.get('effective_checks', options.get('checks', 'unavailable'))}"]
     for role, selection in sorted(value["selection"]["roles"].items()):
         lines.append(f"{role}: requested model {selection['model'] or 'configured default'}; "
                      f"requested effort {selection['effort'] or 'configured default'}.")
     lines.append("Requested settings are not observed execution identities.")
+    for agent in value["timing"]["agents"]:
+        model = agent["model"].get("name") if isinstance(agent["model"], dict) else None
+        lines.append(f"Agent {review_timing.plain(agent['id'])} ({review_timing.plain(agent['role'])}): "
+                     f"observed model {review_timing.plain(model)}.")
     lines.extend("- " + item for item in [*request["constraints"], *value["limitations"]])
     lines += ["", "## Publication", "", "Status: " + value["posting"]["outcome"],
               value["posting"]["source"], "", "## Runtime", "",

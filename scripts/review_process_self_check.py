@@ -124,6 +124,67 @@ def test_native_session_selection_is_not_substituted_for_observed_model(tmp_path
     assert value["usage"] == {"premiumRequests": 1}
 
 
+@pytest.mark.parametrize("configured", [None, "", "sonnet", "provider-model-id"])
+@pytest.mark.parametrize("explicit", [None, "opus"])
+@pytest.mark.parametrize("role", ["lead", "reviewer", "validator"])
+def test_claude_null_model_uses_subagent_setting_without_changing_requested_choice(
+        process_job, monkeypatch, configured, explicit, role):
+    runtime, action, directory = process_job
+    if configured is None:
+        monkeypatch.delenv("CLAUDE_CODE_SUBAGENT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
+    runtime.manifest["selection"]["roles"][role] = {"model": explicit, "effort": None}
+    action["selection_role"] = role
+    profile = review_process.profile("claude")
+    job = review_process.prepare(directory, action, runtime, profile)
+    args = review_process.command(job)
+    expected = explicit or configured or None
+    assert (args[args.index("--model") + 1] if "--model" in args else None) == expected
+    assert job["selection"] == {"model": explicit, "effort": None}
+    assert "--effort" not in args
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "changed-after-preparation")
+    assert review_process.command(job) == args
+
+
+@pytest.mark.parametrize("host", ["copilot", "codex"])
+def test_claude_subagent_setting_does_not_override_other_hosts(process_job, monkeypatch, host):
+    runtime, action, directory = process_job
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "sonnet")
+    job = review_process.prepare(directory, action, runtime, review_process.profile(host))
+    assert "--model" not in review_process.command(job)
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("configured", [None, "sonnet"])
+def test_claude_native_launch_uses_configured_model_and_retains_actual_model(
+        process_job, monkeypatch, configured):
+    runtime, action, directory = process_job
+    executable = runtime.private / "claude"
+    executable.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('fixture-cli'); sys.exit(0)\n"
+        "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "selected = sys.argv[sys.argv.index('--model') + 1] if '--model' in sys.argv else 'opus'\n"
+        "print(json.dumps({'type':'assistant','session_id':session,\n"
+        "                  'message':{'model':'fixture-' + selected}}))\n"
+        "print(json.dumps({'type':'result','session_id':session,'subtype':'success','is_error':False}))\n")
+    executable.chmod(0o700)
+    monkeypatch.setattr(review_process.shutil, "which", lambda host: str(executable))
+    if configured is None:
+        monkeypatch.delenv("CLAUDE_CODE_SUBAGENT_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
+    job = review_process.prepare(directory, action, runtime, review_process.profile("claude"))
+    review_process.supervise(directory)
+    receipt = review_setup.read(directory / "receipt.json")
+    assert receipt["status"] == "completed"
+    assert receipt["model"] == "fixture-" + (configured or "opus")
+    assert job["selection"]["model"] is None
+
+
 def test_explicit_plugin_source_is_passed_to_native_cli_and_drift_prevents_new_launches(process_job):
     runtime, action, directory = process_job
     root = Path(review_process.__file__).resolve().parents[1]
