@@ -19,7 +19,7 @@ The posting options are review-code only; the loop rejects them.
 | `--lead-effort LEVEL`, `--reviewer-effort LEVEL`, `--validator-effort LEVEL` | Omitted: host/model default. Explicit values must be supported by the native host and selected model. |
 | `--fallback configured\|fail` | Launch-failure recovery only. Omitted: `fail` for a role with an explicit model or effort, `configured` otherwise. `configured` authorizes one retry with that role's configured model and effort. It does not choose the initial model. |
 | `--strategy auto\|sweep-first\|specialists` | `auto`: deterministically use `specialists`. `sweep-first` runs correctness first without changing the remaining required single-purpose assignments. |
-| `--checks targeted\|source` | `targeted`: bounded claim-directed checks in isolated copies with suitable existing dependencies, never routine suites or automatic installs. `source`: no tests/probes. Neither grants external access or overrides narrower caller limits. |
+| `--checks source\|targeted` | Default `source`: source and documentation inspection, no tests/probes; generally faster and lower cost. Explicit `targeted`: bounded claim-directed checks in isolated copies with suitable existing dependencies, never routine suites or automatic installs. Neither grants external access or overrides narrower caller limits. |
 | `--run-details` | Off. Add per-agent durations, a timeline and recorded waits to the final report. The compact runtime summary is always shown; observations are retained in either display mode. |
 | `--post-comments` | Review-code only. Off by default. After the review, publish reportable findings as one `COMMENT` review on the reviewed PR under [POSTING.md](POSTING.md). |
 | `--post-sensitive none\|private\|all` | Review-code only, with posting. Applies to findings the adjudicator marks sensitive (exploitable weaknesses or personal-data exposure). Default `private`: post them on private or internal repositories; on public ones, post only those the change introduces and withhold pre-existing ones. `none` never posts them; `all` always does. |
@@ -55,6 +55,7 @@ Examples use placeholders, not recommendations or verified available models:
 /ioncache-ai-tools:review-code --help
 /ioncache-ai-tools:review-code this PR --model-selection configured
 /ioncache-ai-tools:review-code this PR --post-comments
+/ioncache-ai-tools:review-code this PR --checks targeted
 /ioncache-ai-tools:review-code this PR --lead-model LEAD_ID --reviewer-model REVIEW_ID
 /ioncache-ai-tools:review-code src --reviewer-model REVIEW_ID --reviewer-effort LEVEL --fallback configured
 $ioncache-ai-tools:review-code --help
@@ -146,11 +147,15 @@ setting. When it is false, requested posting is recorded as a limitation,
 `configuration.incremental_adjudication_enabled` reflects
 `review-incremental-adjudication` (default enabled). Disabling it retains one
 aggregate adjudicator after discovery, not weaker evidence or coverage.
-`review-targeted-checks` (default enabled) controls executable review checks.
+`review-targeted-checks` (default enabled) permits explicitly requested executable
+review checks; enabling it does not change the `source` default.
 When disabled, `effective_checks` is `source` even if `--checks targeted` was
 requested. These are not category switches. Freeze topology and effective
 checks for the phase; changed policy needs a new phase without refunded work.
 An expressly required but unavailable check remains a verification gap.
+Source mode does not reduce category coverage or waive source evidence. It avoids
+the extra execution and interpretation work of targeted probes; savings vary by
+review. Saved explicit check choices survive resume; missing choices use `source`.
 `configuration.timing_enabled` reflects the independent `review-timing`
 setting. It is not a category switch. Disabled or unavailable timing still
 produces an explicit unavailable total, never a review-completion gate.

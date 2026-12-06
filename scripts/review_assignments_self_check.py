@@ -2482,7 +2482,22 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "separate observed"):
             review_assembly.assemble(amended, updated)
 
+    def test_default_packets_disable_execution_and_preserve_explicit_check_choices(self):
+        for choice in (None, "targeted", "source"):
+            with self.subTest(checks=choice):
+                request = copy.deepcopy(self.request)
+                if choice is not None:
+                    request["review_options"]["checks"] = choice
+                plan = assignments.prepare(request)
+                self.assertTrue(all(packet["checks"] == (choice or "source")
+                                    for packet in plan["packets"].values()))
+                packet = assignments.assessment_packet(
+                    plan, "merge-adjudicator", "merge", str(self.scratch / "merge.json"),
+                    [str(self.scratch / "assessments.json")])
+                self.assertEqual(packet["checks"], choice or "source")
+
     def test_check_policy_opt_out_and_topology_remain_frozen(self):
+        self.request["review_options"]["effective_checks"] = "targeted"
         self.request["review_options"]["configuration"]["targeted_checks_enabled"] = False
         plan = assignments.prepare(self.request)
         self.assertTrue(all(packet["checks"] == "source" for packet in plan["packets"].values()))

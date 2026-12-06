@@ -225,7 +225,7 @@ remain after synchronization finishes.
 | `review-report-assembly` | Assemble incremental review reports from explicit judge decisions; disabling retains full-assessment merge output without changing review coverage |
 | `review-canonical-output` | Render complete standalone startup and final reports from frozen records and display retained final reports directly in Claude Code 2.1.334+; independent of live progress, disabling retains direct reporting without changing findings, timing collection or review coverage |
 | `review-partial-consolidation` | Consolidate settled findings despite assessed coverage gaps, retaining an incomplete, non-postable outcome; disabling requires complete assessed coverage before assembly |
-| `review-targeted-checks` | Permit bounded claim-directed checks in isolated copies; disabling it selects source-only review, not automatic dependency setup |
+| `review-targeted-checks` | Permit explicit `--checks targeted` for bounded claim-directed checks in isolated copies; reviews still default to `source`. Disabling it selects source-only review even when targeted checks are requested |
 | `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
 | `review-run-log` | Keep code-owned private lifecycle records and finalized timing evidence; disabling optional logging does not permit rediscovery or premature timing |
 | `review-setup` | Compose standalone source inventory, private storage, packet preparation and reservations in code; disabling it retains the direct helper protocols without adding a setup agent |

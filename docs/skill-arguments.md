@@ -14,6 +14,9 @@ Only skills whose tables list `--help` define that flag.
 
 ## review-code
 
+Usage, check modes, pipeline and current limitations:
+[review-code.md](review-code.md).
+
 Accepts a review target and the following flags. With no arguments, review the
 active PR; without a PR, review branch and local changes against the default
 branch's merge-base. An explicit target, snapshot, or comparison base takes
@@ -31,7 +34,7 @@ precedence.
 | `--validator-effort LEVEL` | CLI/model default | Set reasoning effort for independent validators. |
 | `--fallback MODE` | Per role: `fail` with an explicit model or effort, otherwise `configured` | `configured` permits one retry using that role's CLI defaults after a launch failure. `fail` does not permit that fallback. This flag does not select the initial model. |
 | `--strategy STRATEGY` | `auto`, which resolves to `specialists` | `specialists` runs independent review categories concurrently where supported. `sweep-first` starts correctness first, then runs the remaining categories. Neither reduces review coverage. |
-| `--checks MODE` | `targeted` | Use bounded claim-directed checks in isolated copies with existing dependencies. `source` disables tests/probes. Neither permits routine suites, automatic installs or unapproved external-system access. |
+| `--checks MODE` | `source` | Inspect source and documentation without tests/probes, generally faster and lower cost. Explicit `targeted` permits bounded claim-directed checks in isolated copies with existing dependencies. Neither permits routine suites, automatic installs or unapproved external-system access. |
 | `--run-details` | Off | Add per-agent durations, a timeline and recorded waits. Every review still shows the compact runtime summary; evidence is retained in both display modes. |
 | `--post-comments` | Off | After review, publish eligible findings as one `COMMENT` review on the PR, subject to the posting setting and permissions. |
 | `--post-sensitive POLICY` | `private` | With posting enabled, `none` withholds sensitive findings; `private` includes them on private/internal repositories but only PR-introduced ones on public repositories; `all` permits them under the posting policy on any repository. |
@@ -151,6 +154,7 @@ uses defaults plus your explicit choices.
 | `--max-loops N` | `3` | Set a positive maximum number of full review loops for a new run. |
 | `--max-fix-cycles N` | `3` | Set a positive maximum number of fix cycles within each full review loop. |
 | `--resume LEDGER` | Not set; start a new run | Continue from an absolute path to a saved private `REVIEW_LEDGER.json`. Cannot be combined with a target, `--max-loops`, or `--max-fix-cycles`. |
+| `--checks MODE` | `source` | Use source-only review, or explicitly choose `targeted` for bounded isolated review probes. Does not change validation required for fixes. Saved review choices survive resume. |
 | `--model-selection MODE` | `auto` | `auto` attempts suitable model selection for unspecified roles when enabled and permitted by the CLI. `configured` uses the CLI's configured defaults instead. |
 | `--lead-model MODEL` | Model-selection policy | Select the model for the review coordinator and separate adjudicator, not the main conversation. |
 | `--reviewer-model MODEL` | Model-selection policy | Select the default model for specialist reviewers, including the integration review. |

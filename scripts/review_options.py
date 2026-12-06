@@ -87,8 +87,9 @@ def parser_for(skill):
                         help="launch fallback (default: fail for explicit overrides, configured otherwise)")
     parser.add_argument("--strategy", choices=("auto", "sweep-first", "specialists"), default="auto",
                         action=Once, help="review order; auto uses isolated specialists, sweep-first changes order only")
-    parser.add_argument("--checks", choices=("targeted", "source"), default="targeted", action=Once,
-                        help="claim-directed isolated checks or source-only; never automatic installs or routine suites")
+    parser.add_argument("--checks", choices=("source", "targeted"), default="source", action=Once,
+                        help="source-only by default; targeted opts into claim-directed isolated checks, "
+                             "never automatic installs or routine suites")
     parser.add_argument("--run-details", action=OnceFlag,
                         help="show per-agent timings, timeline and recorded waits after the compact runtime summary")
     for role in ROLES:
@@ -160,7 +161,7 @@ def apply_values(options, values):
 def review_values(options):
     return {
         **{name: options[name] for name in ("model_selection", "fallback", "strategy")},
-        "checks": options.get("checks", "targeted"),
+        "checks": options.get("checks", "source"),
         "run_details": options.get("run_details", False),
         **{f"{role}_{setting}": options["roles"][role][setting]
            for role in ROLES for setting in ("model", "effort")},
