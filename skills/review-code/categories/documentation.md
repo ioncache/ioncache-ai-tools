@@ -46,12 +46,13 @@ prohibited.
 
 Use standard alternatives instead:
 
-- Replace "X, Y" or "X: Y" for what would have been "X, Y", depending on the
-  relationship
-- Replace "Step 1: Do thing" for what would have been "Step 1, Do thing"
-- Replace "Feature (completed in #N)" for what would have been
-  "Feature, completed in #N"
-- Replace table cells using "-" for N/A, not an em dash
+- Instead of joining X and Y with an em dash, write "X, Y" for a brief aside or
+  "X: Y" when Y explains X.
+- Instead of separating a step label from its instruction with an em dash,
+  write "Step 1: Do thing".
+- Instead of introducing a completion note with an em dash, put it in
+  parentheses: "Feature (completed in #N)".
+- In table cells, write "-" for N/A instead of an em dash.
 
 ## Sentence Style
 
