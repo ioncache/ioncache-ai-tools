@@ -4,6 +4,27 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.5 (2026-12-06)
+
+### New
+
+* evaluate review discovery and assessment offline ([#152](https://github.com/ioncache/ioncache-ai-tools/issues/152)) ([28c3316](https://github.com/ioncache/ioncache-ai-tools/commit/28c3316c3c8ed1abb8a500e77e8ab08a6dd914d3))
+* finish interrupted reviews and preserve replanned work ([#157](https://github.com/ioncache/ioncache-ai-tools/issues/157)) ([a9fe4af](https://github.com/ioncache/ioncache-ai-tools/commit/a9fe4af7f6d9ce0eaa1ba1b5b018e8115d45875a))
+* isolate worker scratch and recover contaminated review categories ([#155](https://github.com/ioncache/ioncache-ai-tools/issues/155)) ([e946124](https://github.com/ioncache/ioncache-ai-tools/commit/e9461244d153e14db58bd762a7debf29db47f88e))
+* plan small PRs upfront and use native GitHub stacks ([#156](https://github.com/ioncache/ioncache-ai-tools/issues/156)) ([20c10fe](https://github.com/ioncache/ioncache-ai-tools/commit/20c10febca3d9a11d2441879ffdcf7146205206a))
+* show meaningful development progress without monitor noise ([#154](https://github.com/ioncache/ioncache-ai-tools/issues/154)) ([d63952a](https://github.com/ioncache/ioncache-ai-tools/commit/d63952a0524eb775dd64fbbd583fcd595fc46e8a))
+
+### Updated
+
+* **development:** cover model-policy refresh and native publication ([#161](https://github.com/ioncache/ioncache-ai-tools/issues/161)) ([225b3bd](https://github.com/ioncache/ioncache-ai-tools/commit/225b3bd18a1abef81852e918571f1d5f85468057))
+* remove review research and evaluation tooling ([#162](https://github.com/ioncache/ioncache-ai-tools/issues/162)) ([ef1ae2b](https://github.com/ioncache/ioncache-ai-tools/commit/ef1ae2b7df785d2e75b82917b0c6c7f57e5b979a))
+
+### Fixed
+
+* **development:** keep controlled-finish evidence and outcomes consistent ([#160](https://github.com/ioncache/ioncache-ai-tools/issues/160)) ([4ee23f1](https://github.com/ioncache/ioncache-ai-tools/commit/4ee23f1ff9536c49365fae7b28fba4fd295cf6a2))
+* **development:** reconcile native findings with renewed assessments ([#163](https://github.com/ioncache/ioncache-ai-tools/issues/163)) ([0327273](https://github.com/ioncache/ioncache-ai-tools/commit/03272734848691a6b73d5b6d034f362bea5cc1c3))
+* honor configured defaults for development workers ([#159](https://github.com/ioncache/ioncache-ai-tools/issues/159)) ([2487aa3](https://github.com/ioncache/ioncache-ai-tools/commit/2487aa31b6f8b5628279bed729f304719e0b0309))
+
 ## 1.16.4 (2026-12-04)
 
 ### New
