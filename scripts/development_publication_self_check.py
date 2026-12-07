@@ -45,18 +45,21 @@ def owned(source, tmp_path, monkeypatch):
     state = {"id": "a" * 32, "store": str(store), "approval": "fixture approval", "root": str(source),
              "lifecycle": 2, "prs": {"first": progress}, "manifest": manifest, "active": assignment}
     settings = SimpleNamespace(catalog={publication.FEATURE, pr_description.FEATURE}, disabled=set())
-    server = SimpleNamespace(pull=None, creates=0, ready=0, lose_create=False, description=snapshot(), checks=[])
+    server = SimpleNamespace(pull=None, creates=0, ready=0, lose_create=False, description=snapshot(), checks=[],
+                             merge=None, merge_checks=[], required=[])
 
     def existing(commit, *, base="main"):
         return {"number": 3, "html_url": URL, "node_id": "native", "state": "open", "draft": True,
                 "head": {"ref": "owned", "sha": commit, "repo": {"full_name": REPO}},
-                "base": {"ref": base, "repo": {"full_name": REPO}}}
+                "base": {"ref": base, "sha": previous, "repo": {"full_name": REPO}}}
 
     def api(endpoint, *, data=None):
         if endpoint == f"repos/{REPO}":
             return {"default_branch": "main"}
         if endpoint == f"repos/{REPO}/pulls/3":
             return copy.deepcopy(server.pull)
+        if endpoint == f"repos/{REPO}/rules/branches/main?per_page=100&page=1":
+            return [{"type": "required_status_checks", "parameters": {"required_status_checks": server.required}}]
         if endpoint.startswith(f"repos/{REPO}/pulls?"):
             return [copy.deepcopy(server.pull)] if server.pull else []
         assert endpoint == f"repos/{REPO}/pulls" and data == {
@@ -68,12 +71,22 @@ def owned(source, tmp_path, monkeypatch):
         return copy.deepcopy(server.pull)
 
     def mark_ready(query, variables):
-        if query == publication.LIVE_CHECKS:
-            assert variables == {"id": "native", "number": 3, "cursor": None}
+        if query == publication.CHECK_POLICY:
+            assert variables == {"owner": "example", "repo": "project", "ref": "refs/heads/main"}
+            return {"repository": {"ref": {"branchProtectionRule": None}}}
+        if query == publication.CHECK_TARGET:
+            assert variables == {"id": "native"}
             head = server.pull["head"]["sha"]
-            return {"node": {"headRefOid": head, "commits": {"nodes": [
-                {"commit": {"oid": head, "statusCheckRollup": {"contexts": {
-                    "nodes": server.checks, "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}]}}}
+            merge = {"oid": server.merge, "parents": {"nodes": [{"oid": previous}, {"oid": head}]}}
+            return {"node": {"headRefOid": head, "baseRefOid": previous,
+                             "potentialMergeCommit": merge if server.merge else None}}
+        if query == publication.LIVE_CHECKS:
+            oid = variables["oid"]
+            assert oid in (server.pull["head"]["sha"], server.merge)
+            assert variables == {"owner": "example", "repo": "project", "oid": oid, "number": 3, "cursor": None}
+            checks = server.merge_checks if oid == server.merge else server.checks
+            rollup = {"contexts": {"nodes": checks, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+            return {"repository": {"object": {"oid": oid, "statusCheckRollup": rollup if checks else None}}}
         assert query == publication.READY and variables == {"id": "native"}
         server.ready += 1
         server.pull["draft"] = False
@@ -208,13 +221,24 @@ def test_ready_checks_and_audit_precede_mutation_and_lost_response_is_idempotent
         execute(owned)
     assert owned.server.ready == 0
     owned.settings.disabled.add(audit_feature)
-    hosted = {"__typename": "CheckRun", "name": "Required CI", "isRequired": True,
-              "status": "IN_PROGRESS", "conclusion": None}
-    owned.server.checks = [hosted, {**hosted, "name": "Optional CI", "isRequired": False}]
-    with pytest.raises(ValueError, match="Current required GitHub check 'Required CI' is pending"):
+    owned.server.required = [{"context": "Required CI", "integration_id": 42}]
+    with pytest.raises(ValueError, match="Required CI.*missing"):
         execute(owned)
     assert owned.server.ready == 0
-    hosted.update(status="COMPLETED", conclusion="SUCCESS")
+    hosted = {"__typename": "CheckRun", "name": "Required CI", "isRequired": True, "databaseId": 1,
+              "checkSuite": {"app": {"databaseId": 42}}, "status": "COMPLETED", "conclusion": "SUCCESS"}
+    wrong_app = {**hosted, "checkSuite": {"app": {"databaseId": 23}}}
+    owned.server.checks = [wrong_app]
+    with pytest.raises(ValueError, match="Required CI.*missing"):
+        execute(owned)
+    owned.server.checks.append(hosted)
+    owned.server.merge = "c" * 40
+    pending = {**hosted, "status": "IN_PROGRESS", "conclusion": None}
+    owned.server.merge_checks = [pending]
+    with pytest.raises(ValueError, match="Required CI.*pending"):
+        execute(owned)
+    assert owned.server.ready == 0
+    owned.server.merge_checks.append({**hosted, "databaseId": 2})
     result = execute(owned)
     assert result["data"]["state"] == "ready"
     assert execute(owned) == result

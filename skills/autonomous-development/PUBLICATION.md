@@ -27,7 +27,9 @@ This never allows editing audit markers or checklists.
 The operation verifies the approved remote and base, reuses the same PR,
 observes the git and GitHub head, and checks published-head evidence, current
 required GitHub check contexts, and any applicable wiki audit before
-readiness. It never merges, enables auto-merge,
+readiness. Required contexts must be present and pass on the current test
+merge commit when it reports checks, or on the head otherwise. Missing or
+unavailable policy or status evidence leaves the PR a draft. It never merges, enables auto-merge,
 forces, or pushes from `draft-status` or `ready`. Follow-up issue decisions
 and reporting remain separate.
 

@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import development_audit as audit
 import development_jobs as jobs
@@ -26,20 +26,35 @@ FEATURE = operations.OWNED_PUBLICATION_FEATURE
 READY = """mutation($id:ID!) {
   markPullRequestReadyForReview(input:{pullRequestId:$id}) { pullRequest { id isDraft } }
 }"""
-LIVE_CHECKS = """query($id:ID!, $number:Int!, $cursor:String) {
+CHECK_TARGET = """query($id:ID!) {
   node(id:$id) { ... on PullRequest {
-    headRefOid
-    commits(last:1) { nodes { commit { oid statusCheckRollup {
+    headRefOid baseRefOid
+    potentialMergeCommit { oid parents(first:2) { nodes { oid } } }
+  } }
+}"""
+CHECK_POLICY = """query($owner:String!, $repo:String!, $ref:String!) {
+  repository(owner:$owner, name:$repo) {
+    ref(qualifiedName:$ref) { branchProtectionRule {
+      requiresStatusChecks requiredStatusChecks { context app { databaseId } }
+    } }
+  }
+}"""
+LIVE_CHECKS = """query($owner:String!, $repo:String!, $oid:GitObjectID!, $number:Int!, $cursor:String) {
+  repository(owner:$owner, name:$repo) {
+    object(oid:$oid) { ... on Commit { oid statusCheckRollup {
       contexts(first:100, after:$cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion isRequired(pullRequestNumber:$number) }
+          ... on CheckRun {
+            name status conclusion databaseId isRequired(pullRequestNumber:$number)
+            checkSuite { app { databaseId } }
+          }
           ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
         }
       }
-    } } } }
-  } }
+    } } }
+  }
 }"""
 ERRORS = (OSError, ValueError, subprocess.TimeoutExpired)
 
@@ -236,9 +251,13 @@ def edit_description(url, edit, path, journal, guard):
     store(path, journal)
 
 
-def mark_ready(repo, planned, pull, path, journal):
+def mark_ready(repo, planned, pull, path, journal, *, ultimate_target=None):
     if pull["draft"]:
-        require_live_checks(pull)
+        require_live_checks(repo, pull, ultimate_target)
+        current = locate(repo, planned, pull["html_url"])
+        plan.require(current["draft"] and current["head"]["sha"] == pull["head"]["sha"]
+                     and current["base"]["sha"] == pull["base"]["sha"],
+                     "PR head, base or draft state changed during current required-check inspection")
         journal["stage"] = "ready"
         store(path, journal)
         try:
@@ -251,35 +270,86 @@ def mark_ready(repo, planned, pull, path, journal):
     return result
 
 
-def require_live_checks(pull):
+def configured_checks(repo, branch):
+    owner, name = repo.split("/")
+    ref = graphql(CHECK_POLICY, {"owner": owner, "repo": name, "ref": f"refs/heads/{branch}"})["repository"]["ref"]
+    plan.require(isinstance(ref, dict), "Required-check policy branch was unavailable")
+    classic = ref["branchProtectionRule"]
+    required = set()
+    if classic and classic["requiresStatusChecks"]:
+        required.update((row["context"], (row["app"] or {}).get("databaseId"))
+                        for row in classic["requiredStatusChecks"])
+        plan.require(bool(required), "Classic required-check configuration was unavailable")
+    for page in range(1, 11):
+        rules = audit.api(f"repos/{repo}/rules/branches/{quote(branch, safe='')}?per_page=100&page={page}")
+        plan.require(isinstance(rules, list), "Required-check rulesets were unavailable")
+        for rule in rules:
+            if rule["type"] == "required_status_checks":
+                for row in rule["parameters"]["required_status_checks"]:
+                    required.add((row["context"], row.get("integration_id") or None))
+        if len(rules) < 100:
+            return required
+    raise ValueError("Required-check ruleset inspection reached its bound")
+
+
+def commit_checks(repo, oid, number):
     cursor, seen = None, set()
+    owner, name = repo.split("/")
+    records = {}
     for _ in range(10):
-        remote = graphql(LIVE_CHECKS, {"id": pull["node_id"], "number": pull["number"], "cursor": cursor})["node"]
-        commit = remote["commits"]["nodes"][0]["commit"]
-        plan.require(remote["headRefOid"] == commit["oid"] == pull["head"]["sha"],
-                     "PR head changed during current required-check inspection")
+        remote = graphql(LIVE_CHECKS, {"owner": owner, "repo": name, "oid": oid, "number": number, "cursor": cursor})
+        commit = remote["repository"]["object"]
+        plan.require(isinstance(commit, dict) and commit["oid"] == oid, "Required-check commit was unavailable")
         rollup = commit["statusCheckRollup"]
         if rollup is None and cursor is None:
-            return
+            return {}
         page = rollup["contexts"]
         for check in page["nodes"]:
             plan.require(type(check.get("isRequired")) is bool, "Required-check status was unavailable")
-            if not check["isRequired"]:
-                continue
             if check["__typename"] == "CheckRun":
                 passed = check["status"] == "COMPLETED" and check["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED")
-                name = check["name"]
+                app = (((check["checkSuite"] or {}).get("app")) or {}).get("databaseId")
+                key, order = (check["name"], app, "run"), check["databaseId"]
+                plan.require(type(order) is int, "Check run identity was unavailable")
             else:
-                passed = check["__typename"] == "StatusContext" and check.get("state") == "SUCCESS"
-                name = check.get("context", "unknown")
-            plan.require(passed, f"Current required GitHub check {name!r} is pending or did not pass")
+                plan.require(check["__typename"] == "StatusContext", "Required-check type was unavailable")
+                key, order, passed = (check["context"], None, "status"), 0, check["state"] == "SUCCESS"
+            if key not in records or order > records[key][0]:
+                records[key] = (order, passed, check["isRequired"])
         if page["pageInfo"]["hasNextPage"] is False:
-            return
+            return records
         cursor = page["pageInfo"]["endCursor"]
         plan.require(isinstance(cursor, str) and cursor and cursor not in seen,
                      "Current required-check pages could not be verified")
         seen.add(cursor)
     raise ValueError("Current required-check inspection reached its bound; verify GitHub checks before retrying")
+
+
+def require_live_checks(repo, pull, ultimate_target):
+    remote = graphql(CHECK_TARGET, {"id": pull["node_id"]})["node"]
+    head, base = pull["head"]["sha"], pull["base"]["sha"]
+    plan.require(remote["headRefOid"] == head and remote["baseRefOid"] == base,
+                 "PR head or base changed during current required-check inspection")
+    branches = {pull["base"]["ref"], ultimate_target} - {None}
+    required = set().union(*(configured_checks(repo, branch) for branch in sorted(branches)))
+    head_checks = commit_checks(repo, head, pull["number"])
+    merge = remote["potentialMergeCommit"]
+    merge_checks = {}
+    if merge:
+        plan.require([row["oid"] for row in merge["parents"]["nodes"]] == [base, head],
+                     "Test merge commit does not match the current PR base and head")
+        merge_checks = commit_checks(repo, merge["oid"], pull["number"])
+    reports = merge_checks or head_checks
+    configured_names = {name for name, _ in required}
+    required.update((name, None) for checks in (head_checks, merge_checks)
+                    for (name, _, _), (_, _, needed) in checks.items()
+                    if needed and name not in configured_names)
+    for name, app in sorted(required, key=lambda item: (item[0], item[1] or 0)):
+        current = [passed for (context, source, kind), (_, passed, _) in reports.items()
+                   if context == name and (app is None or app == source or kind == "status")]
+        source_present = app is None or (name, app, "run") in reports
+        plan.require(source_present and current and all(current),
+                     f"Current required GitHub check {name!r} is missing, pending or did not pass")
 
 
 def execute(state, assignment, settings, payload):
@@ -354,7 +424,7 @@ def execute(state, assignment, settings, payload):
     if role == "ready":
         if payload["edit"] is not None or stack:
             ready_evidence(state, assignment, settings, commit)
-        mark_ready(repo, planned, check_live(), path, journal)
+        mark_ready(repo, planned, check_live(), path, journal, ultimate_target=stack["ultimate_target"] if stack else None)
     check_live()
     data = {"commit": commit, "url": url, "state": "ready" if role == "ready" else "draft",
             "evidence": "Observed the approved Git remote branch and GitHub pull request after publication."}
