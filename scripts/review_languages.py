@@ -37,9 +37,11 @@ JS_FORM = re.compile(
 TS_FORM = re.compile(
     r"(?m)(?:^|[;{}])\s*(?:export\s+)?(?:declare\s+)?"
     r"(?:(?:interface|enum|namespace)\s+[\w$]+[^{;]*\{|type\s+[\w$]+(?:<[^>]*>)?\s*=|"
+    r"import\s+type(?:\s*[\{*]|\s+[\w$]+\s+from\b)|"
     r"(?:const|let|var)\s+[\w$]+\s*[?!]?\s*:\s*[\w{[(]|"
     r"(?:async\s+)?function\s*[\w$]*\s*(?:<[^>]*>\s*)?\([^)]*:\s*[\w{[(])"
     r"|\)\s*:\s*[\w$][\w$<>\[\] |]*\s*(?:=>|\{)"
+    r"|(?:^|[;{}])\s*export\s+type\s*(?:\{|\*)"
     r"|=\s*[^;\n]+\s+(?:as\s+const|satisfies\s+[\w$]+)\b"
 )
 JSX = re.compile(r"(?:\breturn\b|=>|=|^)\s*\(?\s*<(?:[A-Za-z][\w.:-]*(?:[ \t/>])|>)")

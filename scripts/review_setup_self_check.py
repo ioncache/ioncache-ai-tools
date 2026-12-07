@@ -153,6 +153,9 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
         "src/app.jsx": "const app = <Widget />;\n",
         "src/app.ts": "export interface Widget { value: string }\n",
         "src/app.tsx": "const app: Widget = <Panel />;\n",
+        "src/type-binding.js": 'import type from "./values";\n',
+        "src/type-only.js": 'import type { Widget } from "./types";\n',
+        "src/types.ts": 'export type { Widget } from "./types";\n',
         "src/app.py": "def app():\n    return 1\n",
         "src/view.html": "<script type=module>export const app = 1;</script>",
         "src/view.vue": "<script setup lang=ts>let app: number = 1</script>",
@@ -171,6 +174,7 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
         "src/app.js": ["javascript"], "src/app.jsx": ["javascript"], "src/app.ts": ["typescript"],
         "src/app.tsx": ["typescript"], "src/app.py": ["python"], "src/view.html": ["html", "javascript"],
         "src/view.vue": ["typescript", "vue"], "src/script": ["python"],
+        "src/type-binding.js": ["javascript"], "src/types.ts": ["typescript"],
     }
     automatic = started(source)
     proposed = decisions_for(automatic, plain_text=False)
@@ -178,11 +182,12 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
     detection = automatic["scope"]["language_detection"]
     assert {name: record["languages"] for name, record in detection["records"].items()} == expected
     assert "conflicts" in detection["unknown"]["src/attributed.js"]
+    assert "conflicts" in detection["unknown"]["src/type-only.js"]
     assert set(detection["unknown"]) == set(automatic["scope"]["files"]) - expected.keys()
     plan = setup.read(setup.finish(automatic["setup_file"], proposed)["plan"])
     assert set(plan["required"]) == {"correctness", "security", "jsdoc"}
     assert plan["packets"]["jsdoc"]["technical_applicability"]["matching_files"] == [
-        "src/app.js", "src/app.jsx", "src/view.html"]
+        "src/app.js", "src/app.jsx", "src/type-binding.js", "src/view.html"]
 
     manual = started(source)
     judgment = decisions_for(manual, plain_text=False)
