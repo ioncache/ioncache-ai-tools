@@ -858,6 +858,12 @@ def wiki_files(root, publication, files):
     return expected
 
 
+def configure_wiki_credentials(root):
+    command(["git", "config", "--local", "--add", "credential.https://github.com.helper", ""], cwd=root)
+    command(["git", "config", "--local", "--add", "credential.https://github.com.helper",
+             "!gh auth git-credential"], cwd=root)
+
+
 def wiki_head(root, remote):
     advertised = command(["git", "ls-remote", "--symref", remote, "HEAD"], cwd=root).decode()
     refs = re.findall(r"^ref: (refs/heads/[^\s]+)\tHEAD$", advertised, re.MULTILINE)
@@ -943,9 +949,7 @@ def publish_files(state, publication, files, *, storage=None, recovery=None):
         command(["git", "init", "-q", "-b", "wiki"], cwd=root)
         command(["git", "config", "user.name", "Autonomous development audit"], cwd=root)
         command(["git", "config", "user.email", "audit@users.noreply.github.com"], cwd=root)
-        command(["git", "config", "--add", "credential.https://github.com.helper", ""], cwd=root)
-        command(["git", "config", "--add", "credential.https://github.com.helper",
-                 "!gh auth git-credential"], cwd=root)
+        configure_wiki_credentials(root)
         for attempt in range(3):
             ref, parent = wiki_head(root, remote)
             pages = wiki_pages(root, parent, publication)

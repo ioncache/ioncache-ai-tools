@@ -226,15 +226,21 @@ def test_ready_checks_and_audit_precede_mutation_and_lost_response_is_idempotent
         execute(owned)
     assert owned.server.ready == 0
     hosted = {"__typename": "CheckRun", "name": "Required CI", "isRequired": True, "databaseId": 1,
-              "checkSuite": {"app": {"databaseId": 42}}, "status": "COMPLETED", "conclusion": "SUCCESS"}
+              "checkSuite": {"app": {"databaseId": 42, "slug": "github-actions"}, "workflowRun": {"event": "push"}},
+              "status": "COMPLETED", "conclusion": "SUCCESS"}
     wrong_app = {**hosted, "checkSuite": {"app": {"databaseId": 23}}}
     owned.server.checks = [wrong_app]
+    with pytest.raises(ValueError, match="Required CI.*missing"):
+        execute(owned)
+    manual = {**hosted, "databaseId": 4,
+              "checkSuite": {**hosted["checkSuite"], "workflowRun": {"event": "workflow_dispatch"}}}
+    owned.server.checks = [manual]
     with pytest.raises(ValueError, match="Required CI.*missing"):
         execute(owned)
     owned.server.checks.append(hosted)
     owned.server.merge = "c" * 40
     pending = {**hosted, "status": "IN_PROGRESS", "conclusion": None}
-    owned.server.merge_checks = [pending]
+    owned.server.merge_checks = [pending, manual]
     with pytest.raises(ValueError, match="Required CI.*pending"):
         execute(owned)
     assert owned.server.ready == 0
@@ -245,7 +251,7 @@ def test_ready_checks_and_audit_precede_mutation_and_lost_response_is_idempotent
     assert owned.server.ready == 1
 
 
-def test_current_audit_requires_the_live_wiki_bytes_and_pr_links(owned, tmp_path):
+def test_current_audit_requires_the_live_wiki_bytes_and_pr_links(owned, tmp_path, monkeypatch):
     audit = publication.audit
     commit = owned.request["commit"]
     seed_draft(owned, commit)
@@ -279,6 +285,14 @@ def test_current_audit_requires_the_live_wiki_bytes_and_pr_links(owned, tmp_path
     for name, content in files.items():
         (private / name).write_bytes(content)
     (private / "receipt.json").write_bytes(publication.plan.encode(receipt))
+    wiki_head = audit.wiki_head
+
+    def bound_to_publisher_credentials(root, remote):
+        assert audit.command(["git", "config", "--local", "--get-all", "credential.https://github.com.helper"],
+                             cwd=root).splitlines() == [b"", b"!gh auth git-credential"]
+        return wiki_head(root, remote)
+
+    monkeypatch.setattr(audit, "wiki_head", bound_to_publisher_credentials)
     publication.confirm_audit(owned.state, owned.assignment, receipt)
     owned.server.pull["body"] = "Human text without audit links"
     with pytest.raises(ValueError, match="audit links are stale"):

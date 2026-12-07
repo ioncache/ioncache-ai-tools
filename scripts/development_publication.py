@@ -48,7 +48,7 @@ LIVE_CHECKS = """query($owner:String!, $repo:String!, $oid:GitObjectID!, $number
           __typename
           ... on CheckRun {
             name status conclusion databaseId isRequired(pullRequestNumber:$number)
-            checkSuite { app { databaseId } }
+            checkSuite { app { databaseId slug } workflowRun { event } }
           }
           ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
         }
@@ -57,6 +57,8 @@ LIVE_CHECKS = """query($owner:String!, $repo:String!, $oid:GitObjectID!, $number
   }
 }"""
 ERRORS = (OSError, ValueError, subprocess.TimeoutExpired)
+RULESET_ACTIONS_EVENTS = frozenset({"push", "pull_request", "pull_request_review", "pull_request_target",
+                                    "deployment", "deployment_status", "merge_group"})
 
 
 def store(path, journal):
@@ -148,6 +150,7 @@ def confirm_audit(state, assignment, receipt):
     with tempfile.TemporaryDirectory(prefix="ready-audit-", dir=state["store"]) as temp:
         root = Path(temp)
         audit.command(["git", "init", "-q"], cwd=root)
+        audit.configure_wiki_credentials(root)
         audit.wiki_head(root, remote)
         audit.command(["git", "merge-base", "--is-ancestor", receipt["wiki_commit"], "FETCH_HEAD"], cwd=root)
         expected = audit.wiki_files(root, publication, files)
@@ -280,44 +283,52 @@ def configured_checks(repo, branch):
         required.update((row["context"], (row["app"] or {}).get("databaseId"))
                         for row in classic["requiredStatusChecks"])
         plan.require(bool(required), "Classic required-check configuration was unavailable")
+    ruleset = set()
     for page in range(1, 11):
         rules = audit.api(f"repos/{repo}/rules/branches/{quote(branch, safe='')}?per_page=100&page={page}")
         plan.require(isinstance(rules, list), "Required-check rulesets were unavailable")
         for rule in rules:
             if rule["type"] == "required_status_checks":
                 for row in rule["parameters"]["required_status_checks"]:
-                    required.add((row["context"], row.get("integration_id") or None))
+                    ruleset.add((row["context"], row.get("integration_id") or None))
         if len(rules) < 100:
-            return required
+            return required, ruleset
     raise ValueError("Required-check ruleset inspection reached its bound")
 
 
 def commit_checks(repo, oid, number):
     cursor, seen = None, set()
     owner, name = repo.split("/")
-    records = {}
+    records, eligible = {}, {}
     for _ in range(10):
         remote = graphql(LIVE_CHECKS, {"owner": owner, "repo": name, "oid": oid, "number": number, "cursor": cursor})
         commit = remote["repository"]["object"]
         plan.require(isinstance(commit, dict) and commit["oid"] == oid, "Required-check commit was unavailable")
         rollup = commit["statusCheckRollup"]
         if rollup is None and cursor is None:
-            return {}
+            return records, eligible
         page = rollup["contexts"]
         for check in page["nodes"]:
             plan.require(type(check.get("isRequired")) is bool, "Required-check status was unavailable")
             if check["__typename"] == "CheckRun":
                 passed = check["status"] == "COMPLETED" and check["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED")
-                app = (((check["checkSuite"] or {}).get("app")) or {}).get("databaseId")
-                key, order = (check["name"], app, "run"), check["databaseId"]
+                suite = check["checkSuite"] or {}
+                app = suite.get("app") or {}
+                event = (suite.get("workflowRun") or {}).get("event")
+                ruleset_eligible = app.get("slug") != "github-actions" or event in RULESET_ACTIONS_EVENTS
+                key, order = (check["name"], app.get("databaseId"), "run"), check["databaseId"]
                 plan.require(type(order) is int, "Check run identity was unavailable")
             else:
                 plan.require(check["__typename"] == "StatusContext", "Required-check type was unavailable")
                 key, order, passed = (check["context"], None, "status"), 0, check["state"] == "SUCCESS"
+                ruleset_eligible = True
+            record = (order, passed, check["isRequired"])
             if key not in records or order > records[key][0]:
-                records[key] = (order, passed, check["isRequired"])
+                records[key] = record
+            if ruleset_eligible and (key not in eligible or order > eligible[key][0]):
+                eligible[key] = record
         if page["pageInfo"]["hasNextPage"] is False:
-            return records
+            return records, eligible
         cursor = page["pageInfo"]["endCursor"]
         plan.require(isinstance(cursor, str) and cursor and cursor not in seen,
                      "Current required-check pages could not be verified")
@@ -331,19 +342,27 @@ def require_live_checks(repo, pull, ultimate_target):
     plan.require(remote["headRefOid"] == head and remote["baseRefOid"] == base,
                  "PR head or base changed during current required-check inspection")
     branches = {pull["base"]["ref"], ultimate_target} - {None}
-    required = set().union(*(configured_checks(repo, branch) for branch in sorted(branches)))
-    head_checks = commit_checks(repo, head, pull["number"])
+    classic, ruleset = set(), set()
+    for branch in sorted(branches):
+        branch_classic, branch_ruleset = configured_checks(repo, branch)
+        classic.update(branch_classic)
+        ruleset.update(branch_ruleset)
+    head_checks, eligible_head = commit_checks(repo, head, pull["number"])
     merge = remote["potentialMergeCommit"]
-    merge_checks = {}
+    merge_checks, eligible_merge = {}, {}
     if merge:
         plan.require([row["oid"] for row in merge["parents"]["nodes"]] == [base, head],
                      "Test merge commit does not match the current PR base and head")
-        merge_checks = commit_checks(repo, merge["oid"], pull["number"])
-    reports = merge_checks or head_checks
-    configured_names = {name for name, _ in required}
-    required.update((name, None) for checks in (head_checks, merge_checks)
-                    for (name, _, _), (_, _, needed) in checks.items()
-                    if needed and name not in configured_names)
+        merge_checks, eligible_merge = commit_checks(repo, merge["oid"], pull["number"])
+    configured_names = {name for name, _ in classic | ruleset}
+    classic.update((name, None) for checks in (head_checks, merge_checks)
+                   for (name, _, _), (_, _, needed) in checks.items()
+                   if needed and name not in configured_names)
+    require_check_results(classic, merge_checks or head_checks)
+    require_check_results(ruleset, eligible_merge or eligible_head)
+
+
+def require_check_results(required, reports):
     for name, app in sorted(required, key=lambda item: (item[0], item[1] or 0)):
         current = [passed for (context, source, kind), (_, passed, _) in reports.items()
                    if context == name and (app is None or app == source or kind == "status")]
