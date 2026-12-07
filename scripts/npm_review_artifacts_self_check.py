@@ -139,3 +139,25 @@ def test_release_lookup_does_not_send_non_registry_package_names(tmp_path, monke
             for side, version in (("before", "1.0.0"), ("after", "1.1.0"))}
     with pytest.raises(ValueError, match="not a supported public npm registry URL"):
         artifacts.releases(tmp_path, unit, "example/project")
+
+
+def test_failed_refresh_never_reuses_old_release_evidence_as_complete(tmp_path, monkeypatch):
+    old = {"status": "complete", "history": ["old notes"]}
+    fresh = {"status": "complete", "history": ["revised notes"]}
+    results = iter([old, OSError("upstream unavailable"), fresh])
+
+    def release(*args):
+        result = next(results)
+        if isinstance(result, OSError):
+            raise result
+        return result
+
+    monkeypatch.setattr(artifacts, "releases", release)
+    args = (tmp_path, {}, "unit", "example/project")
+    assert artifacts.release_evidence(*args, refresh=False) == old
+    with pytest.raises(OSError, match="upstream unavailable"):
+        artifacts.release_evidence(*args, refresh=True)
+    path, = tmp_path.glob("*-releases.json")
+    assert npm.read(path)["release"] == old
+    assert artifacts.release_evidence(*args, refresh=False) == fresh
+    assert artifacts.release_evidence(*args, refresh=False) == fresh

@@ -278,11 +278,13 @@ def releases(parent, unit, release_repo):
 def release_evidence(parent, unit, identity, release_repo, *, refresh):
     binding = {"package": identity, "release_repo": release_repo}
     path = ledger.safe_path(parent, ledger.digest(ledger.encode(binding)) + "-releases.json")
-    if path.exists() and not refresh:
+    if path.exists():
         retained = inventory.read(path)
         require(retained["binding"] == binding, "Retained release evidence has the wrong identity")
-        if retained["release"]["status"] != "gap":
+        if not refresh and not retained.get("refresh_required") and retained["release"]["status"] != "gap":
             return retained["release"]
+        if refresh and not retained.get("refresh_required"):
+            inventory.write(path, {**retained, "refresh_required": True})
     release = releases(parent, unit, release_repo)
     inventory.write(path, {"binding": binding, "release": release})
     return release
