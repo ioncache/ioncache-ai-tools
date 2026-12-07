@@ -22,8 +22,11 @@ If trustworthy upstream evidence identifies a GitHub release repository for
 this package, pass `--release-repo OWNER/REPO`. The helper compares the
 registry's published versions against every REST release page, includes
 prereleases within the version interval, and records gaps for unmatched notes
-or missing endpoints. It does not equate Git tags with published release
-notes. For other repositories, unusual tags or non-semantic versions, use the
+or missing endpoints. By default it accepts only release tags in
+`PACKAGE@VERSION` or `PACKAGE@vVERSION` form. Add `--version-only-tags` only
+when upstream evidence establishes that unqualified version tags refer to
+the reviewed package. Git tags alone are not published release notes. For
+other repositories, unusual tags or non-semantic versions, use the
 appropriate manual upstream path. Additions, removals and same-version
 artifact changes do not invent a release interval.
 

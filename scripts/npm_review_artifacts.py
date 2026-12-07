@@ -242,7 +242,7 @@ def release_pages(repo):
     return "https://api.github.com/" + endpoint, pages
 
 
-def releases(parent, unit, release_repo):
+def releases(parent, unit, release_repo, version_only=False):
     before, after = (unit[side]["descriptor"].get("version") if unit[side] is not None else None
                      for side in ("before", "after"))
     if unit["before"] is None or unit["after"] is None or (before is not None and before == after):
@@ -258,9 +258,13 @@ def releases(parent, unit, release_repo):
     expected = {version for version in versions if semver(version) is not None and low < semver(version) <= high}
     endpoint, pages = release_pages(release_repo)
     matching = {}
+    prefix = "" if version_only else f"{left}@"
     for page in pages:
         for row in page:
-            version = row["tag_name"].removeprefix("v")
+            tag = row["tag_name"]
+            if not tag.startswith(prefix):
+                continue
+            version = tag[len(prefix):].removeprefix("v")
             if version in expected and not row["draft"]:
                 require(version not in matching, f"Ambiguous release notes for {version}")
                 matching[version] = {field: row[field] for field in
@@ -271,12 +275,13 @@ def releases(parent, unit, release_repo):
                 for version in (before, after) if version not in versions)
     return {"status": "gap" if gaps else "complete", "before": before, "after": after,
             "direction": "upgrade" if semver(before) < semver(after) else "downgrade", "versions_source": registry,
-            "source": endpoint, "version_count": len(expected), "pages": len(pages),
+            "source": endpoint, "tag_policy": "version-only" if version_only else "package-qualified",
+            "version_count": len(expected), "pages": len(pages),
             "history": [matching[version] for version in sorted(matching, key=semver)], "gaps": gaps}
 
 
-def release_evidence(parent, unit, identity, release_repo, *, refresh):
-    binding = {"package": identity, "release_repo": release_repo}
+def release_evidence(parent, unit, identity, release_repo, *, refresh, version_only=False):
+    binding = {"package": identity, "release_repo": release_repo, "version_only": version_only}
     path = ledger.safe_path(parent, ledger.digest(ledger.encode(binding)) + "-releases.json")
     if path.exists():
         retained = inventory.read(path)
@@ -285,12 +290,12 @@ def release_evidence(parent, unit, identity, release_repo, *, refresh):
             return retained["release"]
         if refresh and not retained.get("refresh_required"):
             inventory.write(path, {**retained, "refresh_required": True})
-    release = releases(parent, unit, release_repo)
+    release = releases(parent, unit, release_repo, version_only)
     inventory.write(path, {"binding": binding, "release": release})
     return release
 
 
-def prepare(root, run, refs, identity, release_repo=None, *, refresh=False):
+def prepare(root, run, refs, identity, release_repo=None, *, refresh=False, version_only=False):
     state = inventory.operate(root, run, refs)
     units = state["inventory"]["packages"]
     require(identity in units and units[identity]["location"] is not None, "Select an npm resolution package unit")
@@ -310,7 +315,7 @@ def prepare(root, run, refs, identity, release_repo=None, *, refresh=False):
             except (ValueError, OSError, EOFError, tarfile.TarError) as error:
                 gaps.append(f"{side} artifact: {error}")
         try:
-            release = release_evidence(parent, unit, identity, release_repo, refresh=refresh)
+            release = release_evidence(parent, unit, identity, release_repo, refresh=refresh, version_only=version_only)
             gaps.extend(release["gaps"])
         except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             release = None
@@ -327,6 +332,8 @@ def main(argv=None):
     parser.add_argument("directory", type=Path)
     parser.add_argument("package")
     parser.add_argument("--release-repo")
+    parser.add_argument("--version-only-tags", action="store_true",
+                        help="Use only when upstream confirms unqualified version tags belong to this package")
     parser.add_argument("--refresh-releases", action="store_true")
     for role in ("comparison-base", "target-tip", "head"):
         parser.add_argument("--" + role, required=True)
@@ -340,7 +347,8 @@ def main(argv=None):
             result = {"enabled": False, "reason": "Use the documented manual artifact and release checks"}
         else:
             refs = {name: getattr(args, name) for name in ("comparison_base", "target_tip", "head")}
-            result = prepare(root, args.directory, refs, args.package, args.release_repo, refresh=args.refresh_releases)
+            result = prepare(root, args.directory, refs, args.package, args.release_repo,
+                             refresh=args.refresh_releases, version_only=args.version_only_tags)
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError) as error:

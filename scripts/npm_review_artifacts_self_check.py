@@ -125,11 +125,27 @@ def test_release_pages_keep_prereleases_and_flag_missing_downgrade_notes(tmp_pat
     monkeypatch.setattr(artifacts, "command", pages)
     unit = {side: {"name": "fixture", "descriptor": descriptor(version, None)}
             for side, version in (("before", "1.2.0"), ("after", "1.0.0"))}
-    result = artifacts.releases(tmp_path, unit, "example/project")
+    result = artifacts.releases(tmp_path, unit, "example/project", True)
     assert result["direction"] == "downgrade" and result["pages"] == 2
     assert [row["tag_name"] for row in result["history"]] == ["v1.1.0-beta.1", "v1.2.0"]
     assert result["status"] == "gap" and "1.1.0" in result["gaps"][0]
     assert "--paginate" in calls[0] and "--slurp" in calls[0]
+
+
+def test_shared_repository_uses_only_release_tags_bound_to_the_package(tmp_path, monkeypatch):
+    def row(tag):
+        return {"tag_name": tag, "draft": False, "id": tag, "html_url": f"https://example.com/{tag}",
+                "published_at": "2025-01-01T00:00:00Z", "prerelease": False, "body": tag}
+
+    monkeypatch.setattr(artifacts, "registry_versions", lambda *_: ("registry", ["1.0.0", "1.1.0", "1.2.0"]))
+    monkeypatch.setattr(artifacts, "release_pages", lambda *_: (
+        "releases", [[row("v1.1.0"), row("fixture@1.1.0"), row("v1.2.0")]]))
+    unit = {side: {"name": "fixture", "descriptor": descriptor(version, None)}
+            for side, version in (("before", "1.0.0"), ("after", "1.2.0"))}
+    result = artifacts.releases(tmp_path, unit, "example/project")
+    assert [item["body"] for item in result["history"]] == ["fixture@1.1.0"]
+    assert result["status"] == "gap"
+    assert any("1.2.0" in gap for gap in result["gaps"])
 
 
 def test_release_lookup_does_not_send_non_registry_package_names(tmp_path, monkeypatch):
