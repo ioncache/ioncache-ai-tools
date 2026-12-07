@@ -18,6 +18,8 @@ private receipt path outside the checkout. A receipt includes source identity
 before and after, elapsed time, exit or launch failure, and the original
 combined stdout/stderr bytes in base64. Inspect raw output for unsupported or
 multiline messages. Output beyond the capture bound is explicitly partial.
+Comparisons with unparsed nonblank lines retain the recognized counts but
+report partial coverage and do not conclude that no progress was observed.
 Supported formats are TypeScript's `--pretty false` file diagnostics and
 compiler-style `path:line[:column]: severity: message` lines. Equal
 signatures are not evidence of equal causes.

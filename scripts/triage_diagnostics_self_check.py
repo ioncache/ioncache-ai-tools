@@ -45,7 +45,11 @@ def test_retained_capture_counts_occurrences_without_inferring_a_cause(source, t
         "persistent": 1, "location_changes": 1, "disappeared": 1, "new": 0}
     assert sum(row["disappeared"] for row in result["comparison"]["rows"]) == 2
     assert sum(row["new"] for row in result["comparison"]["rows"]) == 1
-    assert triage.compare(initial, initial, None, {})["no_observed_progress"]
+    mixed = triage.compare(initial, initial, None, {})
+    assert mixed["comparison"]["status"] == "partial" and not mixed["no_observed_progress"]
+    assert mixed["comparison"]["limitations"] == [
+        "prior: 1 unparsed nonblank line(s); inspect raw output", "current: 1 unparsed nonblank line(s); inspect raw output"]
+    assert triage.compare(current, current, None, {})["no_observed_progress"]
     text.write_bytes(b"")
     final = capture(tmp_path / "final.json")
     recovered = triage.compare(current, final, initial, {})
@@ -66,6 +70,7 @@ def test_partial_runs_keep_failure_and_source_evidence(source, monkeypatch):
     assert result["comparison"]["status"] == "partial" and not result["no_observed_progress"]
     assert result["current_limits"] == ["current: source drift or unavailable final snapshot",
                                         "current: truncated output",
+                                        "current: 1 unparsed nonblank line(s); inspect raw output",
                                         "current: nonzero exit without supported diagnostics"]
     missing = triage.capture(source, ".", [str(source / "missing-command")], 5)
     assert missing["status"] == "unavailable" and missing["exit_code"] is None and missing["launch_error"]

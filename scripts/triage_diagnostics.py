@@ -161,6 +161,8 @@ def limitations(receipt, label):
         reasons.append("source drift or unavailable final snapshot")
     if receipt["output_truncated"]:
         reasons.append("truncated output")
+    if unmatched := receipt["unparsed_nonblank_lines"]:
+        reasons.append(f"{unmatched} unparsed nonblank line(s); inspect raw output")
     if receipt["status"] == "failed" and not receipt["diagnostics"]:
         reasons.append("nonzero exit without supported diagnostics")
     return [f"{label}: {reason}" for reason in reasons]
