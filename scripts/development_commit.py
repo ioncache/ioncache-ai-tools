@@ -114,11 +114,9 @@ def ensure_checkout(root, branch):
                      "Another Git operation is in progress; preserve it and reconcile the assignment")
 
 
-def matches_commit_message(root, head, actual, intended, record):
-    if "message_digest" in record:
-        return ledger.digest(actual) == record["message_digest"]
-    if actual == intended:
-        return True
+def matches_owned_commit(root, head, actual, record):
+    if record["phase"] == "complete":
+        return head == record.get("commit") and ledger.digest(actual) == record.get("message_digest")
     action = record.get("reflog_action")
     if not action:
         return False
@@ -127,7 +125,7 @@ def matches_commit_message(root, head, actual, intended, record):
     return oid == head.encode("ascii") and subject.startswith(action.encode("ascii") + b": ")
 
 
-def observed_commit(root, state, assignment, before, message, record):
+def observed_commit(root, state, assignment, before, record):
     import development_run as run
 
     run.check_worktree(state, assignment["pr"])
@@ -142,8 +140,8 @@ def observed_commit(root, state, assignment, before, message, record):
         identity = git(root, "show", "-s", "--format=%P%n%T", head).decode().splitlines()
         actual = git(root, "cat-file", "commit", head).partition(b"\n\n")[2]
         plan.require(identity == [before["head"], record["tree"]] and
-                     matches_commit_message(root, head, actual, message, record),
-                     "Actual commit parent, tree or message differs; retain it and reconcile instead of duplicating it")
+                     matches_owned_commit(root, head, actual, record),
+                     "Actual commit parent, tree, message or ownership differs; retain it and reconcile instead of duplicating it")
         record["message_digest"] = ledger.digest(actual)
     plan.require(not tracked_changes(root, staged=True) and not tracked_changes(root, staged=False)
                  and not names(root, "ls-files", "--others", "--exclude-standard", "-z", "--"),
@@ -192,7 +190,7 @@ def execute(state, assignment, settings, payload):
                     raise
         else:
             run.unchanged(before, current)
-    head = observed_commit(root, state, assignment, before, message, record)
+    head = observed_commit(root, state, assignment, before, record)
     record.update(phase="complete", commit=head)
     ledger.atomic_write(path, plan.encode(record))
     return {"outcome": "complete", "data": {"commit": head}, "receipt": str(path)}

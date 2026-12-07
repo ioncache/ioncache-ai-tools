@@ -71,19 +71,20 @@ def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(
     assert receipt["message_digest"] == commit.ledger.digest(actual)
 
 
-def test_unrelated_commit_with_same_parent_and_tree_is_not_reconciled_as_a_hook_edit(owned, monkeypatch):
+@pytest.mark.parametrize("same_message", [False, True])
+def test_unrelated_commit_with_same_parent_and_tree_is_not_reconciled(owned, monkeypatch, same_message):
     original = commit.git
 
     def git(root, *argv, data=None, reflog_action=None):
         if argv[0] == "commit":
-            original(root, *argv, data=b"fix: unrelated commit message\n")
+            original(root, *argv, data=data if same_message else b"fix: unrelated commit message\n")
             raise OSError("no response from owned operation")
         return original(root, *argv, data=data, reflog_action=reflog_action)
 
     monkeypatch.setattr(commit, "git", git)
-    with pytest.raises(ValueError, match="commit parent, tree or message differs"):
+    with pytest.raises(ValueError, match="commit parent, tree, message or ownership differs"):
         execute(owned)
-    with pytest.raises(ValueError, match="commit parent, tree or message differs"):
+    with pytest.raises(ValueError, match="commit parent, tree, message or ownership differs"):
         execute(owned)
 
 
