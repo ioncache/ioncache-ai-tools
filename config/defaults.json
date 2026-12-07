@@ -31,6 +31,7 @@
     "autonomous-development-worker-scratch": true,
     "block_raw_worktree_add": true,
     "context-handoff": true,
+    "context-handoff-evidence": true,
     "docs-cache": true,
     "documentation-first": true,
     "engineering-judgment": true,
