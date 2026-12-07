@@ -108,7 +108,15 @@ def marked_issues(repo, marker):
                 matches[number] = issue
         if len(items) < PER_PAGE:
             return sorted_issues(matches), True
-    return sorted_issues(matches), False
+    if matches:
+        return sorted_issues(matches), False
+    marker_key = re.fullmatch(r"<!-- ioncache-follow-up:v1 key=([a-f0-9]{64}) -->", marker)
+    plan.require(marker_key is not None, "Tracking marker has an unsupported format")
+    indexed = behavior_search(repo, [marker_key[1]])
+    for issue in indexed["candidates"]:
+        if marker in (issue["body"] or "").splitlines():
+            matches[issue["number"]] = issue
+    return sorted_issues(matches), indexed["complete"]
 
 
 def context(state, assignment, settings, key):
@@ -275,7 +283,7 @@ def journal_create(folder, identity, request, state, assignment, progress, item,
         plan.require(marker in (actual["body"] or "").splitlines(),
                      "Tracking marker changed during read-back; inspect the existing issue before continuing")
         return None, actual
-    plan.require(complete, "Tracking-marker listing reached its bound; absence is not established")
+    plan.require(complete, "Tracking-marker lookup was incomplete; absence is not established")
     approve_search(payload["search"], folder, identity, assignment["id"], payload["exclusions"])
     draft = payload["draft"]
     body = publication_body(state, assignment, progress, draft, repo, marker)

@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +38,7 @@ def owned(tmp_path, monkeypatch):
     assignment = {"id": "A1", "role": "publish", "pr": "first", "before": {"head": HEAD}}
     settings = SimpleNamespace(catalog={followups.FEATURE, followups.RECEIPT_FEATURE}, disabled=set())
     remote = SimpleNamespace(issues={}, searches=[], search_total=0, search_partial=False,
+                             marker_searches=[], marker_search_partial=False, full_listing=False,
                              creates=0, hide_issue=False, lose_create=False, deny_type=False,
                              mismatch=False, api=[], classifications=[])
 
@@ -45,10 +47,16 @@ def owned(tmp_path, monkeypatch):
         path = urlsplit(endpoint).path
         if path == "search/issues":
             query = parse_qs(urlsplit(endpoint).query)
+            if re.fullmatch(rf'repo:{re.escape(REPO)} is:issue in:title,body "[a-f0-9]{{64}}"', query["q"][0]):
+                return {"total_count": len(remote.marker_searches), "incomplete_results": remote.marker_search_partial,
+                        "items": copy.deepcopy(remote.marker_searches)}
             assert query["q"] == [f'repo:{REPO} is:issue in:title,body "fixture behavior"']
             return {"total_count": remote.search_total, "incomplete_results": remote.search_partial,
                     "items": copy.deepcopy(remote.searches)}
         if path == f"repos/{REPO}/issues":
+            if remote.full_listing:
+                page = int(parse_qs(urlsplit(endpoint).query)["page"][0])
+                return [{"pull_request": {}, "number": 100 * page + n} for n in range(publisher.PER_PAGE)]
             return [] if remote.hide_issue else list(copy.deepcopy(remote.issues).values())
         if path.startswith(f"repos/{REPO}/issues/"):
             return copy.deepcopy(remote.issues[int(path.rsplit("/", 1)[1])])
@@ -153,6 +161,28 @@ def test_saturated_or_stale_search_is_not_absence(owned, monkeypatch):
     owned.state["approval"] = "different approval"
     result = receipt(owned, request(evidence=complete))
     assert result["status"] == "not_filed" and owned.remote.creates == 0
+
+
+def test_full_repository_listing_uses_exact_indexed_marker_before_fresh_create(owned):
+    owned.remote.full_listing = True
+    payload = request(evidence=search(owned))
+    owned.remote.marker_search_partial = True
+    assert "marker lookup was incomplete" in receipt(owned, payload)["reason"]
+    assert owned.remote.creates == 0
+    owned.remote.marker_search_partial = False
+    assert receipt(owned, payload)["status"] == "created"
+    assert owned.remote.creates == 1
+
+
+def test_full_repository_listing_can_reuse_an_older_exact_marker(owned):
+    owned.remote.full_listing = True
+    marker = followups.presentation(owned.progress, owned.settings)["known_issues"][0]["tracking_marker"]
+    prior = issue(8, state="closed", body=f"Prior evidence.\n\n{marker}\n")
+    owned.remote.issues[8] = prior
+    owned.remote.marker_searches = [prior]
+    observed = receipt(owned, request())
+    assert observed["status"] == "reused" and observed["url"] == prior["html_url"]
+    assert owned.remote.creates == 0
 
 
 def test_each_candidate_needs_an_explicit_decision_and_unchanged_search(owned):
