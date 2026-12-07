@@ -164,6 +164,23 @@ def managed(body):
     return blocks
 
 
+def region_sections(body, start, end):
+    offsets = [0]
+    for line in body.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    headings, lineage = [(0, ())], []
+    for first, _, level, name in heading_rows(body):
+        while lineage and lineage[-1][0] >= level:
+            lineage.pop()
+        lineage.append((level, name))
+        headings.append((offsets[first], tuple(lineage)))
+    selected = tuple(next(path for offset, path in reversed(headings) if offset <= position)
+                     for position in (start, end - 1))
+    require(all(sum(path == section for _, path in headings) == 1 for section in selected),
+            "Requested section is ambiguous; inspect the fresh description")
+    return selected
+
+
 def edit_body(original, live, edits):
     require(isinstance(edits, list), "Body edits must be an ordered list of exact regions")
     positions = []
@@ -177,6 +194,10 @@ def edit_body(original, live, edits):
             require(old >= 0 and original.find(before, old + 1) < 0
                     and start >= 0 and live.find(before, start + 1) < 0,
                     "Requested region changed or is ambiguous; inspect the fresh description")
+            if original != live:
+                require(region_sections(original, old, old + len(before)) ==
+                        region_sections(live, start, start + len(before)),
+                        "Requested region moved to a different section; inspect the fresh description")
         else:
             require(not original and not live and len(edits) == 1, "An empty region requires an unchanged empty body")
             start = 0

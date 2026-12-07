@@ -90,6 +90,9 @@ def test_conflicts_and_managed_sections_do_not_write(monkeypatch):
     cases = [
         (snapshot(BODY.replace("Original overview.", "Human overview."), revisions=(1, 2)),
          "Original overview.", None, "region changed"),
+        (snapshot(BODY.replace("Original overview.", "Human overview.") +
+                  "\n## Reviewer notes\n\nOriginal overview.\n", revisions=(1, 2)),
+         "Original overview.", None, "region moved to a different section"),
         (snapshot(title="Human title", revisions=(1,)), "Original overview.", "New title", "title changed"),
         (initial, "Existing issue.", None, "managed"),
         (initial, "Audit link", None, "managed"),

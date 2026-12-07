@@ -17,10 +17,11 @@ INSTRUCTION_SETTINGS = frozenset({
     'documentation-first', 'engineering-judgment', 'scope-exactly-what-asked',
     'writer-quality-guidance',
 })
+WORKFLOW_SETTINGS = frozenset({'pr-description-preservation'})
 
 
 def setting_groups(names):
-    groups = {title: {} for title in ('Hooks', 'Instructions', 'Autonomous development', 'Reviews', 'Skills')}
+    groups = {title: {} for title in ('Hooks', 'Instructions', 'Autonomous development', 'Reviews', 'Workflows', 'Skills')}
     for name in names:
         if name in HOOK_SETTINGS:
             title = 'Hooks'
@@ -34,6 +35,8 @@ def setting_groups(names):
                 'autonomous-development-')
         elif name.startswith('review-'):
             title, public = 'Reviews', 'review:' + name.removeprefix('review-')
+        elif name in WORKFLOW_SETTINGS:
+            title, public = 'Workflows', 'workflow:' + name
         elif name.startswith('skill:'):
             title, public = 'Skills', name
         else:
