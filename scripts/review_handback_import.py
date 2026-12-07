@@ -164,6 +164,8 @@ def decisions(rows, known, issues, actor, identity, adjudication, mapped):
     assembly = ((adjudication or {}).get("merge") or {}).get("assembly", {})
     assessments = {item["key"]: item for item in assembly.get("assessments", [])}
     issue_by_ref = {tuple(observed["reference"]): mapping["issue"] for mapping, observed in mapped}
+    assembly_issues = {issue_by_ref.get((ref["attempt"], ref["key"]))
+                       for assessment in assessments.values() for ref in assessment["sources"]}
     events, seen = [], set()
     for row in rows:
         ledger.fields(row, "issue validation disposition severity reason assessment independent fix_eligible accepted_risk")
@@ -178,7 +180,7 @@ def decisions(rows, known, issues, actor, identity, adjudication, mapped):
         strings(row["independent"]["evidence"])
         selected = row["assessment"]
         if isinstance(selected, dict):
-            require(not assembly, "Use the retained final assessment key for an assembled handback")
+            require(issue not in assembly_issues, "Use the retained final assessment key for an assembled issue")
             require(selected.get("key") == issue and selected.get("validation") == row["validation"],
                     "Explicit assessment must identify the same ledger issue and validation")
             review_assembly_fields(selected)

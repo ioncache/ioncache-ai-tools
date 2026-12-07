@@ -111,6 +111,29 @@ def test_import_keeps_rejected_and_repeated_observations_and_exact_inputs(source
     assert {item.stem: item.read_bytes() for item in archive.iterdir()} == inputs
 
 
+def test_assembled_handback_can_settle_a_historical_only_candidate(source):
+    fixture = Fixture(source)
+    collected = collect(fixture, candidates=True)
+    adjudication = json.loads(collected["adjudication"])
+    assessment = adjudication["merge"]["assembly"]["assessments"][0]
+    active = [({"issue": "active"}, {"reference": [ref["attempt"], ref["key"]]})
+              for ref in assessment["sources"]]
+    mapped = [*active, ({"issue": "historical"}, {"reference": ["superseded", "retained-claim"]})]
+    known = {"active": "F001", "historical": "F002"}
+    row = {"issue": "historical", "validation": "invalid", "severity": "Low", "disposition": "ignored",
+           "reason": "Independently refuted the historical observation",
+           "assessment": {**assessment, "key": "historical", "sources": []},
+           "independent": {"worker": None, "source": "Retained independent review",
+                           "evidence": ["Checked the superseded claim against the frozen source"]},
+           "fix_eligible": False, "accepted_risk": None}
+    [decision] = importer.decisions([row], known, {"historical"}, "owner", "fixture", adjudication, mapped)
+    assert decision["id"] == "F002"
+    assert json.loads(decision["evidence"][0])["assessment"] == row["assessment"]
+    with pytest.raises(ValueError, match="Use the retained final assessment key"):
+        importer.decisions([{**row, "issue": "active", "assessment": {**row["assessment"], "key": "active"}}],
+                           known, {"active"}, "owner", "fixture", adjudication, mapped)
+
+
 @pytest.mark.parametrize("checkpoint", ("before-witness", "after-witness"))
 def test_batch_interruption_restores_exact_witnessed_history(source, monkeypatch, checkpoint):
     fixture = Fixture(source)
