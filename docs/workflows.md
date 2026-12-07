@@ -32,7 +32,7 @@ Every skill's inputs, supported flags, defaults, and meanings are listed in
 | [../skills/investigate/SKILL.md](../skills/investigate/SKILL.md) | The feature, workflow, or system to explain without changes |
 | [../skills/review-code/SKILL.md](../skills/review-code/SKILL.md) | A file, directory, repository, branch, or PR; defaults to the active PR or branch changes |
 | [../skills/review-dependabot-pr/SKILL.md](../skills/review-dependabot-pr/SKILL.md) | The dependency-update PR, including grouped updates; a saved run directory when resuming |
-| [../skills/verify-unresolved-pr-comments/SKILL.md](../skills/verify-unresolved-pr-comments/SKILL.md) | Invoke from the branch with the active PR |
+| [../skills/verify-unresolved-pr-comments/SKILL.md](../skills/verify-unresolved-pr-comments/SKILL.md) | Pass a GitHub PR URL or invoke from the branch with the active PR |
 | [../skills/post-pr-review-comments/SKILL.md](../skills/post-pr-review-comments/SKILL.md) | The PR, findings or comments, and whether to draft, edit, reply, or post; new inline comments prefer pending reviews, requested replies post directly, and the skill never submits a review |
 | [../skills/write-pr-descriptions/SKILL.md](../skills/write-pr-descriptions/SKILL.md) | The PR or branch and the requested drafting or editing task |
 | [../skills/review-triage-loop/SKILL.md](../skills/review-triage-loop/SKILL.md) | An explicit target, optional round limit, or saved ledger |
