@@ -128,6 +128,20 @@ def test_material_update_does_not_inflate_unique_total(workflow):
     assert current["round"]["total"] == 1 and current["round"]["streak"] == 0
 
 
+def test_report_explains_why_a_material_update_withdrew_a_finding(workflow):
+    _, _, _, apply = workflow
+    responded(apply, 1, ["candidate"])
+    apply("assess", round=1, candidate=0, assessment=assessment())
+    apply("finish", round=1)
+    apply("delivered", round=1)
+    responded(apply, 2, ["evidence refuting the candidate"])
+    apply("assess", round=2, candidate=0, assessment=assessment(
+        action="None", known=False, material_update=True, reason="The active caller cannot reach it"))
+    current = apply("finish", round=2)
+    assert current["round"]["material"] == ["F001"] and current["round"]["total"] == 1
+    assert "F001 withdrawn (round 2): The active caller cannot reach it" in current["report"]
+
+
 def test_init_opt_out_does_not_create_ledger(source, tmp_path, monkeypatch, capsys):
     storage = tmp_path / "private-storage"
     monkeypatch.chdir(source)

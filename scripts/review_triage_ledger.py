@@ -47,7 +47,8 @@ def initial(saved):
     fields(saved["scope"], "target base exclusions")
     text(saved["scope"]["target"])
     return {"cap": capacity(saved["cap"]), "rounds": [], "findings": {}, "ever": set(),
-            "streak": 0, "support": saved["support"], "stale": set(), "paused": False, "refresh_updates": set()}
+            "streak": 0, "support": saved["support"], "stale": set(), "paused": False,
+            "refresh_updates": set(), "withdrawals": []}
 
 
 def active(state):
@@ -131,6 +132,13 @@ def finish(state, row):
     current = {item["id"] for item in state["findings"].values() if reportable(item)}
     row["new"] = sorted(current - state["ever"])
     row["material"] = sorted(row["updates"] & state["ever"])
+    for item in state["findings"].values():
+        if item["id"] not in row["material"] or reportable(item):
+            continue
+        previous = next((entry["assessment"] for entry in reversed(item["history"])
+                         if entry["source"]["round"] != row["number"]), None)
+        if previous and reportable(previous):
+            state["withdrawals"].append((item["id"], f"round {row['number']}", item["reason"]))
     state["ever"].update(current)
     state["streak"] = 0 if row["new"] or row["material"] else state["streak"] + 1
     row.update(status="complete", streak=state["streak"], total=len(state["ever"]))
@@ -205,11 +213,16 @@ def apply(saved, state, event):
         state.update(streak=0, support=event["support"], stale=set(state["findings"]))
     elif kind == "reassess":
         fields(event, "type assessment")
-        require(event["assessment"]["issue"] in state["stale"], "Revalidate a recorded stale conclusion")
-        identity = assess(state, event["assessment"], {"round": None, "checkpoint": "evidence refresh"})
-        if event["assessment"]["material_update"] and identity in state["ever"]:
+        assessment = event["assessment"]
+        issue = assessment["issue"]
+        require(issue in state["stale"], "Revalidate a recorded stale conclusion")
+        was_reportable = reportable(state["findings"][issue])
+        identity = assess(state, assessment, {"round": None, "checkpoint": "evidence refresh"})
+        if assessment["material_update"] and identity in state["ever"]:
             state["refresh_updates"].add(identity)
-        if reportable(state["findings"][event["assessment"]["issue"]]):
+            if was_reportable and not reportable(assessment):
+                state["withdrawals"].append((identity, "evidence refresh", assessment["reason"]))
+        if reportable(assessment):
             state["ever"].add(identity)
     else:
         require(kind in ("register", "response", "assess", "finish", "fail", "delivered"), "Unknown ledger event")
@@ -235,6 +248,10 @@ def markdown(state):
         lines.append(f"| {row['number']} | {new} | {material} | {row['total']} | {row['status']} |")
     if state["refresh_updates"]:
         lines.extend(["", "Material updates from evidence refresh: " + ", ".join(sorted(state["refresh_updates"]))])
+    if state["withdrawals"]:
+        lines.extend(["", "## Withdrawn findings", ""])
+        lines.extend(f"- {identity} withdrawn ({origin}): {reason}"
+                     for identity, origin, reason in state["withdrawals"])
     findings = sorted(state["findings"].values(), key=lambda item: (item["priority"], item["id"]))
     for heading, selected in (("Actions and uncertainties", [item for item in findings if item["action"] != "None"]),
                               ("Known issues not fixed here", [item for item in findings if item["known"]])):
