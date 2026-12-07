@@ -11,7 +11,7 @@ HOOK_SETTINGS = frozenset({
     'answer-questions', 'answer-questions-warning-deduplication',
     'autonomous-development-explicit-only', 'block_raw_worktree_add',
     'context-handoff', 'docs-cache', 'fix_emdash', 'no_broad_process_kill', 'no-manual-lockfile-edit',
-    'no_manual_lockfile_edit_bash', 'plugin-settings-ui', 'response-validation',
+    'no_manual_lockfile_edit_bash', 'plugin-settings-ui', 'prompt-output-renderer', 'response-validation',
 })
 INSTRUCTION_SETTINGS = frozenset({
     'documentation-first', 'engineering-judgment', 'scope-exactly-what-asked',
