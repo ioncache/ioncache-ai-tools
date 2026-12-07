@@ -21,6 +21,9 @@ constraints. Inventory indirect changes even when their direct parent is pinned.
 For npm lockfiles, use [the maintained inventory and checkpoint helper](NPM.md)
 before assigning package research. Continue to inventory non-npm inputs and
 any explicit helper gaps through the existing workflow.
+For supported npm package units, use [the artifact and release helper](ARTIFACTS.md)
+to prepare evidence for the source and release steps. It does not replace
+semantic inspection, advisory research, or project verification.
 
 For each changed resolution, record:
 

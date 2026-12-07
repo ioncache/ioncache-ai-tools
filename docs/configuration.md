@@ -259,6 +259,7 @@ remain after synchronization finishes.
 | `review-triage-ledger` | Durable discovery rounds and generated stopping decisions for new review-triage-loop runs; disabling it keeps the legacy Markdown protocol available and does not strand existing JSON runs |
 | `pr-description-preservation` | Template discovery and scoped PR description edits with freshness and read-back checks; disabling it keeps the manual writing workflow available |
 | `npm-review-inventory` | Pinned npm resolution inventory and package checkpoints for dependency review; disabling it leaves the manual dependency-review workflow available |
+| `npm-review-artifacts` | Verified inert npm artifact copies and supported release evidence; disabling it leaves manual inspection and release-source research available |
 | `review-<category>` | Independent coverage for a shipped review category; all enabled by default |
 | `scope-exactly-what-asked` | Scope guidance, without stored permission or request-freshness checks |
 | `skill:<name>` | A shipped skill, such as `skill:review-code` |
