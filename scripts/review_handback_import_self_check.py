@@ -201,10 +201,17 @@ def test_focused_import_requires_exact_correction_and_independent_impact(source)
     evidence = {"handoff": ledger.encode(handoff)}
     with pytest.raises(ValueError, match="separate impact validator"):
         importer.import_handback(source, *args_for(path, 10, plan, evidence, owner(focused=True)))
+    blocked = importer.import_handback(source, *args_for(
+        path, 10, plan, evidence, owner(focused=True, partial=True)))
+    assert blocked["outcome"] == "blocked"
+    events = json.loads(path.read_bytes())["events"]
+    assert "separate impact validator" in json.loads(events[-1]["reason"])["impact_error"]
+    assert not any(event["type"] == "fixes_reviewed" for event in events)
+    resumed = apply(source, path, blocked["revision"], "resume")
     handoff["other_workers"].append({"role": "validator", "worker": None, "impact_assessment": {
         "before": before, "after": after, **request["correction"]["impact"]}})
     state = importer.import_handback(source, *args_for(
-        path, 10, plan, {"handoff": ledger.encode(handoff)}, owner(focused=True)))
+        path, resumed["revision"], plan, {"handoff": ledger.encode(handoff)}, owner(focused=True)))
     assert state["phase"] == "validating_fixes"
     cycle, = state["loops"][0]["cycles"]
     assert cycle["before"] == before and cycle["after"] == after and not cycle["complete"]

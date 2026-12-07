@@ -24,7 +24,7 @@ Create the owner JSON with these exact top-level fields:
 | `observations` | One `{attempt, candidate, issue, summary, severity, locations}` per candidate in each retained attempt, including historical, duplicate and rejected candidates. Use the same `issue` key for observations of the same underlying behavior; use explicit severity and a list of source locations. |
 | `decisions` | One `{issue, validation, disposition, severity, reason, assessment, independent, fix_eligible, accepted_risk}` per issue requiring settlement. For assembled handbacks, `assessment` is the retained final assessment key; for aggregate handbacks without an assembly, supply the complete structured independent assessment keyed to the ledger issue. `validation` must match that assessment. `independent` is `{worker, source, evidence}` with observed identity or `null` and evidence text entries. Keep `accepted_risk` null unless actually authorized; `fix_eligible` is an explicit Boolean. |
 | `checks` | Existing schema-1 verification check records for a full review. Use `[]` for focused review because its checks are in `fix_done`. |
-| `incomplete` | `null` for complete coverage with settled decisions; otherwise `{outcome, reason}` and empty `decisions`. Use the existing blocked/interrupted/failed/stalled semantics. |
+| `incomplete` | `null` for complete coverage with settled decisions; otherwise `{outcome, reason}` and empty `decisions`. A focused review can stay incomplete when independent impact evidence is missing or mismatched. Use the existing blocked/interrupted/failed/stalled semantics. |
 
 Resolve `../../scripts/review_handback_import.py` from this skill's directory
 and run from the reviewed worktree:

@@ -226,7 +226,16 @@ def build(path, saved, state, plan, handoff, adjudication, owner, identity):
     if full and (checked["structurally_complete"] or owner["checks"]):
         checks_valid(owner["checks"])
     require(full or owner["checks"] == [], "Focused review keeps checks on the existing fix_done event")
-    if not checked["structurally_complete"] or full and not checks_pass(owner["checks"]):
+    incomplete = not checked["structurally_complete"] or full and not checks_pass(owner["checks"])
+    impact_error = None
+    if not full and not incomplete:
+        try:
+            require_impact(plan, handoff)
+        except ValueError as error:
+            if owner["incomplete"] is None:
+                raise
+            impact_error = str(error)
+    if incomplete or impact_error:
         require(not owner["decisions"], "Do not import final dispositions for incomplete coverage")
         ledger.fields(owner["incomplete"], "outcome reason")
         outcome = owner["incomplete"]["outcome"]
@@ -234,10 +243,9 @@ def build(path, saved, state, plan, handoff, adjudication, owner, identity):
         return [*rows, event("stop", actor, identity, outcome=outcome, reason={
             "phase_plan": plan, "owner_reason": ledger.text(owner["incomplete"]["reason"]),
             "checks": checked, "verification_checks": owner["checks"], "active": handoff["active"],
+            **({"impact_error": impact_error} if impact_error else {}),
             "attempts": handoff["attempts"], "other_workers": handoff["other_workers"]})]
     require(owner["incomplete"] is None, "Completed handback cannot carry an incomplete disposition")
-    if not full:
-        require_impact(plan, handoff)
     done = event("review_done" if full else "fixes_reviewed", actor, identity,
                  passes=completed_passes(plan, handoff, index, checked),
                  reason={"plan_identity": plan["identity"], "phase_id": plan["phase_id"],
