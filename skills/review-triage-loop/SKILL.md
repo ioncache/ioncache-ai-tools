@@ -7,7 +7,8 @@ description: Repeatedly reviews code or design documents without changing them, 
 
 Discover broadly, validate independently, and report selectively. Keep the
 reviewed target unchanged. Read the [workflow](WORKFLOW.md) and
-[ledger protocol](LEDGER.md) before starting.
+[maintained ledger protocol](CHECKPOINTS.md) before starting. Use
+[LEDGER.md](LEDGER.md) for legacy Markdown runs, non-Git targets, or opt-out.
 
 ## Invocation
 
@@ -16,8 +17,8 @@ Accept an explicit file, directory, repository, or branch/PR change target:
 ```text
 review-triage-loop docs/architecture.md
 review-triage-loop branch --max-rounds 10
-review-triage-loop --resume /absolute/private/run/REVIEW_LEDGER.md
-review-triage-loop --resume /absolute/private/run/REVIEW_LEDGER.md --max-rounds 8
+review-triage-loop --resume /absolute/private/run/TRIAGE_LEDGER.json
+review-triage-loop --resume /absolute/private/run/TRIAGE_LEDGER.json --max-rounds 8
 ```
 
 New runs default to **five rounds maximum**. `--max-rounds N` must be a positive
@@ -83,5 +84,5 @@ Never send private source or ledger content to third-party services. Never
 point a reviewer to the run directory or ledger. Its only supplied history
 is the issue inventory embedded in its assignment.
 
-These are coordinator instructions, not mechanically enforced counters or
-filesystem isolation. The ledger records judgments; it does not prove them.
+The helper computes counters and stopping decisions, not reviewer permissions.
+The ledger records judgments; it does not prove them.
