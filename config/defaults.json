@@ -67,6 +67,7 @@
     "review-pr-feedback": true,
     "review-triage-ledger": true,
     "pr-description-preservation": true,
+    "npm-review-inventory": true,
     "review-report-assembly": true,
     "review-partial-consolidation": true,
     "review-coverage-recovery": true,
