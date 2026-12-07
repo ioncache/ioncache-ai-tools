@@ -22,6 +22,7 @@ FALLBACK = "# Overview\n\n# Details\n"
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+LIST_ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 CHECKBOX = re.compile(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+\S.*)$")
 AUDIT_START = "<!-- ioncache-audit:start -->"
 AUDIT_END = "<!-- ioncache-audit:end -->"
@@ -109,11 +110,12 @@ def heading_rows(source):
         if heading:
             yield i, i, len(heading[1]), re.sub(r"[ \t]+#+$", "", heading[2]).strip()
             previous = None
-        elif marker and previous:
-            yield i - 1, i, 1 if marker[1].startswith("=") else 2, previous
+        elif marker:
+            if previous:
+                yield i - 1, i, 1 if marker[1].startswith("=") else 2, previous
             previous = None
         else:
-            previous = line.strip() or None
+            previous = None if LIST_ITEM.match(line) else line.strip() or None
 
 
 def scaffold(source, sections, checklist):

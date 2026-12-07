@@ -46,6 +46,13 @@ def test_template_discovery_requires_selection_and_ignores_untracked_templates(s
     assert selected["template"] == names[0] and selected["body"] == "# Changed scope\n"
 
 
+def test_thematic_break_after_list_does_not_create_a_template_section():
+    template = "## Details\n\n- [ ] Confirm deployment (optional)\n---\n\nOther section\n------------\n"
+    result = descriptions.scaffold(template, {}, {})
+    assert result["body"] == template
+    assert result["sections"] == [{"id": "1", "heading": "Details"}, {"id": "2", "heading": "Other section"}]
+
+
 def test_scaffold_preserves_checklist_and_fenced_examples():
     template = ("# Overview (optional)\n<!-- Author instruction -->\n\n"
                 "~~~markdown\n# Not a section\n- [ ] Template example\n~~~\n\n"
