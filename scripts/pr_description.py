@@ -196,13 +196,20 @@ def scaffold(source, sections, checklist):
             "sections": [{"id": str(i + 1), "heading": row[3]} for i, row in enumerate(headings)]}
 
 
-def managed(body):
+def managed(body, *, include_known=True):
     blocks = []
     if AUDIT_START in body or AUDIT_END in body:
         require(body.count(AUDIT_START) == body.count(AUDIT_END) == 1, "Audit link markers are ambiguous")
         start, end = body.index(AUDIT_START), body.index(AUDIT_END)
         require(start < end, "Audit link markers are inverted")
         blocks.append(body[start:end + len(AUDIT_END)])
+    if not include_known:
+        return blocks
+    return blocks + known_issues(body)
+
+
+def known_issues(body):
+    blocks = []
     lines = body.splitlines(keepends=True)
     headings = list(heading_rows(body))
     for i, (start, _, level, name) in enumerate(headings):
@@ -229,7 +236,7 @@ def region_sections(body, start, end):
     return selected
 
 
-def edit_body(original, live, edits):
+def edit_body(original, live, edits, *, owned_known=None):
     require(isinstance(edits, list), "Body edits must be an ordered list of exact regions")
     positions = []
     for edit in edits:
@@ -255,7 +262,15 @@ def edit_body(original, live, edits):
         require(end <= boundary, "Requested body regions overlap")
         result = result[:start] + after + result[end:]
         boundary = start
-    require(managed(result) == managed(live), "Scoped edits must preserve managed audit and known-issue regions")
+    if owned_known is not None:
+        ledger.fields(owned_known, "before after")
+        require(isinstance(owned_known["before"], list) and isinstance(owned_known["after"], list)
+                and known_issues(original) == known_issues(live) == owned_known["before"]
+                and known_issues(result) == owned_known["after"] and len(owned_known["after"]) <= 1,
+                "Existing known-issue section changed or proposed section differs from reviewed text")
+    preserve_known = owned_known is None
+    require(managed(result, include_known=preserve_known) == managed(live, include_known=preserve_known),
+            "Scoped edits must preserve managed audit and known-issue regions")
     require(checklist_lines(result) == checklist_lines(live), "Scoped prose edits must preserve existing checklist lines")
     return result
 
@@ -317,11 +332,11 @@ def mutation(url, patch):
                     f"repos/{repo}/pulls/{number}", "--input", "-"], data=encode(patch))
 
 
-def apply(url, observed, edits, title, *, execute=False):
+def apply(url, observed, edits, title, *, execute=False, owned_known=None, before_write=None):
     live = observe(url)
     history_continuity(observed, live)
     require(isinstance(edits, list), "Body edits must be an ordered list of exact regions")
-    body = edit_body(observed["body"], live["body"], edits) if edits else live["body"]
+    body = edit_body(observed["body"], live["body"], edits, owned_known=owned_known) if edits or owned_known else live["body"]
     patch = {"body": body} if body != live["body"] else {}
     if title is not None:
         ledger.text(title)
@@ -331,6 +346,8 @@ def apply(url, observed, edits, title, *, execute=False):
     if not execute or not patch:
         return {"url": live["url"], "observed": live, "patch": patch, "applied": False}
     require(live["viewerCanUpdate"], "The authenticated account cannot edit this pull request")
+    if before_write is not None:
+        before_write(live, patch)
     uncertain = False
     try:
         mutation(url, patch)

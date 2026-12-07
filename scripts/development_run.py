@@ -1051,6 +1051,10 @@ def request(state, settings):
             "lifecycle": state.get("lifecycle", 1),
             "verification_requirements": lifecycle.verification_requirements(state, assignment),
             "check_runner_enabled": operations.enabled(settings),
+            "owned_publication_enabled": (
+                lifecycle.enabled(state) and not finishing.active(state, assignment) and
+                operations.enabled(settings, operations.OWNED_PUBLICATION_FEATURE) and
+                (Path(state["store"]) / "executor/scripts/development_publication.py").is_file()),
             "worker_scratch_enabled": operations.enabled(settings, "autonomous-development-worker-scratch"),
             "contaminated_category_recovery_enabled": operations.enabled(
                 settings, "review-contaminated-category-recovery"),

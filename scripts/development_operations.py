@@ -20,6 +20,7 @@ import review_ledger as review
 
 CHECK_FEATURE = "autonomous-development-check-runner"
 PUBLICATION_FEATURE = "autonomous-development-publication-observation"
+OWNED_PUBLICATION_FEATURE = "autonomous-development-owned-publication"
 OUTPUT_BYTES = 65536
 
 
