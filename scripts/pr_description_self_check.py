@@ -1,0 +1,116 @@
+"""Exercise template discovery and scoped edits without GitHub mutations."""
+
+import copy
+import json
+
+import pytest
+
+import pr_description as descriptions
+import review_ledger as ledger
+from review_setup_self_check import source
+
+
+URL = "https://github.com/example/project/pull/3"
+BODY = ("# Overview\n\nOriginal overview.\n\n"
+        "## Checklist\n\n- [ ] Preserve this task\n\n"
+        "## Known issues not fixed here\n\nExisting issue.\n\n"
+        "## Audit\n\n<!-- ioncache-audit:start -->\nAudit link\n<!-- ioncache-audit:end -->\n")
+
+
+def snapshot(body=BODY, title="Original title", revisions=()):
+    nodes = [{"id": f"edit-{number}", "editedAt": f"timestamp-{number}", "deletedAt": None}
+             for number in reversed(revisions)]
+    return {"id": "PR-native-id", "number": 3, "title": title, "body": body, "url": URL,
+            "lastEditedAt": nodes[0]["editedAt"] if nodes else None, "viewerCanUpdate": True,
+            "userContentEdits": {"totalCount": len(nodes), "nodes": nodes}}
+
+
+def test_template_discovery_requires_selection_and_ignores_untracked_templates(source, monkeypatch, capsys):
+    monkeypatch.chdir(source)
+    assert descriptions.main(["scaffold"]) == 0
+    fallback = json.loads(capsys.readouterr().out)
+    assert fallback["template"] is None and fallback["body"] == descriptions.FALLBACK
+    names = ("docs/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE/maintenance.md")
+    for name in names:
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("# Changed scope (optional)\n")
+    (source / "pull_request_template.md").write_text("# Untracked\n")
+    ledger.git(source, ["add", "--", *names])
+    ledger.git(source, ["commit", "-m", "fixture templates"])
+    assert descriptions.main(["scaffold"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["selection_required"] and result["candidates"] == sorted(names)
+    assert descriptions.main(["scaffold", "--ref", result["commit"], "--template", names[0]]) == 0
+    selected = json.loads(capsys.readouterr().out)
+    assert selected["template"] == names[0] and selected["body"] == "# Changed scope\n"
+
+
+def test_scaffold_preserves_checklist_and_fenced_examples():
+    template = ("# Overview (optional)\n<!-- Author instruction -->\n\n"
+                "~~~markdown\n# Not a section\n- [ ] Template example\n~~~\n\n"
+                "Checklist\n---------\n- [ ] Keep the exact task text\n")
+    result = descriptions.scaffold(template, {"1": "Proposed description."},
+                                   {"Keep the exact task text": "Confirmed in fixture"})
+    assert [row["id"] for row in result["sections"]] == ["1", "2"]
+    assert "Author instruction" not in result["body"]
+    assert "~~~markdown\n# Not a section\n- [ ] Template example\n~~~" in result["body"]
+    assert "Checklist\n---------\n- [x] Keep the exact task text" in result["body"]
+    assert result["body"].startswith("# Overview\n\nProposed description.")
+    with pytest.raises(ValueError, match="existing task"):
+        descriptions.scaffold(template, {}, {"Template example": "Fenced text is not a task"})
+
+
+def test_preview_and_apply_preserve_unrelated_edits_and_reconcile_lost_response(monkeypatch):
+    initial = snapshot(revisions=(1,))
+    changed_elsewhere = BODY + "\n## Reviewer notes\n\nHuman wording.\n"
+    live = snapshot(changed_elsewhere, title="Human title change", revisions=(1, 2))
+    edits = [{"before": "Original overview.", "after": "Revised overview."}]
+    expected = changed_elsewhere.replace("Original overview.", "Revised overview.")
+    monkeypatch.setattr(descriptions, "observe", lambda url: live)
+    preview = descriptions.apply(URL, initial, edits, None)
+    assert preview["patch"] == {"body": expected} and not preview["applied"]
+    calls = []
+
+    def lost_response(url, patch):
+        calls.append((url, patch))
+        raise OSError("fixture loses successful response")
+
+    monkeypatch.setattr(descriptions, "mutation", lost_response)
+    results = iter([live, snapshot(expected, title=live["title"], revisions=(1, 2, 3))])
+    monkeypatch.setattr(descriptions, "observe", lambda url: next(results))
+    result = descriptions.apply(URL, initial, edits, None, execute=True)
+    assert result["applied"] and result["reconciled"]
+    assert calls == [(URL, {"body": expected})]
+
+
+def test_conflicts_and_managed_sections_do_not_write(monkeypatch):
+    monkeypatch.setattr(descriptions, "mutation", lambda *args: pytest.fail("Unexpected mutation"))
+    initial = snapshot(revisions=(1,))
+    cases = [
+        (snapshot(BODY.replace("Original overview.", "Human overview."), revisions=(1, 2)),
+         "Original overview.", None, "region changed"),
+        (snapshot(title="Human title", revisions=(1,)), "Original overview.", "New title", "title changed"),
+        (initial, "Existing issue.", None, "managed"),
+        (initial, "Audit link", None, "managed"),
+        (initial, "Preserve this task", None, "checklist"),
+    ]
+    for current, region, title, error in cases:
+        monkeypatch.setattr(descriptions, "observe", lambda url: current)
+        with pytest.raises(ValueError, match=error):
+            descriptions.apply(URL, initial, [{"before": region, "after": "Replacement"}], title, execute=True)
+    unavailable = copy.deepcopy(initial)
+    unavailable["userContentEdits"]["nodes"] = []
+    monkeypatch.setattr(descriptions, "observe", lambda url: unavailable)
+    with pytest.raises(ValueError, match="history is incomplete"):
+        descriptions.apply(URL, initial, [], "New title", execute=True)
+
+
+def test_readback_mismatch_reports_uncertainty_without_retry(monkeypatch):
+    initial = snapshot()
+    calls = []
+    monkeypatch.setattr(descriptions, "observe", lambda url: initial)
+    monkeypatch.setattr(descriptions, "mutation", lambda url, value: calls.append(value))
+    with pytest.raises(ValueError, match="Read-back differs"):
+        descriptions.apply(URL, initial, [], "New title", execute=True)
+    assert calls == [{"title": "New title"}]
