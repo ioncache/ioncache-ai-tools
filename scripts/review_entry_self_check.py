@@ -24,6 +24,7 @@ def start(source, **kwargs):
 
 
 def test_pending_preparations_reuse_one_definition_not_workers_or_results(source):
+    (source / "app.js").write_text("export const value = 1;\n")
     first, second = start(source), start(source)
     original, alternative = decisions_for(first), decisions_for(second)
     original["project_sources"] = [{"category": "correctness", "path": str(source / "app.txt"),
@@ -34,7 +35,10 @@ def test_pending_preparations_reuse_one_definition_not_workers_or_results(source
     b = entry.prepare(second["setup_file"], alternative)
     assert a["input_bundle"] == b["input_bundle"]
     assert a["plan_identity"] != b["plan_identity"]
-    assert setup.read(a["plan"])["request"]["project_sources"] == setup.read(b["plan"])["request"]["project_sources"]
+    requests = [setup.read(manifest["plan"])["request"] for manifest in (a, b)]
+    assert requests[0]["project_sources"] == requests[1]["project_sources"]
+    assert requests[0]["language_inventory"] == requests[1]["language_inventory"]
+    assert requests[0]["language_inventory"]["app.js"] == first["scope"]["language_detection"]["records"]["app.js"]
     assert setup.read(Path(second["setup_file"]).parent / "proposed-decisions.json") == alternative
     assert all(row["worker"] is None for row in review_run.load(b["run_log"])["assignments"].values())
     assert {row["result_file"] for row in a["launches"]}.isdisjoint(

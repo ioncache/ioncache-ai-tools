@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import review_assignments as assignments
+import review_languages
 import review_ledger as storage
 import review_options
 import review_pr_source
@@ -46,7 +47,7 @@ def options_for(project, argv, context=None):
         parsed, review_options.read_configuration("review-code", project))
 
 
-def source_scope(project, base, *, files=None, all_files=False, head=None):
+def source_scope(project, base, *, files=None, all_files=False, head=None, languages=False):
     root = Path(os.fsdecode(storage.git(project, ["rev-parse", "--show-toplevel"])).strip()).resolve()
     current = storage.fingerprint(None, root)
     commit = storage.git(root, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"])
@@ -80,11 +81,19 @@ def source_scope(project, base, *, files=None, all_files=False, head=None):
             body = storage.git(root, ["show", f"{base}:{name}"])
             entry = {"mode": "deleted", "blob": storage.digest(body)}
         inventory[name] = entry
+    scope = {"root": str(root), "base": base, "comparison_ref": commit,
+             "snapshot": current["snapshot"], "head": current["manifest"]["head"],
+             "files": inventory, "untracked": sorted(set(os.fsdecode(untracked).split("\0")) - {""}),
+             "all_files": all_files, "path_filters": filters}
+    if languages:
+        try:
+            scope["language_detection"] = review_languages.detect(
+                scope, current["manifest"]["files"].get(".gitattributes"))
+        except (OSError, ValueError, storage.LedgerError) as error:
+            scope["language_detection"] = {"records": {}, "unknown": dict.fromkeys(inventory, "detection unavailable"),
+                                           "limitation": str(error)}
     require(current["manifest"] == storage.snapshot(root), "Worktree changed during scope discovery")
-    return {"root": str(root), "base": base, "comparison_ref": commit,
-            "snapshot": current["snapshot"], "head": current["manifest"]["head"],
-            "files": inventory, "untracked": sorted(set(os.fsdecode(untracked).split("\0")) - {""}),
-            "all_files": all_files, "path_filters": filters}
+    return scope
 
 
 def allocate(project, target, scratch_parent=None, context=None):
@@ -106,8 +115,9 @@ def allocate(project, target, scratch_parent=None, context=None):
 
 def decision_template(scope):
     groups = {}
-    for name in scope["files"]:
-        groups.setdefault(Path(name).suffix or "(no extension)", []).append(name)
+    if "language_detection" not in scope:
+        for name in scope["files"]:
+            groups.setdefault(Path(name).suffix or "(no extension)", []).append(name)
     return {
         "objective": None, "constraints": [], "exclusions": [], "project_sources": [],
         "project_categories": [],
@@ -132,6 +142,7 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
     if not config["skill_enabled"] or not config["setup_enabled"]:
         return {"enabled": False, "skill_enabled": config["skill_enabled"],
                 "reason": "Setup disabled; use the existing packet protocol only if the skill is enabled."}
+    languages = config.get("source_languages_enabled", False)
     assignments.text(target, "Resolved target description")
     if context is not None:
         require(isinstance(context, dict) and context.keys() <= {"harness", "lead"},
@@ -144,11 +155,12 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
         if base:
             review_pr_source.ensure_base(root, project, base)
         filters = review_pr_source.caller_filters(project, facts, files)
-        scope = source_scope(root, base or facts["merge_base"], files=filters, all_files=all_files, head=facts["head"])
+        scope = source_scope(root, base or facts["merge_base"], files=filters, all_files=all_files, head=facts["head"],
+                             languages=languages)
         scope["pr"] = facts
     else:
         require(base is not None, "Local-source reviews require an explicit comparison base (--base)")
-        scope = source_scope(project, base, files=files, all_files=all_files, head=head)
+        scope = source_scope(project, base, files=files, all_files=all_files, head=head, languages=languages)
     return initialize(project, target, scope, options, started, scratch_parent, context)
 
 
@@ -230,7 +242,8 @@ def source_inventory(state, decisions):
             require(name in state["scope"]["files"] and name not in inventory,
                     "Language groups must name each scoped file at most once")
             inventory[name] = {key: group[key] for key in ("languages", "evidence")}
-    return inventory
+    captured = state["scope"].get("language_detection", {}).get("records", {})
+    return {**captured, **inventory}
 
 
 def source_record(source):
@@ -382,7 +395,7 @@ def finish(setup, decisions):
         config = review_options.read_configuration("review-code", state["project"])
         require(config["skill_enabled"] and config["setup_enabled"],
                 "Setup or skill disabled; retain existing records and use the permitted fallback")
-        require(config == state["review_options"]["configuration"],
+        require(configuration_matches(config, state["review_options"]["configuration"]),
                 "Configuration changed; retain existing work and reconcile it through the packet protocol")
         plan_path, plan = freeze_plan(state, decisions)
         launches = launch_records(state, plan)
@@ -405,6 +418,12 @@ def finish(setup, decisions):
             "next": "Standalone reviews continue through review_entry.py run; code selects the execution route. "
                     "Pinned controllers retain their existing dispatch protocol. Reservations are not launches; "
                     "reconcile retained native state before dispatch and never rerun the roster."}
+
+
+def configuration_matches(current, frozen):
+    if "source_languages_enabled" not in frozen:
+        current = {key: value for key, value in current.items() if key != "source_languages_enabled"}
+    return current == frozen
 
 
 def inspect(setup):

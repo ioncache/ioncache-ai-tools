@@ -140,8 +140,9 @@ JSDoc runs only for JavaScript scope, not TypeScript or other languages.
 Missing dedicated language/framework guidance does not remove general coverage.
 No automatic exclusions, suggested exclusions or category-selection question.
 Same-purpose project requirements enter the owning category's packet rather
-than a second competing pass. The caller records technical language facts;
-workers establish remaining file-level and semantic applicability.
+than a second competing pass. Standalone setup records supported language
+facts from the pinned source; the caller supplies missing or corrected
+evidence, and workers establish remaining file-level and semantic applicability.
 Writing-skill activation settings do not switch off review categories.
 
 The caller owns scope, permissions, and the nested-versus-flat mode decision.

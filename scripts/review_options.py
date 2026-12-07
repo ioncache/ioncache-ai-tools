@@ -26,7 +26,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-research-cache", "review-run-log", "review-worker-isolation",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
                         "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
-                        "review-source-batches", "review-canonical-output", "review-runner",
+                        "review-source-batches", "review-canonical-output", "review-runner", "review-source-languages",
                         "review-live-progress", "review-coverage-recovery", "review-native-report-correction",
                         "review-claude-auto-permissions", "review-contaminated-category-recovery",
                         "review-pr-source", "review-native-continuation", "review-publication-recovery")
@@ -265,6 +265,7 @@ def read_configuration(skill, project=None):
         "work_progress_enabled": "review-work-progress" in catalog and "review-work-progress" not in disabled,
         "claim_sources_enabled": "review-claim-sources" in catalog and "review-claim-sources" not in disabled,
         "setup_enabled": "review-setup" in catalog and "review-setup" not in disabled,
+        "source_languages_enabled": "review-source-languages" in catalog and "review-source-languages" not in disabled,
         "pr_source_enabled": "review-pr-source" in catalog and "review-pr-source" not in disabled,
         "publication_recovery_enabled": "review-publication-recovery" in catalog and
         "review-publication-recovery" not in disabled,

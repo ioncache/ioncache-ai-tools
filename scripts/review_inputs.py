@@ -25,7 +25,7 @@ def verify(value):
     current = review_options.read_configuration("review-code", value["project"])
     assignments.require(current["skill_enabled"] and current["setup_enabled"],
                         "Setup or skill disabled; retain the bundle and use the permitted direct protocol")
-    assignments.require(current == value["review_options"]["configuration"],
+    assignments.require(setup.configuration_matches(current, value["review_options"]["configuration"]),
                         "Frozen configuration changed; restore it or prepare a distinct comparison cohort")
     scope = value["scope"]
     assignments.require(isinstance(scope["path_filters"], list), "Frozen path filters need a list")
@@ -34,7 +34,8 @@ def verify(value):
                                 all_files=scope["all_files"], head=scope["head"])
     if "pr" in scope:
         actual["pr"] = scope["pr"]
-    normalized_scope = {**scope, "path_filters": actual["path_filters"]}
+    normalized_scope = {key: item for key, item in scope.items() if key != "language_detection"}
+    normalized_scope["path_filters"] = actual["path_filters"]
     assignments.require(actual == normalized_scope,
                         "Frozen source scope changed; restore it or prepare a distinct cohort")
     sources = {key: [setup.source_record(row) for row in value["decisions"][key]]

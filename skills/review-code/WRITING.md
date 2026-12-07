@@ -23,6 +23,8 @@ Before writing, resolve actual language and project evidence with the supplied
 helper command. Replace its context path with your own private JSON file outside
 the repository. Use `files` and `language_inventory` in the review packet format:
 each inspected path maps to `{"languages": ["python"], "evidence": "what was read"}`.
+If standalone setup already captured language evidence for the identical
+source snapshot, reuse its matching records rather than classifying them again.
 Record all actual embedded languages; leave unknown files unclassified rather
 than guessing. For implementation, also inventory applicable project instructions
 as same-purpose `project_sources` or `project_categories` using PACKETS.md's

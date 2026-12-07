@@ -64,6 +64,7 @@
     "review-research-cache": true,
     "review-run-log": true,
     "review-setup": true,
+    "review-source-languages": true,
     "review-input-reuse": true,
     "review-dispatch": true,
     "review-comparison": true,
