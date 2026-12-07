@@ -78,6 +78,17 @@ def test_unsupported_lock_version_does_not_imply_empty_supported_changes(source)
     assert any("Only npm lockfile versions 2 and 3" in gap for gap in data["gaps"])
 
 
+def test_workspace_manifest_change_without_lock_update_is_not_silent(source):
+    name = "packages/workspace/package.json"
+    base = commit(source, {"package-lock.json": lock(), name: {"dependencies": {"leaf": "0.2.0"}}})
+    head = commit(source, {name: {"dependencies": {"leaf": "0.3.0"}}})
+    data = npm.inventory(source, {"comparison_base": base, "target_tip": base, "head": head})
+    unit, = data["packages"].values()
+    assert unit["change"] == "project-metadata"
+    assert unit["before"]["workspace_manifests"][name] != unit["after"]["workspace_manifests"][name]
+    assert data["gaps"] == [f"{name}: workspace manifest changed without a change to the selected npm lockfile"]
+
+
 def test_index_recovery_and_scoped_invalidation_keep_unchanged_work(snapshots, monkeypatch):
     root, pins = snapshots
     directory, data = npm.initialize(root, pins)

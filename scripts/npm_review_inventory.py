@@ -232,6 +232,11 @@ def project_side(root, entries, directory):
         result["lock"]["version"] = lock["lockfileVersion"]
         result["metadata"] = {**root_metadata(root, entries, directory),
                               "lock_format": {"path": selected, "version": lock["lockfileVersion"]}}
+        workspaces = {path_join(directory, path_join(path, "package.json")): None
+                      for path, package in result["packages"].items() if path and package["project_root"]}
+        if workspaces:
+            result["metadata"]["workspace_manifests"] = {
+                path: list(entries[path]) if path in entries else None for path in workspaces}
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         result["gaps"].append(f"{selected}: {error}")
         result["unsupported"] = True
@@ -271,16 +276,26 @@ def inventory(root, pins):
     changes = {name for name in candidates if before.get(name) != after.get(name)}
     directories = {parent(name) for name in candidates if name.rsplit("/", 1)[-1] in LOCKS
                    and "node_modules" not in PurePosixPath(name).parts}
-    tracked = {directory for directory in directories if any(
-        path_join(directory, name) in changes for name in (*LOCKS, "package.json")) or
-        any(path.startswith(path_join(directory, "patches/")) for path in changes)}
     projects, packages = {}, {}
-    for directory in sorted(tracked):
-        project = {role: project_side(root, entries, directory) for role, entries in sides.items()}
-        projects[directory] = project
-        packages.update(changed_units(directory, project["comparison_base"], project["head"]))
     gaps = [f"Unsupported ecosystem input: {name}" for name in sorted(changes)
             if name.rsplit("/", 1)[-1] in OTHER_LOCKS]
+    manifests = {name for name in changes if name.rsplit("/", 1)[-1] == "package.json"}
+    for directory in sorted(directories):
+        direct_change = any(path_join(directory, name) in changes for name in (*LOCKS, "package.json")) or any(
+            path.startswith(path_join(directory, "patches/")) for path in changes)
+        if not direct_change and not any(path.startswith(path_join(directory, "")) for path in manifests):
+            continue
+        project = {role: project_side(root, entries, directory) for role, entries in sides.items()}
+        prior, current = project["comparison_base"], project["head"]
+        workspace_changes = manifests & (prior["metadata"].get("workspace_manifests", {}).keys() |
+                                         current["metadata"].get("workspace_manifests", {}).keys())
+        if not direct_change and not workspace_changes and not any(side.get("unsupported") for side in (prior, current)):
+            continue
+        projects[directory] = project
+        packages.update(changed_units(directory, prior, current))
+        if workspace_changes and prior["lock"] == current["lock"]:
+            gaps.extend(f"{name}: workspace manifest changed without a change to the selected npm lockfile"
+                        for name in sorted(workspace_changes))
     for directory, project in projects.items():
         for role, side in project.items():
             gaps.extend(f"{directory or '<root>'} [{role}]: {gap}" for gap in side["gaps"])
