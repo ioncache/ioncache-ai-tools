@@ -1802,7 +1802,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual(recovered["reports"][1:], state["reports"][1:])
         self.assertEqual(set(assignments.check(plan, revised, recovered)["replacement_rounds_used"].values()), {0})
 
-    def test_continuation_closes_original_claims_and_boundaries_without_repeating_findings(self):
+    def continuation_fixture(self):
         import review_coverage
 
         self.request["review_options"]["configuration"].update(
@@ -1815,6 +1815,8 @@ class ReviewAssignmentTests(unittest.TestCase):
         parent["result"]["candidates"] = [{"key": "original", "origin": "specialist"}]
         parent["result"]["coverage"]["claim_sources"] = [
             {"key": "original", "paths": [], "status": "open", "reason": "Consumer still needs tracing"}]
+        parent["result"]["coverage"]["rejected_hypotheses"] = [
+            {"key": "rejected", "reason": "The suspected caller mismatch was refuted"}]
         assessment = self.report_assessment(parent)
         assessment.update(coverage="incomplete", coverage_gaps=[
             {"id": "trace", "description": "Finish the original producer/consumer trace",
@@ -1826,20 +1828,26 @@ class ReviewAssignmentTests(unittest.TestCase):
         supplement["result"]["coverage"].update(
             resolved_gaps=["trace"], read_log=copy.deepcopy(parent["result"]["coverage"]["read_log"]),
             parent_completion={
-                "claim_sources": [{"key": "original", "paths": ["producer.py", "consumer.py"],
-                                   "status": "complete", "reason": "Traced the original claim's endpoints"}],
+                "claim_sources": [{"key": key, "paths": ["producer.py", "consumer.py"],
+                                   "status": "complete", "reason": "Traced the original claim's endpoints"}
+                                  for key in ("original", "rejected")],
                 "boundary_coverage": "Completed the original boundary inventory",
                 "boundary_traces": [{"boundary": "original delivery", "producer": "producer.py",
-                                     "consumer": "consumer.py", "via": [], "candidate_keys": ["original"],
+                                     "consumer": "consumer.py", "via": [],
+                                     "candidate_keys": ["original", "rejected"],
                                      "evidence": "Followed the value from producer through consumer"}],
             })
+        return plan, handoff, parent, assessment, supplement
+
+    def test_continuation_closes_original_claims_and_boundaries_without_repeating_findings(self):
+        plan, handoff, parent, assessment, supplement = self.continuation_fixture()
         original = copy.deepcopy(parent)
         invalid_parent = copy.deepcopy(parent)
         invalid_parent["result"]["coverage"]["parent_completion"] = {"boundary_coverage": "Not a continuation"}
         with self.assertRaisesRegex(ValueError, "only to a same-reviewer"):
             assignments.check_report(plan, invalid_parent)
         for defect in (None, "claim_sources", "boundary_traces", "read_log", "unrelated-claim", "open-claim",
-                       "unread-parent-source"):
+                       "unread-parent-source", "unrelated-boundary-claim"):
             with self.subTest(defect=defect):
                 continuation = copy.deepcopy(supplement)
                 coverage = continuation["result"]["coverage"]
@@ -1853,6 +1861,8 @@ class ReviewAssignmentTests(unittest.TestCase):
                     coverage["parent_completion"]["claim_sources"][0]["status"] = "open"
                 elif defect == "unread-parent-source":
                     coverage["parent_completion"]["claim_sources"][0]["paths"].append("unread.py")
+                elif defect == "unrelated-boundary-claim":
+                    coverage["parent_completion"]["boundary_traces"][0]["candidate_keys"].append("unknown")
                 current = copy.deepcopy(handoff)
                 current["attempts"].append(continuation)
                 current["active"]["integration"].append(continuation["id"])
@@ -1864,6 +1874,41 @@ class ReviewAssignmentTests(unittest.TestCase):
                 self.assertEqual(progress["coverage_complete"], defect is None, progress)
                 self.assertEqual(parent, original)
                 self.assertEqual(continuation["result"]["candidates"], [])
+
+    def test_parent_boundary_shape_can_be_corrected_before_native_submission_finishes(self):
+        import review_correction
+
+        _, _, parent, _, supplement = self.continuation_fixture()
+        packet, report = supplement["packet"], supplement["result"]
+        packet_file = self.scratch / "coverage-packet.json"
+        packet_file.write_text(json.dumps(packet))
+        job = {"role": "category-reviewer", "session": parent["worker"],
+               "assignment": packet["assignment"], "result_file": packet["result_file"],
+               "report_correction": {
+                   "packet": str(packet_file), "packet_identity": packet["identity"],
+                   "json_recovery": True, "format_recovery": True, "coverage_recovery": True, "limit": 2}}
+        trace = report["coverage"]["parent_completion"]["boundary_traces"][0]
+        invalid = [None, {}, *({**trace, field: value} for field, value in (
+            ("boundary", ""), ("producer", None), ("consumer", 42), ("via", [""]),
+            ("candidate_keys", [""]), ("evidence", "")))]
+        for index, entry in enumerate(invalid):
+            with self.subTest(entry=entry):
+                directory = self.scratch / f"correction-{index}"
+                directory.mkdir()
+                correction = review_correction.Correction(directory, job)
+                draft = copy.deepcopy(report)
+                draft["coverage"]["parent_completion"]["boundary_traces"] = [entry]
+                Path(packet["result_file"]).write_text(json.dumps(draft))
+                checked = correction.submission()
+                self.assertEqual(checked["status"], "invalid")
+                prompt = correction.followup(checked)
+                self.assertIn("Continue this same assignment", prompt)
+                self.assertIn(packet["result_file"], prompt)
+                Path(packet["result_file"]).write_text(json.dumps(report))
+                checked = correction.submission()
+                self.assertEqual(checked["status"], "valid", checked)
+                self.assertIsNone(correction.followup(checked))
+                self.assertEqual(json.loads((directory / "submission-0.original").read_bytes()), draft)
 
     def test_parent_bound_supplement_and_sibling_startup_retry_preserve_rounds_and_merge(self):
         import review_coverage

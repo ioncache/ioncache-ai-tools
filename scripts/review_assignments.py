@@ -619,6 +619,17 @@ def checked_result(attempt, assessed=False, *, require_coverage=True):
         checked_reads(packet, result, complete=require_coverage and (result["outcome"] == "complete" or assessed))
 
 
+def boundary_trace_rows(value):
+    require(isinstance(value, list), "coverage.boundary_traces needs a list")
+    for trace in value:
+        require(isinstance(trace, dict), "Boundary traces must be objects")
+        for field in ("boundary", "producer", "consumer", "evidence"):
+            text(trace.get(field), "Trace " + field)
+        strings(trace.get("via"), "Trace intermediate files")
+        strings(trace.get("candidate_keys"), "Trace candidate keys")
+    return value
+
+
 def boundary_reads(packet, result, *, complete):
     coverage = result["coverage"]
     required = packet.get("boundary_traces_required", False)
@@ -626,21 +637,15 @@ def boundary_reads(packet, result, *, complete):
     if required and complete:
         require("boundary_traces" in coverage, "coverage.boundary_traces needs the actual producer/consumer inventory")
         text(coverage.get("boundary_coverage"), "coverage.boundary_coverage")
-    traces = coverage.get("boundary_traces", [])
-    require(isinstance(traces, list), "coverage.boundary_traces needs a list")
+    traces = boundary_trace_rows(coverage.get("boundary_traces", []))
     candidates = {item["key"] for item in result["candidates"]}
+    claims = set(claim_keys(result)) if traces else candidates
     paths, traced = [], set()
     for trace in traces:
-        require(isinstance(trace, dict), "Boundary traces must be objects")
-        text(trace.get("boundary"), "Trace boundary")
-        producer = text(trace.get("producer"), "Trace producer")
-        consumer = text(trace.get("consumer"), "Trace consumer")
-        via = strings(trace.get("via"), "Trace intermediate files")
-        text(trace.get("evidence"), "Trace endpoint evidence")
-        keys = strings(trace.get("candidate_keys"), "Trace candidate keys")
-        require(set(keys) <= candidates, "Boundary trace names an unknown candidate")
-        paths.extend([producer, *via, consumer])
-        traced.update(keys)
+        require(set(trace["candidate_keys"]) <= claims,
+                "Boundary trace names an unknown candidate or rejected hypothesis")
+        paths.extend([trace["producer"], *trace["via"], trace["consumer"]])
+        traced.update(trace["candidate_keys"])
     require(not required or not complete or candidates <= traced,
             "Untraced integration candidates: " + ", ".join(sorted(candidates - traced)) +
             "; trace the actual producer through delivery to its consumer before completing the report")
@@ -662,14 +667,18 @@ def claim_source_rows(value):
     return value
 
 
+def claim_keys(result):
+    rejected = result["coverage"].get("rejected_hypotheses", [])
+    require(isinstance(rejected, list) and all(isinstance(row, dict) for row in rejected),
+            "Rejected hypotheses must be objects with stable keys")
+    return strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
+
+
 def claim_reads(packet, result, *, complete):
     if not packet.get("claim_sources_required", False):
         return []
     coverage = result["coverage"]
-    rejected = coverage.get("rejected_hypotheses", [])
-    require(isinstance(rejected, list) and all(isinstance(row, dict) for row in rejected),
-            "Rejected hypotheses must be objects with stable keys")
-    keys = strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
+    keys = claim_keys(result)
     rows = claim_source_rows(coverage.get("claim_sources", []))
     traced = {row["key"] for row in rows}
     require(traced <= set(keys), "Claim sources name an unknown candidate or rejected hypothesis: " +

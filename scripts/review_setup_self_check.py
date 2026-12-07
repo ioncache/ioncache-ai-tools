@@ -293,10 +293,16 @@ def test_pr_source_preserves_original_commits_without_touching_the_callers_workt
         setup.start(source, None, url, [], head=head)
 
 
-@pytest.mark.parametrize("same_repository", [False, True])
+@pytest.mark.parametrize("caller_repo,pr_repo,same_repository", [
+    ("fixture/project", "fixture/project", True),
+    ("FIXTURE/project", "fixture/project", True),
+    ("fixture/PROJECT", "fixture/project", True),
+    ("fixture/project", "Fixture/Project", True),
+    ("other/project", "fixture/project", False),
+])
 @pytest.mark.parametrize("path_kind", ["relative", "absolute"])
 def test_pr_filters_preserve_caller_paths_only_for_the_same_repository(
-        source, tmp_path, monkeypatch, same_repository, path_kind):
+        source, tmp_path, monkeypatch, caller_repo, pr_repo, same_repository, path_kind):
     import review_inputs
 
     (source / "pkg").mkdir()
@@ -307,9 +313,8 @@ def test_pr_filters_preserve_caller_paths_only_for_the_same_repository(
     review_ledger.git(remote, ["add", "app.txt", "pkg/app.txt"])
     review_ledger.git(remote, ["commit", "-qm", "PR filter fixture"])
     head = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
-    caller_repo = "fixture/project" if same_repository else "other/project"
     review_ledger.git(source, ["remote", "add", "origin", f"git@github.com:{caller_repo}.git"])
-    facts = {"url": "https://github.com/fixture/project/pull/123", "repository": "fixture/project",
+    facts = {"url": f"https://github.com/{pr_repo}/pull/123", "repository": pr_repo,
              "number": 123, "head": head, "base": base, "merge_base": base}
     monkeypatch.setattr(setup.review_pr_source, "prepare", lambda *args, **kwargs: (remote, facts))
     before = review_ledger.fingerprint(None, source)
@@ -319,6 +324,8 @@ def test_pr_filters_preserve_caller_paths_only_for_the_same_repository(
             setup.start(source / "pkg", None, facts["url"], [], files=[path])
         return
     result = setup.start(source / "pkg", None, facts["url"], [], files=[path])
+    assert setup.review_records.repository(source)["key"] == review_ledger.digest(
+        ("github.com/" + caller_repo).encode())
     expected = "pkg/app.txt" if same_repository else "app.txt"
     assert list(result["scope"]["files"]) == [expected]
     assert result["scope"]["path_filters"] == [expected]

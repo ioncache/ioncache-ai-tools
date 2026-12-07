@@ -140,8 +140,8 @@ def prepare(project, target, *, repository=None, head=None):
 
 
 def caller_filters(project, facts, files):
-    expected = storage.digest(("github.com/" + facts["repository"]).encode())
-    if not files or review_records.repository(project, effective=False)["key"] != expected:
+    expected = ("github.com/" + facts["repository"]).lower()
+    if not files or review_records.repository_identity(project, effective=False).lower() != expected:
         return files
     root = Path(os.fsdecode(storage.git(project, ["rev-parse", "--show-toplevel"])).strip()).resolve()
     paths = [Path(os.path.abspath(project / value)) for value in files]

@@ -29,7 +29,7 @@ def parent_completion(packet, result):
     records.require(not value or is_continuation(packet.get("coverage_recovery")),
                     "Parent completion evidence belongs only to a same-reviewer continuation")
     records.claim_source_rows(value.get("claim_sources", []))
-    records.require(isinstance(value.get("boundary_traces", []), list), "Parent boundary traces need a list")
+    records.boundary_trace_rows(value.get("boundary_traces", []))
     if "boundary_coverage" in value:
         records.text(value["boundary_coverage"], "Parent boundary coverage")
     return value
