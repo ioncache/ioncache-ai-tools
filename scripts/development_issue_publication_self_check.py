@@ -230,3 +230,26 @@ def test_readback_mismatch_remains_unfiled_and_does_not_repeat_creation(owned):
         assert observed["status"] == "not_filed" and observed["url"] is None
         assert "read-back differs" in observed["reason"]
     assert owned.remote.creates == 1 and not owned.remote.classifications
+
+
+def test_verified_create_replays_after_rename_before_collection(owned):
+    payload = request(evidence=search(owned))
+    observed = receipt(owned, payload)
+    assert observed["status"] == "created" and observed["url"] == REPOSITORY + "/issues/9"
+    assert "follow_up_issues" not in owned.progress
+
+    remote_issue = owned.remote.issues[9]
+    remote_issue["title"] = "Edited public title"
+    assert receipt(owned, payload) == observed
+
+    remote_issue["node_id"] = "different-issue"
+    replay = receipt(owned, payload)
+    assert replay["status"] == "not_filed" and replay["url"] is None
+    assert "issue identity changed" in replay["reason"]
+    remote_issue["node_id"] = "issue-9"
+
+    remote_issue["body"] = "Tracking marker was removed."
+    replay = receipt(owned, payload)
+    assert replay["status"] == "not_filed" and replay["url"] is None
+    assert "tracking marker" in replay["reason"]
+    assert owned.remote.creates == 1 and len(owned.remote.classifications) == 2

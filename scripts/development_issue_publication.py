@@ -251,12 +251,21 @@ def publication_body(state, assignment, progress, draft, repo, marker):
     return draft["body"] + f"\n\nDiscovered while reviewing {target}.\n\n{marker}\n"
 
 
-def confirm_created(repo, intent, issue):
-    actual = read_issue(repo, issue["html_url"])
-    plan.require(actual["number"] == issue["number"] and actual["title"] == intent["title"] and
-                 actual["body"] == intent["body"],
+def confirm_created(intent, actual):
+    plan.require(actual["title"] == intent["title"] and actual["body"] == intent["body"],
                  f"Created issue read-back differs from the approved text; inspect {actual['html_url']} "
                  "without creating again")
+    return actual
+
+
+def read_retained_issue(repo, intent):
+    actual = read_issue(repo, intent["url"])
+    if "classification" not in intent:
+        return confirm_created(intent, actual)
+    plan.require("verified_node" not in intent or actual["node_id"] == intent["verified_node"],
+                 "Previously verified issue identity changed; inspect it without creating again")
+    plan.require(intent["marker"] in (actual["body"] or "").splitlines(),
+                 "Previously verified issue no longer carries the exact tracking marker; inspect it without creating again")
     return actual
 
 
@@ -268,13 +277,13 @@ def journal_create(folder, identity, request, state, assignment, progress, item,
         plan.require(all(existing[key] == identity[key] for key in identity),
                      "An earlier creation has a different retained intent; reconcile the existing effect")
         if existing.get("url"):
-            actual = confirm_created(repo, existing, read_issue(repo, existing["url"]))
+            actual = read_retained_issue(repo, existing)
             return existing if existing["request"] == request else None, actual
     matches, complete = marked_issues(repo, marker)
     plan.require(len(matches) <= 1, "Multiple issues carry the exact tracking marker; inspect them without creating")
     if existing is not None:
         plan.require(bool(matches), "Earlier create response is unresolved; wait for marker visibility and do not create again")
-        actual = confirm_created(repo, existing, matches[0])
+        actual = confirm_created(existing, read_issue(repo, matches[0]["html_url"]))
         existing["url"] = actual["html_url"]
         ledger.atomic_write(path, plan.encode(existing))
         return existing if existing["request"] == request else None, actual
@@ -300,11 +309,13 @@ def journal_create(folder, identity, request, state, assignment, progress, item,
         intent["url"] = issued["url"]
         issue_number(repo, intent["url"])
         ledger.atomic_write(path, plan.encode(intent))
-        actual = confirm_created(repo, intent, {"html_url": issued["url"], "number": issued["number"]})
+        actual = read_issue(repo, issued["url"])
+        plan.require(actual["number"] == issued["number"], "Create response and issue read-back disagree")
+        confirm_created(intent, actual)
     except ERRORS:
         matches, _ = marked_issues(repo, marker)
         plan.require(len(matches) == 1, "Issue creation outcome is unresolved; reconcile the marker, never create again")
-        actual = confirm_created(repo, intent, matches[0])
+        actual = confirm_created(intent, read_issue(repo, matches[0]["html_url"]))
         intent["url"] = actual["html_url"]
         ledger.atomic_write(path, plan.encode(intent))
     return intent, actual
@@ -352,6 +363,7 @@ def decide(state, assignment, settings, identity, item, progress, folder, payloa
         return result("reused", "Re-observed the exact tracking marker; no replacement was created.", actual["html_url"])
     path = folder / "intent.json"
     if "classification" not in intent:
+        intent["verified_node"] = plan.text(actual["node_id"])
         intent["classification"] = ["Classification response not yet verified."]
         ledger.atomic_write(path, plan.encode(intent))
         try:
