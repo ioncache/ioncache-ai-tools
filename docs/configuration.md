@@ -410,6 +410,12 @@ the approved expected results. It also supplies the journaled owned-child
 refresh helper. Disabling it allows the existing manual checks and refresh
 receipts without changing permissions, ownership or final verification.
 
+`autonomous-development-preflight-evidence` collects the pinned inputs, approved
+repository access, configured command inventory, and conditional wiki and stack
+observations for new preflight jobs. It does not launch workers, run acceptance
+commands, publish probes, or replace the preflight report. Disabling it selects
+the existing manual procedure without changing capability requirements.
+
 `autonomous-development-publication-observation` reads the approved repository's
 PR before recording publication or readiness. Repository, branch, head, base and
 draft state must match. API failures preserve the prior state and remain

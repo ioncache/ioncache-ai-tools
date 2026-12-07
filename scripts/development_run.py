@@ -1081,6 +1081,10 @@ def request(state, settings):
             "audit": {"enabled": audit_enabled(state, settings),
                       "index_url": audit.wiki_index(state) if audit_enabled(state, settings) else None},
             "monitoring": {"enabled": monitoring.enabled(settings)},
+            "preflight_evidence_enabled": (
+                assignment["role"] == "preflight" and
+                operations.enabled(settings, "autonomous-development-preflight-evidence") and
+                (Path(state["store"]) / "executor/scripts/development_preflight.py").is_file()),
             "report_contract_enabled": "autonomous-development-report-contract" in settings.catalog and
                                        "autonomous-development-report-contract" not in settings.disabled,
             "report_json_recovery_enabled": "review-report-json-recovery" in settings.catalog and

@@ -91,6 +91,14 @@ See `RECOVERY.md` for the caller's recovery responsibilities.
 
 ## Preflight and preparation
 
+When the generated job provides the pinned preflight collector, use its
+observed records instead of repeating the mechanical probes below. Retain
+its private receipt and inspect command inventory and stack notes separately
+from required capabilities. It checks shell syntax and current executable
+visibility without running configured checks or preparing their future
+worktrees. You still assess the requirements, missing evidence, and ambient
+instructions. If unavailable or disabled, use the manual procedure.
+
 `preflight` checks what a single worker can observe before implementation:
 artifact access, required commands and services, repository access and
 authentication, and evidence durability. Record each of `artifact_access`,

@@ -695,12 +695,25 @@ def instructions(assignment, request, executor):
         "Do not launch agents, expand the approved plan, or repair the executing plugin. "
         "Never merge PRs or branches, enable auto-merge, or enqueue a merge. " +
         authorization(assignment, role) +
+        preflight_instructions(assignment, role, executor) +
         stack_instructions(assignment, role) +
         lifecycle_instructions(assignment, role) +
         writing_guidance.job_guidance(assignment, request, executor) +
         report_contract(assignment, role) +
         followups.instructions(assignment, role, executor) +
         "Write the development report to the assigned result file.\nAssignment data: " + json.dumps(assignment))
+
+
+def preflight_instructions(assignment, role, executor):
+    if role != "preflight" or not assignment.get("preflight_evidence_enabled"):
+        return ""
+    command = ["python3", str(Path(executor) / "scripts/development_preflight.py"),
+               assignment["store"], "--assignment", assignment["id"]]
+    return (
+        "Run the pinned preflight collector instead of rebuilding the mechanical probes: "
+        + json.dumps(command) + ". Copy its data records and retain its receipt as evidence. "
+        "Inspect unavailable or partial evidence; never claim probes established write access or a native worker. "
+        "Use the existing manual preflight if necessary and separately assess ambient instructions and conflicts. ")
 
 
 def review_completion_instructions(assignment):
