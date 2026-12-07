@@ -59,6 +59,18 @@ def test_only_selected_native_human_quotes_are_imported(tmp_path, monkeypatch, h
     assert "no human instruction was imported" in handoff.source_quotes(selections, context)[0]
 
 
+def test_diagnostic_without_final_snapshot_keeps_the_recorded_exit(source, tmp_path):
+    current = handoff.workspace(source)
+    receipt = tmp_path / "diagnostic.json"
+    receipt.write_bytes(handoff.plan.encode({
+        "schema": 1, "root": str(source), "before": {"snapshot": current["snapshot"]}, "after": None,
+        "argv": ["npm", "test"], "cwd": ".", "status": "failed", "exit_code": 42, "output": "PRIVATE BODY"}))
+    rendered = handoff.render(draft(receipts=[str(receipt)]), current, "now")
+    assert '["npm", "test"]' in rendered and "failed, exit 42" in rendered
+    assert "final snapshot unavailable" in rendered and "matches current snapshot" not in rendered
+    assert "PRIVATE BODY" not in rendered
+
+
 def test_revision_bound_receipts_and_native_handles_remain_historical(source, tmp_path):
     current = handoff.workspace(source)
     assert current["root"] == str(source) and len(current["head"]) == 40

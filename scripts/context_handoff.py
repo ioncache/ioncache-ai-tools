@@ -51,9 +51,11 @@ def file_time(path):
 
 def command_receipt(path, current):
     raw = regular_json(path)
+    final_unavailable = False
     if raw.get("schema") == 1 and "argv" in raw:
         before = (raw.get("before") or {}).get("snapshot")
-        after = (raw.get("after") or {}).get("snapshot")
+        final_unavailable = raw["after"] is None
+        after = (raw["after"] or {}).get("snapshot")
         when = raw.get("started_at")
         rows = [raw]
         command_name = "argv"
@@ -64,11 +66,16 @@ def command_receipt(path, current):
         rows = raw["executions"]
         command_name = "command"
     plan.require(isinstance(rows, list) and isinstance(raw.get("root"), str) and
-                 all(re.fullmatch(r"[a-f0-9]{64}", value or "") for value in (before, after)),
+                 re.fullmatch(r"[a-f0-9]{64}", before or "") and
+                 (final_unavailable or re.fullmatch(r"[a-f0-9]{64}", after or "")),
                  "Unsupported or incomplete command receipt")
-    binding = ("matches current snapshot" if raw["root"] == current["root"] and
-               before == after == current["snapshot"] else "historical or unbound to current snapshot")
-    provenance = f"{path}; source {before} -> {after}; {binding}"
+    if final_unavailable:
+        binding = "final snapshot unavailable; not bound to current source"
+    elif raw["root"] == current["root"] and before == after == current["snapshot"]:
+        binding = "matches current snapshot"
+    else:
+        binding = "historical or unbound to current snapshot"
+    provenance = f"{path}; source {before} -> {after or 'unknown'}; {binding}"
     return [f"{inline(item[command_name])} in {inline(item['cwd'])}: "
             f"{item['status']}, exit {item['exit_code'] if item['exit_code'] is not None else 'unknown'} "
             f"({provenance}; recorded command time {when or 'unknown'}, "
