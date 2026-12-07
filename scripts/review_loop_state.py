@@ -6,6 +6,7 @@ requires an actor and reason, and replay rejects unsupported or invalid history.
 """
 
 import copy
+import json
 
 
 class LedgerError(ValueError):
@@ -231,6 +232,19 @@ def start_fix(state, event):
         item = state["findings"][key]
         require(item["validation"] == "valid" and actionable(item), "Finding not fixable")
         require(item["disposition"] != "fix_applied", "Review the applied fix first")
+        if item["decisions"]:
+            latest = item["decisions"][-1]
+            try:
+                marker = json.loads(latest["reason"])
+            except ValueError:
+                marker = None
+            if isinstance(marker, dict) and "handback_import" in marker:
+                try:
+                    eligibility = json.loads(latest["evidence"][-1])
+                except ValueError:
+                    eligibility = None
+                require(isinstance(eligibility, dict) and eligibility.get("fix_eligible") is True,
+                        "Imported finding needs an explicit fix-eligible owner decision")
     loop["cycles"].append({"number": len(loop["cycles"]) + 1,
                            "findings": ids, "files": event["files"],
                            "before": event["snapshot"], "complete": False})
