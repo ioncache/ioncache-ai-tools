@@ -10,6 +10,7 @@
     "autonomous-development-default-intake": true,
     "autonomous-development-explicit-only": true,
     "autonomous-development-follow-ups": true,
+    "autonomous-development-follow-up-receipts": true,
     "autonomous-development-focused-acceptance": true,
     "autonomous-development-incremental-planning": true,
     "autonomous-development-model-policy": true,
