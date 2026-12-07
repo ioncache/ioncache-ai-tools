@@ -82,6 +82,7 @@ def wiki_evidence(probes, root, repository, store):
     with tempfile.TemporaryDirectory(prefix="preflight-wiki-", dir=store) as scratch:
         wiki = Path(scratch)
         probes.git(wiki, "init", "--bare", "-q")
+        audit.configure_wiki_credentials(wiki)
         ref, sha = symbolic_head(probes.git(wiki, "ls-remote", "--symref", "--", url, "HEAD"), "wiki")
         probes.git(wiki, "check-ref-format", ref)
         probes.git(wiki, "fetch", "--no-tags", "--", url, ref)

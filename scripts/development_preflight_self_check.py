@@ -63,6 +63,9 @@ def prepared(source, tmp_path, monkeypatch):
                 raise ValueError("404 Unsupported endpoint")
             return b"[]"
         if WIKI in argv:
+            helpers = original(["git", "config", "--local", "--get-all", "credential.https://github.com.helper"],
+                               cwd=cwd)
+            assert helpers.splitlines() == [b"", b"!gh auth git-credential"]
             if argv[:2] == ["git", "push"]:
                 assert "--dry-run" in argv
                 if fake.deny_wiki:
