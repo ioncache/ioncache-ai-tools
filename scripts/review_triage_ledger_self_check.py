@@ -12,7 +12,7 @@ from review_setup_self_check import source
 def workflow(source, tmp_path):
     evidence = tmp_path / "evidence.txt"
     evidence.write_text("initial supporting evidence")
-    initial = triage.initialize(source, 3, {"target": "app.txt", "base": "HEAD", "exclusions": []},
+    initial = triage.initialize(source, 3, {"target": "app.txt", "base": "HEAD", "exclusions": ["private folder/"]},
                                 "review-triage-loop app.txt --max-rounds 3", [str(evidence)])
     path = Path(initial["ledger"])
 
@@ -43,6 +43,10 @@ def test_duplicate_rounds_are_quiet_and_second_quiet_round_wins_at_cap(workflow)
     root, _, path, apply = workflow
     for number in range(1, 4):
         response = responded(apply, number, ["candidate"])
+        assignment = response["round"]["assignment"]
+        base = triage.ledger.git(root, ["rev-parse", "HEAD"]).decode().strip()
+        assert f"pinned comparison base {base}" in assignment
+        assert 'explicit exclusions: ["private folder/"]' in assignment
         assert response["round"]["response"].endswith("\n\n")
         if number == 1:
             with pytest.raises(ValueError, match="Assess every"):

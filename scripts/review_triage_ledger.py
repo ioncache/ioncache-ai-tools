@@ -103,8 +103,12 @@ def assess(state, assessment, source):
 def reserve(saved, state, event):
     fields(event, "type")
     require(outcome(state) == "ready", f"Cannot reserve: {outcome(state)}")
-    target = saved["scope"]["target"]
-    assignment = f"Do a full review of {target}. Report every issue you find. Do not edit any file."
+    scope = saved["scope"]
+    assignment = f"Do a full review of {scope['target']}. Report every in-scope issue you find. Do not edit any file."
+    if scope["base"] is not None:
+        assignment += f"\nUse the pinned comparison base {scope['base']}."
+    if scope["exclusions"]:
+        assignment += "\nDo not inspect or review these explicit exclusions: " + json.dumps(scope["exclusions"])
     if state["rounds"]:
         assignment += ("\n\nThese issues have already been found. Do not report them again; report only issues not "
                        "on this list. Report a previously recorded issue only when new evidence changes its "
