@@ -22,6 +22,10 @@ identities for overrides and common `patch-package` evidence. Inspect other
 patch mechanisms and ecosystem files independently. A source change or a
 version convention does not establish compatibility.
 
+Changed manifests matched by literal workspace paths or `*`, `?`, and
+`**` patterns remain visible even if the selected lockfile omits them.
+Unsupported workspace patterns are evidence gaps for manual analysis.
+
 The returned `directory` is a private, external run (optional `--storage`
 overrides the default). Its `inventory.packages` contains stable IDs and
 before/after work units. Keep required inventory gaps visible; for v1, unknown

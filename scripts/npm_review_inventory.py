@@ -4,6 +4,7 @@
 import argparse
 from collections import deque
 import fcntl
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -215,13 +216,54 @@ def root_metadata(root, entries, directory):
     patches = {name: value[2] for name, value in entries.items() if
                name.startswith(path_join(directory, "patches/")) and name.endswith(".patch")}
     return {"manifest": entries.get(manifest, (None, None, None))[2],
+            **({"workspace_patterns": package["workspaces"]} if "workspaces" in package else {}),
             "overrides": package.get("overrides", {}), "patches": patches,
             "patch_package": "patch-package" in package.get("devDependencies", {}),
             "scripts": {name: script for name, script in package.get("scripts", {}).items()
                         if "patch-package" in str(script)}}
 
 
-def project_side(root, entries, directory):
+def workspace_patterns(declaration):
+    require(isinstance(declaration, list), "Unsupported npm workspace declaration")
+    patterns = []
+    for pattern in declaration:
+        require(isinstance(pattern, str), "Unsupported npm workspace pattern")
+        path = safe_relative(pattern.removeprefix("./").rstrip("/"))
+        require(re.fullmatch(r"[\w./*?-]+", path) is not None, f"Unsupported npm workspace pattern: {pattern!r}")
+        patterns.append(path.split("/"))
+    return patterns
+
+
+def matches_workspace(parts, pattern):
+    positions = {0}
+    for segment in pattern:
+        if segment == "**":
+            for index in range(len(parts)):
+                if index in positions and not parts[index].startswith("."):
+                    positions.add(index + 1)
+        else:
+            positions = {index + 1 for index in positions if index < len(parts)
+                         and (not parts[index].startswith(".") or segment.startswith("."))
+                         and fnmatchcase(parts[index], segment)}
+    return len(parts) in positions
+
+
+def workspace_manifests(entries, directory, packages, declaration, changed_manifests, gaps):
+    workspaces = {path_join(directory, path_join(path, "package.json"))
+                  for path, package in packages.items() if path and package["project_root"]}
+    patterns = workspace_patterns(declaration)
+    prefix = path_join(directory, "")
+    for path in sorted((changed_manifests & entries.keys()) - workspaces):
+        if not path.startswith(prefix):
+            continue
+        parts = path[len(prefix):].split("/")[:-1]
+        if parts and "node_modules" not in parts and any(matches_workspace(parts, pattern) for pattern in patterns):
+            workspaces.add(path)
+            gaps.append(f"{path}: declared workspace is missing from the selected npm lockfile")
+    return {path: list(entries[path]) if path in entries else None for path in sorted(workspaces)}
+
+
+def project_side(root, entries, directory, changed_manifests):
     selected = next((path_join(directory, name) for name in LOCKS if path_join(directory, name) in entries), None)
     if selected is None:
         return {"lock": None, "packages": {}, "metadata": {}, "gaps": []}
@@ -232,11 +274,11 @@ def project_side(root, entries, directory):
         result["lock"]["version"] = lock["lockfileVersion"]
         result["metadata"] = {**root_metadata(root, entries, directory),
                               "lock_format": {"path": selected, "version": lock["lockfileVersion"]}}
-        workspaces = {path_join(directory, path_join(path, "package.json")): None
-                      for path, package in result["packages"].items() if path and package["project_root"]}
+        workspaces = workspace_manifests(entries, directory, result["packages"],
+                                         result["metadata"].get("workspace_patterns", []),
+                                         changed_manifests, result["gaps"])
         if workspaces:
-            result["metadata"]["workspace_manifests"] = {
-                path: list(entries[path]) if path in entries else None for path in workspaces}
+            result["metadata"]["workspace_manifests"] = workspaces
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         result["gaps"].append(f"{selected}: {error}")
         result["unsupported"] = True
@@ -285,7 +327,7 @@ def inventory(root, pins):
             path.startswith(path_join(directory, "patches/")) for path in changes)
         if not direct_change and not any(path.startswith(path_join(directory, "")) for path in manifests):
             continue
-        project = {role: project_side(root, entries, directory) for role, entries in sides.items()}
+        project = {role: project_side(root, entries, directory, manifests) for role, entries in sides.items()}
         prior, current = project["comparison_base"], project["head"]
         workspace_changes = manifests & (prior["metadata"].get("workspace_manifests", {}).keys() |
                                          current["metadata"].get("workspace_manifests", {}).keys())

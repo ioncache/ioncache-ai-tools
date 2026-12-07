@@ -89,6 +89,20 @@ def test_workspace_manifest_change_without_lock_update_is_not_silent(source):
     assert data["gaps"] == [f"{name}: workspace manifest changed without a change to the selected npm lockfile"]
 
 
+@pytest.mark.parametrize("pattern", ["packages/*", "./packages/**/"])
+def test_new_globbed_workspace_missing_from_lockfile_is_retained(source, pattern):
+    path = "packages/new/package.json"
+    unrelated = "examples/new/package.json"
+    base = commit(source, {"package-lock.json": lock(), "package.json": {"workspaces": [pattern]}})
+    head = commit(source, {path: {"name": "new"}, unrelated: {"name": "example"}})
+    data = npm.inventory(source, {"comparison_base": base, "target_tip": base, "head": head})
+    unit, = data["packages"].values()
+    assert unit["change"] == "project-metadata"
+    assert path in unit["after"]["workspace_manifests"]
+    assert unrelated not in unit["after"]["workspace_manifests"]
+    assert any(path in gap and "missing from the selected npm lockfile" in gap for gap in data["gaps"])
+
+
 def test_index_recovery_and_scoped_invalidation_keep_unchanged_work(snapshots, monkeypatch):
     root, pins = snapshots
     directory, data = npm.initialize(root, pins)
