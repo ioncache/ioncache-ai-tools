@@ -40,7 +40,7 @@ def stop_command(process):
     process.wait()
 
 
-def command_result(root, check, timeout):
+def command_result(root, check, timeout, *, argv=None, raw=False):
     directory = (root / check["cwd"]).resolve()
     plan.require(directory.is_relative_to(root.resolve()) and directory.is_dir(),
                  "Approved check cwd is unavailable or escapes the owned worktree; repair it before retrying")
@@ -48,7 +48,7 @@ def command_result(root, check, timeout):
     count = 0
     deadline = time.monotonic() + timeout
     status = "failed"
-    with subprocess.Popen(["/bin/sh", "-c", check["command"]], cwd=directory,
+    with subprocess.Popen(["/bin/sh", "-c", check["command"]] if argv is None else argv, cwd=directory,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, start_new_session=True) as process:
         try:
@@ -75,7 +75,8 @@ def command_result(root, check, timeout):
                 stop_command(process)
         return {"command": check["command"], "cwd": check["cwd"], "resolved_cwd": str(directory),
                 "status": status, "exit_code": process.returncode,
-                "output": output.decode("utf-8", errors="replace"), "output_truncated": count > len(output)}
+                "output": bytes(output) if raw else output.decode("utf-8", errors="replace"),
+                "output_truncated": count > len(output)}
 
 
 def verification_receipts(requirements, executions, identity, path, *, stable):
