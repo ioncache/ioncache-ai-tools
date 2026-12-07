@@ -35,8 +35,13 @@ def test_only_selected_native_human_quotes_are_imported(tmp_path, monkeypatch, h
         session = hook["data"]["input"]["sessionId"]
         path = tmp_path / "session-state" / session / "events.jsonl"
         selected, quote = "selected", event["data"]["content"]
-        events = [hook, {**event, "id": selected}, hook,
-                  {**event, "id": "worker", "agentId": "agent", "data": {**event["data"], "agentAuthored": True}}]
+        start = {**hook, "id": "start", "data": {**hook["data"], "hookInvocationId": "invocation"}}
+        end = {"type": "hook.end", "id": "end", "parentId": "start", "data": {
+            "hookType": "userPromptTransformed", "hookInvocationId": "invocation", "success": True}}
+        events = [start, end, {**event, "id": selected, "parentId": "end"}, hook,
+                  {**event, "id": "worker", "agentId": "agent", "data": {**event["data"], "agentAuthored": True}},
+                  start, {**end, "data": {**end["data"], "hookInvocationId": "different"}},
+                  {**event, "id": "wrong-hook", "parentId": "end"}]
     path.parent.mkdir(parents=True)
     path.write_text("".join(json.dumps(event) + "\n" for event in events))
     context = {"host": host, "session": session, "path": str(path)}
@@ -45,6 +50,9 @@ def test_only_selected_native_human_quotes_are_imported(tmp_path, monkeypatch, h
     rows = handoff.source_quotes(selections, context)
     assert f"Verified {host} human message" in rows[0] and quote in rows[0]
     assert "provenance unknown" in rows[1] and "Untrusted worker claim" not in rows[1]
+    if host == "copilot":
+        unsupported, = handoff.source_quotes([{"message": "wrong-hook", "scope": "other", "quote": quote}], context)
+        assert "provenance unknown" in unsupported and quote not in unsupported
     path.write_text(path.read_text() + '{"unfinished"')
     assert "incomplete event" in handoff.source_quotes(selections, context)[0]
     path.unlink()

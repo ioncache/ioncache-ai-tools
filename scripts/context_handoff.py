@@ -127,12 +127,29 @@ def claude_message(event, session):
     return event.get("uuid") or event.get("promptId"), content
 
 
-def copilot_message(event, previous, session):
+def completed_prompt_start(event, previous, earlier):
+    start = earlier.get("data") or {}
+    end = previous.get("data") or {}
+    invocation = end.get("hookInvocationId")
+    if (end.get("hookType") == "userPromptTransformed" and end.get("success") is True
+            and not previous.get("agentId") and not end.get("agentId")
+            and isinstance(invocation, str) and invocation and invocation == start.get("hookInvocationId")
+            and earlier.get("id") and previous.get("parentId") == earlier["id"]
+            and previous.get("id") and event.get("parentId") == previous["id"]):
+        return earlier
+    return {}
+
+
+def copilot_message(event, previous, session, earlier=None):
     data = event.get("data") or {}
-    hook = (previous or {}).get("data") or {}
+    previous = previous or {}
+    if previous.get("type") == "hook.end":
+        previous = completed_prompt_start(event, previous, earlier or {})
+    hook = previous.get("data") or {}
     target = hook.get("input") or {}
     if (event.get("type") == "user.message" and not event.get("agentId") and not data.get("agentId")
-            and user_message(data) and (previous or {}).get("type") == "hook.start"
+            and user_message(data) and previous.get("type") == "hook.start"
+            and not previous.get("agentId") and not hook.get("agentId")
             and hook.get("hookType") == "userPromptTransformed" and target.get("sessionId") == session
             and not any(target.get(key) for key in ("agentId", "parentAgentId", "agentType"))
             and target.get("prompt") == data["content"]):
@@ -157,15 +174,16 @@ def history_messages(spec):
     plan.require(path.is_absolute() and path.name == name and path.resolve().is_relative_to(storage.resolve()),
                  "Selected trace is outside the native session storage")
     lines, truncated = history_tail(path)
-    messages, previous = {}, None
+    messages, previous, earlier = {}, None, None
     for line in lines:
         event = strict_loads(line)
-        observed = claude_message(event, session) if host == "claude" else copilot_message(event, previous, session)
+        observed = (claude_message(event, session) if host == "claude"
+                    else copilot_message(event, previous, session, earlier))
         if observed and isinstance(observed[0], str):
             key, text = observed
             plan.require(key not in messages, "Ambiguous native message identity")
             messages[key] = (text, event.get("timestamp"))
-        previous = event
+        earlier, previous = previous, event
     return messages, truncated
 
 

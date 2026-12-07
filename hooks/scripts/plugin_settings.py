@@ -18,6 +18,7 @@ INSTRUCTION_SETTINGS = frozenset({
     'writer-quality-guidance',
 })
 WORKFLOW_SETTINGS = frozenset({
+    'context-handoff-evidence',
     'pr-description-preservation',
     'triage-error-diagnostics',
 })
