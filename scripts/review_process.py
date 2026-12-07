@@ -107,7 +107,8 @@ def command(job):
         permission_mode = job.get("permission_mode", "dontAsk")
         records.require(permission_mode in ("auto", "dontAsk"), "Unsupported Claude worker permission mode")
         args = [executable, "--output-format", "stream-json", "--verbose",
-                "--permission-mode", permission_mode, "--session-id", job["session"],
+                "--permission-mode", permission_mode,
+                "--resume" if job.get("resume") else "--session-id", job["session"],
                 "--add-dir", job["private"], "--strict-mcp-config",
                 "--tools", "Read,Glob,Grep,Bash,Write,Edit,WebFetch",
                 "--disallowedTools", f"Agent,Task,Edit(/{job['root']}/**)"]
@@ -123,7 +124,8 @@ def command(job):
         args += (["--input-format", "stream-json", "--print"] if job.get("report_correction") else
                  ["--print", job["prompt"]])
     elif host == "copilot":
-        args = [executable, "--output-format", "json", "--session-id", job["session"],
+        args = [executable, "--output-format", "json",
+                "--resume" if job.get("resume") else "--session-id", job["session"],
                 "--no-ask-user", "--no-custom-instructions", "--add-dir", job["private"],
                 "--disable-builtin-mcps", "--available-tools", "view", "glob", "rg", "bash",
                 "apply_patch", "web_fetch", "--deny-tool", f"write({job['root']}/**)"]
@@ -143,7 +145,7 @@ def command(job):
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
         if choice["effort"]:
             args += ["-c", "model_reasoning_effort=" + json.dumps(choice["effort"])]
-        args += [job["prompt"]]
+        args += (["resume", job["session"], job["prompt"]] if job.get("resume") else [job["prompt"]])
     resolved = job.get("model_resolution") or model_resolution(job["profile"], choice)
     if resolved["model"]:
         args += ["--model", resolved["model"]]
@@ -163,7 +165,7 @@ def command(job):
     return args
 
 
-def observations(path, host, *, details=False):
+def observations(path, host, *, details=False, offset=0):
     worker, model, finished = None, None, False
     metadata = {"effort": None, "version": None, "usage": {}, "turns": None}
     if host == "claude":
@@ -171,6 +173,7 @@ def observations(path, host, *, details=False):
     claude_turns = []
     selected, effort, turns = None, None, set()
     with path.open("rb") as stream:
+        stream.seek(offset)
         while line := stream.readline(16 * 1024 * 1024 + 1):
             if len(line) > 16 * 1024 * 1024:
                 raise ValueError("Native event exceeds the supported size; retain raw evidence")
@@ -305,7 +308,8 @@ def shutdown_group(process):
 
 
 def verify_session(job, observed):
-    records.require(job["profile"]["host"] == "codex" or observed["worker"] in (None, job["session"]),
+    records.require((job["profile"]["host"] == "codex" and not job.get("resume")) or
+                    observed["worker"] in (None, job["session"]),
                     "Native CLI returned a different session identity")
 
 
@@ -330,15 +334,84 @@ def terminal_receipt(directory):
     return {**receipt, "shutdown_confirmed": True, "finished": confirmation["confirmed"]}, path
 
 
-def capture_observations(job, directory, receipt):
-    observed = observations(paths(directory)["stdout"], job["profile"]["host"], details=True)
+def capture_observations(job, directory, receipt, *, offset=0):
+    observed = observations(paths(directory)["stdout"], job["profile"]["host"], details=True, offset=offset)
     verify_session(job, observed)
-    receipt.update({key: observed[key] for key in ("worker", "model", "effort", "version", "usage", "turns")})
+    receipt.update({key: observed[key] for key in ("worker", "model", "effort", "version", "usage", "turns")
+                    if observed[key] is not None})
     if job["profile"]["host"] == "claude":
         receipt.update({key: observed[key] for key in (
             "permission_mode", "permission_denials", "tools", "plugins", "plugin_errors")})
     receipt["plugin_source"] = review_source.observation(job, directory)
     return observed
+
+
+def run_process(directory, job, receipt, correction, prompt, *, append=False):
+    files = paths(directory)
+    process = None
+    offset = files["stdout"].stat().st_size if append else 0
+    streaming = correction is not None and job["profile"]["host"] == "claude"
+    flags = os.O_CREAT | os.O_WRONLY | (os.O_APPEND if append else os.O_EXCL)
+    with os.fdopen(review_run.regular_fd(files["stdout"], flags), "ab" if append else "wb") as out, \
+            os.fdopen(review_run.regular_fd(files["stderr"], flags), "ab" if append else "wb") as err:
+        environment = os.environ.copy()
+        if job["profile"]["host"] == "claude" and "subagent_model" in job["profile"]:
+            configured = job["profile"]["subagent_model"]
+            if configured:
+                environment["CLAUDE_CODE_SUBAGENT_MODEL"] = configured
+            else:
+                environment.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+        environment.pop(review_source.JOB_ENV, None)
+        if job["profile"].get("plugin_source"):
+            environment[review_source.JOB_ENV] = str(files["job"])
+        if not append:
+            review_setup.retain(files["launch"], {"job": job["identity"], "supervisor": os.getpid()})
+        process = subprocess.Popen(command({**job, "prompt": prompt}), cwd=job["root"],
+                                   stdin=subprocess.PIPE if streaming else subprocess.DEVNULL, env=environment,
+                                   stdout=out, stderr=err, start_new_session=True)
+        receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
+        try:
+            if streaming:
+                correction.offset = offset
+                correction.send(process, prompt)
+            while process.poll() is None:
+                if not files["started"].exists():
+                    observed = observations(files["stdout"], job["profile"]["host"], offset=offset)
+                    verify_session(job, observed)
+                    if observed["worker"]:
+                        review_setup.retain(files["started"], {
+                            "worker": observed["worker"], "job": job["identity"],
+                            "source": "Native session identity in " + str(files["stdout"])})
+                if files["cancel"].exists():
+                    break
+                if streaming:
+                    correction.advance(process)
+                time.sleep(0.1)
+        finally:
+            failure = sys.exc_info()[1]
+            try:
+                if streaming and not process.stdin.closed:
+                    process.stdin.close()
+            except OSError as error:
+                failure = failure or error
+            receipt["shutdown_confirmed"] = (shutdown_group(process) if failure is not None else
+                                              not signal_group(process.pid, 0) or shutdown_group(process))
+            receipt["exit_code"] = process.poll()
+            if failure is not None:
+                raise failure
+    try:
+        observed = capture_observations(job, directory, receipt, offset=offset)
+    except (OSError, ValueError, TypeError):
+        if receipt["shutdown_confirmed"]:
+            raise
+    records.require(receipt["shutdown_confirmed"],
+                    "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
+    if files["cancel"].exists():
+        receipt.update(status="cancelled", failure_kind=None)
+    elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:
+        receipt.update(status="completed", failure_kind=None, error=None)
+    else:
+        receipt.update(status="failed", error="Native process failed or lacks a recognized successful terminal event")
 
 
 def supervise(directory):
@@ -355,80 +428,38 @@ def supervise(directory):
         receipt = {"job": job["identity"], "worker": None, "model": None, "status": "failed",
                    "failure_kind": "startup", "work_started": False, "exit_code": None,
                    "started": review_run.now(), "finished": None, "error": None}
-        process = correction = None
+        correction = review_correction.Correction(directory, job) if job.get("report_correction") else None
+        prompt, iteration = job["prompt"], 0
         try:
             if files["cancel"].exists():
                 receipt.update(status="cancelled", failure_kind=None)
                 receipt["finished"] = review_run.now()
                 review_setup.retain(files["receipt"], receipt)
                 return
-            with os.fdopen(review_run.regular_fd(files["stdout"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as out, \
-                    os.fdopen(review_run.regular_fd(files["stderr"], os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as err:
-                environment = os.environ.copy()
-                if job["profile"]["host"] == "claude" and "subagent_model" in job["profile"]:
-                    configured = job["profile"]["subagent_model"]
-                    if configured:
-                        environment["CLAUDE_CODE_SUBAGENT_MODEL"] = configured
-                    else:
-                        environment.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
-                environment.pop(review_source.JOB_ENV, None)
-                if job["profile"].get("plugin_source"):
-                    environment[review_source.JOB_ENV] = str(files["job"])
-                arguments = command(job)
-                correction = review_correction.Correction(directory, job) if job.get("report_correction") else None
-                review_setup.retain(files["launch"], {"job": job["identity"], "supervisor": os.getpid()})
-                process = subprocess.Popen(arguments, cwd=job["root"],
-                                           stdin=subprocess.PIPE if correction else subprocess.DEVNULL, env=environment,
-                                           stdout=out, stderr=err, start_new_session=True)
-                receipt.update(pid=process.pid, failure_kind="runtime", work_started=None)
-                if correction:
-                    correction.send(process, job["prompt"])
-                cancelled = False
-                while process.poll() is None:
-                    if not files["started"].exists():
-                        observed = observations(files["stdout"], job["profile"]["host"])
-                        verify_session(job, observed)
-                        if observed["worker"]:
-                            review_setup.retain(files["started"], {
-                                "worker": observed["worker"], "job": job["identity"],
-                                "source": "Native session identity in " + str(files["stdout"])})
-                    if files["cancel"].exists() and not cancelled:
-                        cancelled = True
-                        break
-                    if correction:
-                        correction.advance(process)
-                    time.sleep(0.1)
-                cancelled = cancelled or files["cancel"].exists()
-                receipt["shutdown_confirmed"] = (
-                    not signal_group(process.pid, 0) or shutdown_group(process))
-                receipt["exit_code"] = process.poll()
-                if not receipt["shutdown_confirmed"]:
-                    try:
-                        capture_observations(job, directory, receipt)
-                    except (OSError, ValueError, TypeError):
-                        pass
-                records.require(receipt["shutdown_confirmed"],
-                                "Owned process-group shutdown is unconfirmed; retain this job for reconciliation")
-            observed = capture_observations(job, directory, receipt)
-            if cancelled:
-                receipt.update(status="cancelled", failure_kind=None)
-            elif receipt["exit_code"] == 0 and observed["finished"] and observed["worker"]:
-                receipt.update(status="completed", failure_kind=None)
-            else:
-                receipt["error"] = "Native process failed or lacks a recognized successful terminal event"
+            while True:
+                if files["cancel"].exists():
+                    receipt.update(status="cancelled", failure_kind=None)
+                    break
+                run_process(directory, job, receipt, correction, prompt, append=iteration > 0)
+                review_setup.retain(directory / f"process-{iteration}.json", {**receipt, "finished": review_run.now()})
+                if correction is None or receipt["status"] == "cancelled" or not receipt["worker"]:
+                    break
+                correction.job = {**job, "session": receipt["worker"]}
+                checked = correction.submission()
+                if not job.get("native_continuation"):
+                    break
+                prompt = correction.followup(checked, interrupted=receipt["status"] == "failed")
+                if prompt is None:
+                    break
+                job = {**job, "resume": True, "session": receipt["worker"]}
+                iteration += 1
+                review_setup.retain(directory / f"resume-{iteration}.json", {
+                    "session": job["session"], "assignment": job["assignment"], "prompt": prompt,
+                    "prior_process": f"process-{iteration - 1}.json"})
         except (OSError, ValueError, TypeError) as error:
             receipt["error"] = str(error)
-            if process is not None and "shutdown_confirmed" not in receipt:
-                receipt["shutdown_confirmed"] = shutdown_group(process)
-                receipt["exit_code"] = process.poll()
+            receipt.update(status="failed", failure_kind="runtime" if receipt.get("pid") else "startup")
         receipt["finished"] = review_run.now()
-        if correction is not None and process is not None and not process.stdin.closed:
-            try:
-                process.stdin.close()
-            except OSError as error:
-                receipt["error"] = receipt["error"] or str(error)
-                if receipt["status"] == "completed":
-                    receipt.update(status="failed", failure_kind="runtime")
         review_setup.retain(files["receipt"], receipt)
 
 
@@ -461,10 +492,11 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
             "Native deny rules remain in force. A denied command is not evidence that all Bash is "
             "unavailable; inspect its reason and use an allowed alternative within this assignment. "
             "Never bypass a denial, change permissions or edit the reviewed source.")
-    if native_profile["host"] == "claude" and launch["role"] in (
+    continuation = all(config.get("native_continuation_enabled", False) for config in (frozen, current))
+    format_recovery = all(config.get("native_report_correction_enabled", False) for config in (frozen, current))
+    if (native_profile["host"] == "claude" and format_recovery or continuation) and launch["role"] in (
             "category-reviewer", "report-adjudicator", "merge-adjudicator") and (
-            launch["role"] != "report-adjudicator" or runtime.plan.get("assessment_contract", 0) == 1) and all(
-            config.get("native_report_correction_enabled", False) for config in (frozen, current)):
+            launch["role"] != "report-adjudicator" or runtime.plan.get("assessment_contract", 0) == 1):
         packet = review_setup.read(launch["packet"])
         records.verify_identity(packet)
         if launch["role"] == "category-reviewer":
@@ -472,6 +504,9 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
                        json.dumps(review_correction.report_binding(packet)))
         correction = {"report_correction": {
             "packet": launch["packet"], "packet_identity": packet["identity"], "limit": 2,
+            "format_recovery": format_recovery,
+            "coverage_recovery": continuation and all(
+                config.get("coverage_recovery_enabled", False) for config in (frozen, current)),
             "json_recovery": current.get("report_json_recovery_enabled", False)}}
         if launch["role"] == "report-adjudicator":
             correction["report_correction"]["attempt"] = str(
@@ -481,6 +516,14 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
             records.verify_identity(merge_input)
             correction["report_correction"].update(
                 merge_input=packet["inputs"][0], input_identity=merge_input["identity"])
+    resumed = {}
+    if launch.get("continue_from"):
+        records.require(continuation, "Native continuation disabled; retain the original category and coverage gap")
+        parent = review_run.load(runtime.log)["assignments"][launch["continue_from"]]
+        records.require(parent["status"] == "completed" and parent["worker"] and
+                        parent["category"] == launch["category"],
+                        "Coverage continuation needs a terminal original session in the same category")
+        resumed = {"resume": True, "session": parent["worker"], "continue_from": launch["continue_from"]}
     job = records.seal({
         "schema": 1, **{key: launch[key] for key in ("assignment", "role", "prompt", "result_file")},
         "prompt": prompt, "assignment_prompt": launch["prompt"], "helpers": helpers,
@@ -488,7 +531,7 @@ def prepare(directory, launch, runtime, native_profile, *, helpers=None):
         "private": str(runtime.private), "selection": choice,
         "model_resolution": model_resolution(native_profile, choice),
         "plugin_root": str(Path(__file__).resolve().parents[1]),
-        "directory": str(directory), **permissions, **correction,
+        "directory": str(directory), "native_continuation": continuation, **permissions, **correction, **resumed,
     })
     review_setup.retain(target, job)
     return job

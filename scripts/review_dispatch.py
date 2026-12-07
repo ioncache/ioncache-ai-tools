@@ -206,6 +206,16 @@ class Dispatch:
     def collect_reviewer(self, row):
         if row["terminal"] is None:
             return self.attempt(row, None, None), False
+        if row.get("coverage_recovery") and row["worker"] is None and row["status"] in ("failed", "cancelled"):
+            present = Path(row["result_file"]).exists()
+            self.process_result(row, row["status"], False, present)
+            self.archive(row, result=present)
+            if present:
+                self.warnings.append({
+                    "assignment": row["assignment"], "result_file": row["result_file"],
+                    "reason": "Retained output cannot establish continuation coverage without an observed session.",
+                })
+            return self.attempt(row, None, None), False
         rejected = self.path("rejected-review", row["assignment"])
         if rejected.exists():
             return self.collect_rejected_supplement(row, review_setup.read(rejected))
@@ -330,7 +340,9 @@ class Dispatch:
         if not self.config.get("coverage_recovery_enabled", False) or any(
                 row["validation"] == "pending" for row in report["assessments"]):
             return
-        descriptor = review_coverage.descriptor(self.plan, attempt, report)
+        if not self.continuation_enabled():
+            return
+        descriptor = review_coverage.descriptor(self.plan, attempt, report, same_reviewer=True)
         if descriptor is None:
             return
         self.pending_recoveries.add(attempt["id"])
@@ -338,12 +350,20 @@ class Dispatch:
         path = self.path("job", assignment)
         created = not path.exists()
         filename = str(self.path("output", assignment))
-        packet = review_coverage.packet(self.plan, attempt, report, assignment, filename)
+        packet = review_coverage.packet(self.plan, attempt, report, assignment, filename, same_reviewer=True)
         packet_path = self.retain("packet", assignment, packet)
         job = assignments.seal({
             "assignment": assignment, "role": "category-reviewer", "category": packet["review_type"],
             "packet": packet_path, "packet_identity": packet["identity"], "result_file": filename,
-            "prompt": assignments.launch_prompt(packet_path, "category-reviewer", compact=True)})
+            "continue_from": attempt["id"],
+            "prompt": assignments.launch_prompt(packet_path, "category-reviewer", compact=True) +
+                      "\nContinue your original category assignment in this same session. "
+                      "Complete only the named missing source work, retaining your original findings, "
+                      "rejected hypotheses and read evidence. Do not rediscover completed work. "
+                      "Put completion evidence for original claim keys in coverage.parent_completion: "
+                      "claim_sources, boundary_traces and boundary_coverage use their usual shapes. "
+                      "Do not copy original findings into this continuation's candidates. "
+                      "The earlier report remains immutable; write only this continuation's assigned result."})
         review_setup.retain(path, job)
         self.record({
             "id": "dispatch-reserve-" + assignment, "type": "reserve",
@@ -352,6 +372,10 @@ class Dispatch:
         })
         self.pending_recoveries.discard(attempt["id"])
         self.launch_action(job, created=created)
+
+    def continuation_enabled(self):
+        return all(config.get("native_continuation_enabled", False) for config in (
+            self.config, self.plan["request"]["review_options"]["configuration"]))
 
     def validate_claims(self, attempt, report):
         pending = [row["key"] for row in report["assessments"] if row["validation"] == "pending"]
@@ -410,6 +434,7 @@ class Dispatch:
         if row["status"] == "reserved":
             self.actions.append({
                 **{key: job[key] for key in ("assignment", "role", "category", "packet", "result_file", "prompt")},
+                **({"continue_from": job["continue_from"]} if "continue_from" in job else {}),
                 "action": "launch-native" if created else "reconcile-native",
                 "selection_role": ("reviewer" if job["role"] == "category-reviewer" else
                                    "validator" if job["role"] == "finding-validator" else "lead"),
@@ -580,10 +605,10 @@ class Dispatch:
             return {"status": "closed", "run_log": self.log, "head": self.state["head"],
                     "outcome": self.state["closed"], "actions": [], "warnings": self.warnings}
         attempts, reports = [], []
-        if not self.config.get("coverage_recovery_enabled", False):
+        if not self.config.get("coverage_recovery_enabled", False) or not self.continuation_enabled():
             self.actions.extend({
                 "action": "reconcile-disabled-recovery", "assignment": row["assignment"],
-                "reason": "Coverage recovery was disabled after reservation.",
+                "reason": "Coverage recovery or native continuation is disabled.",
                 "recovery": "Abandon only with positive evidence that native launch never started. "
                             "Otherwise collect the existing native job; never replace the reviewer.",
             } for row in self.state["assignments"].values()

@@ -91,15 +91,17 @@ only after representation errors have been repaired or explicitly diagnosed as
 unrecoverable. Missing or noncompliant work does not authorize replacement
 category reviews, except the bounded open-development replacement below. Retain precise incomplete coverage. Adjudicator source inspection and another
 category's findings cannot replace the missing independent assignment.
-An otherwise-complete original report may receive PACKETS.md's separately
-bound coverage supplement when enabled. For bounded, actionable missing source
+A valid complete or partial original standalone report may receive PACKETS.md's
+separately bound same-reviewer continuation when enabled. For bounded, actionable missing source
 work, return `coverage_gaps: [{id, description, files}]`, enumerating all gaps
 with concrete paths and the precise missing investigation. Omit it or use `[]`
 for non-actionable limitations; do not invent a task from vague uncertainty.
 Complete coverage cannot retain open gaps. The supplement uses the original
-category's rules in a fresh context and receives its own independent assessment.
+category's rules in its original native session and receives its own independent assessment.
 That assessment judges the named work and new candidates, not the original
-findings again. Neither assessment is rewritten to claim the original pass
+findings again. Assess `coverage.parent_completion` as evidence closing the
+original claim-source or boundary requirements, not as additional candidates.
+Neither assessment is rewritten to claim the original pass
 was complete; code records the bound resolution separately.
 In an open generated development review with contaminated-category recovery
 enabled, confirm actual adoption of conflicting standards with

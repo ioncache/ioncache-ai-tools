@@ -10,8 +10,9 @@ This is review-code's own publishing step. Do not load or follow the
 workflow and approval rules do not apply here. Posting submits one `COMMENT`
 review. Never approve, request changes, submit, edit or delete another review.
 
-Posting is never required to complete the review. Every skip or failure below
-leaves the review result intact; report it and continue.
+Every posting skip or failure leaves the local review intact. When posting was
+requested and enabled, a skipped or failed publication is not successful
+completion of the whole request; report its separate outcome.
 
 RUNNER.md automates the context, build, inspection launch and publication steps.
 Its inspector returns only a payload-identity-bound approval or refusal with
@@ -25,18 +26,19 @@ findings. The loop's option parser rejects posting, and autonomous-development
 PR publication is governed only by its approved `publish_audit`.
 
 Resolve `../../scripts/review_comments.py` relative to this installed skill and
-run it from the consuming worktree. Keep every file it reads or writes in a
+pass `--setup "/private/setup.json"` to use the pinned standalone source instead
+of the caller's checkout. Keep every generated file in a
 private directory outside the reviewed tree.
 
 ## 1. Check eligibility before dispatch
 
-Resolve the PR URL from the review target. When the request names a PR by
-number, URL or branch, pass it: `gh pr view "<target>" --json url`. Use plain
+Reuse the PR URL pinned in the setup. Otherwise resolve it from the review
+target, adding `--repo OWNER/REPO` when remotes are unavailable. Use plain
 `gh pr view --json url` (the current branch's PR) only when the request names
 no PR. Reuse this URL for every later step. Then run:
 
 ```sh
-python3 -B "/absolute/plugin/scripts/review_comments.py" context --pr-url "<url>"
+python3 -B "/absolute/plugin/scripts/review_comments.py" context --pr-url "<url>" --setup "/private/setup.json"
 ```
 
 If `eligible` is false, tell the user each reason in one line and run the
@@ -58,7 +60,7 @@ An assembled report with incomplete category coverage is also not postable,
 even when every displayed finding is independently assessed. Deliver it locally
 with its gaps; do not erase them or rerun discovery to obtain publication.
 Bounded coverage completion must pass the shared final checker with the original
-identities and its independently assessed supplement. A supplemental worker's
+reviewer identity and its independently assessed continuation. A continued worker's
 success alone never authorizes posting. Newly found issues keep their discovering
 category's prefix, not an adjudicator prefix.
 Read finalized assessments, never draft progress checkpoints. A compaction
@@ -91,6 +93,7 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   "run": "<phase_id>",
   "reviewed_commit": "<40-character commit>",
   "policy": "<post_sensitive>",
+  "scope": {"files": ["src/app.py"], "categories": ["correctness"], "checks": "source"},
   "coverage": {"complete": true, "incomplete_categories": []},
   "findings": [
     {
@@ -122,6 +125,10 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
   The posting helper rejects IDs that do not match the originating category.
   Existing published markers, including older ID schemes, remain readable;
   this does not authorize editing earlier reviews.
+- `scope` names the requested repository-relative files, reviewed categories
+  and effective check policy. Assembly copies these from the frozen request
+  and attempts. Complete coverage means that scope only, never an implicit
+  whole-PR review or proof that executable checks passed.
 - Every other field comes from the
   final adjudicated assessment, with `priority` taken from its `priority_level`.
   In assembly mode this combines unchanged source fields with explicit judge
@@ -142,7 +149,7 @@ with `sources` and `related_keys`. Never renumber only the posted subset.
 
 ```sh
 python3 -B "/absolute/plugin/scripts/review_comments.py" build \
-  --input "/private/post-input.json" --context "/private/context.json" --out "/private/post"
+  --input "/private/post-input.json" --context "/private/context.json" --out "/private/post" --setup "/private/setup.json"
 ```
 
 The helper creates the output directory if needed. It withholds sensitive
@@ -172,7 +179,7 @@ or evidence.
 
 ```sh
 python3 -B "/absolute/plugin/scripts/review_comments.py" post \
-  --pr-url "<url>" --out "/private/post" --approved "<identity from build>"
+  --pr-url "<url>" --out "/private/post" --approved "<identity from build>" --setup "/private/setup.json"
 ```
 
 The helper repeats the eligibility checks, posts once, uses the fallback once
@@ -185,7 +192,7 @@ changed since the build.
 | --- | --- |
 | `posted` | Report the review URL. |
 | `skipped` | Report the reasons. |
-| `failed` | Report the status and reason. Do not retry automatically. Running `post` again later is safe: it detects a review already carrying this run's marker. |
+| `failed` | With `review-publication-recovery`, the runner retries once for uncertain delivery, rate limiting or transient server errors, first checking the run marker. Other errors and exhausted retries remain explicit failures. Do not restart review or bypass inspection. |
 | `mismatch` | Report the problems and the review URL. Never post again. |
 | Exit 2 | Posting is unavailable. Report it; do not post by any other means. |
 

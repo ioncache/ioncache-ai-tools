@@ -158,10 +158,12 @@ reconciliation, not another bulk-read coverage audit. Integration is evidence to
 a pass for either adjudicator to perform.
 Send partial evidence if blocked, but retain missing assignments as incomplete.
 Before merge, use PACKETS.md's bounded coverage completion when enabled and
-supported by named source gaps. Reserve at most one same-category supplement
+supported by named source gaps. For standalone reviews, resume the original
+reviewer, never a new category agent. Reserve at most one same-reviewer continuation
 per original report, plus independent assessment, within existing dispatch
 capacity. Preserve the original reports and judgments. Wait for this work, not
 another discovery roster. A supplement cannot trigger another supplement.
+Controller-owned development supplements retain their separate existing contract.
 An open generated development assignment may instead use PACKETS.md's explicit
 adjudicator-confirmed contaminated-category replacement. This is one full
 affected-category job with a counted replacement round, not a supplement or a

@@ -273,6 +273,8 @@ def freeze_existing(registry, previous, request):
                 f"Changed {key} requires a new phase, not relabeled coverage")
     require(request.get("run_id") == previous["request"].get("run_id"),
             "Retain the review run identity when extending a phase")
+    require(request.get("source_paths") == previous["request"].get("source_paths"),
+            "Changed source path mapping requires a new phase")
     require(request.get("replacement_rounds", 1) == previous["replacement_rounds"],
             "A phase revision cannot reset replacement bounds")
     require(request.get("correction") == previous["request"].get("correction"),
@@ -372,12 +374,19 @@ def prepare(request, previous=None):
     required = {"objective", "kind", "target", "base", "snapshot", "root", "files",
                 "constraints", "scratch_directory", "review_options"}
     optional = {"project_categories", "project_sources", "exclusions", "replacement_rounds",
-                "correction", "category_context", "language_inventory", "run_id", "premises"}
+                "correction", "category_context", "language_inventory", "run_id", "premises", "source_paths"}
     require(required <= request.keys() <= required | optional, "Unknown or missing request fields")
     for key in ("objective", "target", "base", "snapshot", "root", "scratch_directory"):
         text(request[key], key)
     require(request["kind"] in ("full", "focused"), "Review kind must be full or focused")
     strings(request["files"], "Candidate files")
+    if "source_paths" in request:
+        paths = request["source_paths"]
+        require(isinstance(paths, dict) and set(paths) == set(request["files"]),
+                "Source path mapping must cover the frozen candidate files")
+        names = strings(list(paths.values()), "Original source paths")
+        require(all(not Path(name).is_absolute() and ".." not in Path(name).parts for name in names),
+                "Original source paths must be repository-relative")
     strings(request["constraints"], "Constraints")
     checks = check_policy(request)
     from review_premises import validate as validate_premise
@@ -610,6 +619,17 @@ def checked_result(attempt, assessed=False, *, require_coverage=True):
         checked_reads(packet, result, complete=require_coverage and (result["outcome"] == "complete" or assessed))
 
 
+def boundary_trace_rows(value):
+    require(isinstance(value, list), "coverage.boundary_traces needs a list")
+    for trace in value:
+        require(isinstance(trace, dict), "Boundary traces must be objects")
+        for field in ("boundary", "producer", "consumer", "evidence"):
+            text(trace.get(field), "Trace " + field)
+        strings(trace.get("via"), "Trace intermediate files")
+        strings(trace.get("candidate_keys"), "Trace candidate keys")
+    return value
+
+
 def boundary_reads(packet, result, *, complete):
     coverage = result["coverage"]
     required = packet.get("boundary_traces_required", False)
@@ -617,21 +637,15 @@ def boundary_reads(packet, result, *, complete):
     if required and complete:
         require("boundary_traces" in coverage, "coverage.boundary_traces needs the actual producer/consumer inventory")
         text(coverage.get("boundary_coverage"), "coverage.boundary_coverage")
-    traces = coverage.get("boundary_traces", [])
-    require(isinstance(traces, list), "coverage.boundary_traces needs a list")
+    traces = boundary_trace_rows(coverage.get("boundary_traces", []))
     candidates = {item["key"] for item in result["candidates"]}
+    claims = set(claim_keys(result)) if traces else candidates
     paths, traced = [], set()
     for trace in traces:
-        require(isinstance(trace, dict), "Boundary traces must be objects")
-        text(trace.get("boundary"), "Trace boundary")
-        producer = text(trace.get("producer"), "Trace producer")
-        consumer = text(trace.get("consumer"), "Trace consumer")
-        via = strings(trace.get("via"), "Trace intermediate files")
-        text(trace.get("evidence"), "Trace endpoint evidence")
-        keys = strings(trace.get("candidate_keys"), "Trace candidate keys")
-        require(set(keys) <= candidates, "Boundary trace names an unknown candidate")
-        paths.extend([producer, *via, consumer])
-        traced.update(keys)
+        require(set(trace["candidate_keys"]) <= claims,
+                "Boundary trace names an unknown candidate or rejected hypothesis")
+        paths.extend([trace["producer"], *trace["via"], trace["consumer"]])
+        traced.update(trace["candidate_keys"])
     require(not required or not complete or candidates <= traced,
             "Untraced integration candidates: " + ", ".join(sorted(candidates - traced)) +
             "; trace the actual producer through delivery to its consumer before completing the report")
@@ -653,14 +667,18 @@ def claim_source_rows(value):
     return value
 
 
+def claim_keys(result):
+    rejected = result["coverage"].get("rejected_hypotheses", [])
+    require(isinstance(rejected, list) and all(isinstance(row, dict) for row in rejected),
+            "Rejected hypotheses must be objects with stable keys")
+    return strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
+
+
 def claim_reads(packet, result, *, complete):
     if not packet.get("claim_sources_required", False):
         return []
     coverage = result["coverage"]
-    rejected = coverage.get("rejected_hypotheses", [])
-    require(isinstance(rejected, list) and all(isinstance(row, dict) for row in rejected),
-            "Rejected hypotheses must be objects with stable keys")
-    keys = strings([row.get("key") for row in [*result["candidates"], *rejected]], "Review claim keys")
+    keys = claim_keys(result)
     rows = claim_source_rows(coverage.get("claim_sources", []))
     traced = {row["key"] for row in rows}
     require(traced <= set(keys), "Claim sources name an unknown candidate or rejected hypothesis: " +
@@ -676,7 +694,10 @@ def claim_reads(packet, result, *, complete):
 
 
 def checked_reads(packet, result, *, complete):
+    import review_coverage
+
     coverage = result["coverage"]
+    review_coverage.parent_completion(packet, result)
     callers = strings(coverage.get("caller_files", []), "Supporting caller files")
     required = list(dict.fromkeys([
         *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete),
@@ -831,7 +852,8 @@ def attempt_index(plan, records, errors, assessments):
                     startup_retry(plan, attempt, indexed)
                 normalized, changes = repair_result(attempt)
                 indexed[key].update(normalized_result=normalized, format_changes=changes)
-                require(not reused_worker, "Observed worker context reused")
+                continuation = recovery and recovery.get("kind") == "same-reviewer"
+                require(not reused_worker or continuation, "Observed worker context reused")
                 assessment = assessments.get(key)
                 if assessment is not None:
                     checked_isolation_assessment(attempt, assessment)
@@ -844,7 +866,7 @@ def attempt_index(plan, records, errors, assessments):
     return indexed, workers, rounds
 
 
-def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True):
+def active_coverage(plan, active, indexed, errors, limitations, *, require_complete=True, recovered=()):
     from review_coverage import replaced_attempts
 
     require(isinstance(active, dict), "Active map must be a caller-owned object")
@@ -879,7 +901,7 @@ def active_coverage(plan, active, indexed, errors, limitations, *, require_compl
                               "or report the collection failure")
                 complete = False
                 continue
-            if result["outcome"] != "complete" and assessment is None and not attempt["packet"].get(
+            if result["outcome"] != "complete" and key not in recovered and assessment is None and not attempt["packet"].get(
                     "coverage_recovery"):
                 message = (f"Active attempt {key}: reported {result['outcome']} work; "
                            "inspect the preserved coverage and limitations")
@@ -968,7 +990,6 @@ def check(plan, handoff, adjudication=None):
     if "adjudicator" not in roles:
         errors.append("Record the separately completed adjudicator, then check the final handoff; "
                       "do not repeat completed discovery categories")
-    missing = active_coverage(plan, handoff["active"], indexed, errors, limitations)
     progress = None
     if plan["request"]["review_options"]["configuration"].get("incremental_adjudication_enabled", True):
         from review_progress import progress as adjudication_progress
@@ -986,6 +1007,8 @@ def check(plan, handoff, adjudication=None):
             else:
                 errors.append("Incremental adjudication is unfinished; collect report assessments and "
                               "the final merge, then check with --adjudication; do not repeat discovery")
+    recovered = {row["attempt"] for row in (progress or {}).get("coverage_resolutions", [])}
+    missing = active_coverage(plan, handoff["active"], indexed, errors, limitations, recovered=recovered)
     return {"structurally_complete": not errors and not missing,
             "missing_categories": missing, "errors": errors, "limitations": limitations,
             "report_repairs": repairs,
@@ -1255,6 +1278,7 @@ def main():
     recovery_parser.add_argument("attempt")
     recovery_parser.add_argument("assessment")
     recovery_parser.add_argument("--assignment", required=True)
+    recovery_parser.add_argument("--continue-reviewer", action="store_true")
     recovery_parser.add_argument("--result-file", required=True)
     recovery_parser.add_argument("--replace-contaminated", action="store_true")
     check_parser = commands.add_parser("check")
@@ -1296,10 +1320,13 @@ def main():
         elif args.command == "coverage-packet":
             import review_coverage
 
+            require(not (args.replace_contaminated and args.continue_reviewer),
+                    "Contaminated replacement cannot resume the original reviewer")
             make_packet = (review_coverage.replacement_packet if args.replace_contaminated
                            else review_coverage.packet)
             value = make_packet(read_json(args.plan), read_json(args.attempt),
-                                read_json(args.assessment), args.assignment, args.result_file)
+                                read_json(args.assessment), args.assignment, args.result_file,
+                                **({"same_reviewer": True} if args.continue_reviewer else {}))
         elif args.command == "check-report":
             value = check_report(read_json(args.plan), read_json(args.attempt))
         elif args.command == "check-result":

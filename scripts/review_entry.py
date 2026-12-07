@@ -214,8 +214,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     begin = commands.add_parser("start", allow_abbrev=False)
     begin.add_argument("--root", type=Path, default=Path.cwd())
-    begin.add_argument("--base", required=True)
+    begin.add_argument("--base")
     begin.add_argument("--target", required=True)
+    begin.add_argument("--repo", dest="repository")
     begin.add_argument("--host", choices=review_process.HOSTS, required=True)
     begin.add_argument("--intent", required=True, help="Verbatim user request, including explicit conversational limits")
     begin.add_argument("--fresh-inputs", action="store_true", help="Prepare a distinct, non-comparable input cohort")
@@ -238,7 +239,8 @@ def main(argv=None):
                        fresh_inputs=args.fresh_inputs, files=args.file, all_files=args.all_files,
                        head=args.head, scratch_parent=args.scratch_parent,
                        context=setup.read(args.context) if args.context else None,
-                       option_context=setup.read(args.option_context) if args.option_context else None)
+                       option_context=setup.read(args.option_context) if args.option_context else None,
+                       repository=args.repository)
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError, storage.LedgerError) as error:

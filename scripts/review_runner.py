@@ -137,7 +137,7 @@ class Runner:
         }
         if (self.directory / "publication.json").exists():
             return review_run.record(self.runtime.log, event)
-        return review_dispatch.operate(self.runtime.manifest_path, event)
+        return review_dispatch.operate(self.runtime.manifest_path, event, posting=getattr(self, "posting", None))
 
     def collect(self, directory):
         files = review_process.paths(directory)
@@ -333,6 +333,8 @@ class Runner:
         state = review_run.load(runtime.log)
         outcome = "systemic" if state["systemic"] else (
             "incomplete" if cancelled else state["verification"]["data"]["outcome"])
+        if outcome == "complete" and state["posting_requested"] and state["posting"]["data"]["outcome"] != "complete":
+            outcome = "incomplete"
         final = next((row for row in result.get("actions", []) if row["action"] == "finalize"), {})
         inputs = final.get("comparison_inputs")
         if inputs is None and result.get("handoff") and result.get("adjudication"):
@@ -380,7 +382,7 @@ class Runner:
             return self.output()
         result = None
         previous_log = None
-        facts = review_publication.context(self.runtime, self.directory)
+        facts = self.posting = review_publication.context(self.runtime, self.directory)
         while True:
             if (self.directory / "publication.json").exists():
                 if self.publication(None, configuration, facts):

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import review_dispatch
+import review_options
 import review_process
 import review_process_probe
 import review_setup
@@ -31,7 +32,7 @@ def process_job(tmp_path, monkeypatch):
         "assert pathlib.Path(sys.argv[0]).name == 'copilot', 'shim name was resolved away'\n"
         "if '--version' in sys.argv:\n"
         "    print('fixture-cli'); sys.exit(0)\n"
-        "session = sys.argv[sys.argv.index('--session-id') + 1]\n"
+        "session = sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id') + 1]\n"
         "if 'wrong-session' in ' '.join(sys.argv):\n"
         "    session = 'wrong-session'\n"
         "print(json.dumps({'type':'session.start','data':{'sessionId':session}}), flush=True)\n"
@@ -105,6 +106,98 @@ def test_conflicting_native_identities_are_not_silently_adopted(tmp_path):
                     '{"type":"result","sessionId":"different","exitCode":0}\n')
     with pytest.raises(ValueError, match="Conflicting"):
         review_process.observations(path, "copilot")
+
+
+def test_cancellation_during_followup_prevents_the_next_native_launch(source, tmp_path, monkeypatch):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    directory = tmp_path / "job"
+    profile = {"host": "copilot", "executable": "/offline/copilot", "version": "fixture", "allow_tools": []}
+    job = review_process.prepare(directory, action, runtime, profile)
+    calls = []
+
+    def process(directory, job, receipt, correction, prompt, **kwargs):
+        calls.append(prompt)
+        receipt.update(worker=job["session"], failure_kind=None, shutdown_confirmed=True,
+                       status="cancelled" if (directory / "cancel.json").exists() else "completed")
+
+    def followup(*args, **kwargs):
+        review_setup.retain(directory / "cancel.json", {"requested": True})
+        return "Finish the original source reads"
+
+    monkeypatch.setattr(review_process, "run_process", process)
+    monkeypatch.setattr(review_process.review_correction.Correction, "submission", lambda *args: {})
+    monkeypatch.setattr(review_process.review_correction.Correction, "followup", followup)
+    review_process.supervise(directory)
+    assert calls == [job["prompt"]]
+    assert review_setup.read(directory / "receipt.json")["status"] == "cancelled"
+
+@pytest.mark.process
+@pytest.mark.parametrize("host", ["claude", "copilot", "codex"])
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("disabled", [None, "review-native-continuation", "review-native-report-correction"])
+def test_partial_or_interrupted_review_continues_the_original_native_session(
+        source, tmp_path, monkeypatch, host, interrupted, disabled):
+    defaults = review_options.plugin_config.defaults
+    if disabled:
+        monkeypatch.setattr(review_options.plugin_config, "defaults",
+                            lambda: {**defaults(), disabled: False})
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    complete = review.report(action["assignment"])
+    partial = {**complete, "outcome": "partial", "limitations": ["One owned source read remains"],
+               "coverage": {**complete["coverage"], "read_log": []}}
+    calls = tmp_path / "native-calls.json"
+    executable = tmp_path / ("fake-" + host)
+    executable.write_text(
+        "#!" + sys.executable + "\n"
+        "import json, pathlib, sys\n"
+        f"host, interrupted = {host!r}, {interrupted!r}\n"
+        f"calls, output = pathlib.Path({str(calls)!r}), pathlib.Path({action['result_file']!r})\n"
+        f"partial, complete = {partial!r}, {complete!r}\n"
+        "saved = json.loads(calls.read_text()) if calls.exists() else []\n"
+        "session = ('11111111-1111-4111-8111-111111111111' if host == 'codex' else\n"
+        "           sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id') + 1])\n"
+        "if host == 'codex' and 'resume' in sys.argv:\n"
+        "    assert sys.argv[sys.argv.index('resume') + 1] == session\n"
+        "if host == 'claude':\n"
+        "    print(json.dumps({'type':'system','subtype':'init','session_id':session}), flush=True)\n"
+        "elif host == 'codex':\n"
+        "    print(json.dumps({'type':'thread.started','thread_id':session}), flush=True)\n"
+        "else:\n"
+        "    print(json.dumps({'type':'session.start','data':{'sessionId':session}}), flush=True)\n"
+        "inputs = sys.stdin if host == 'claude' and '--input-format' in sys.argv else ['{}']\n"
+        "for line in inputs:\n"
+        "    message = json.loads(line)\n"
+        "    index = len(saved)\n"
+        "    saved.append({'session':session,'args':sys.argv,'message':message})\n"
+        "    calls.write_text(json.dumps(saved))\n"
+        "    output.write_text(json.dumps(partial if index == 0 else complete))\n"
+        "    if interrupted and index == 0:\n"
+        "        sys.exit(1)\n"
+        "    event = ({'type':'result','session_id':session,'uuid':str(index), 'subtype':'success',\n"
+        "              'is_error':False, 'user_message_uuid':message.get('uuid')} if host == 'claude' else\n"
+        "             {'type':'turn.completed','usage':{}} if host == 'codex' else\n"
+        "             {'type':'result','sessionId':session,'exitCode':0})\n"
+        "    print(json.dumps(event), flush=True)\n")
+    executable.chmod(0o700)
+    directory = tmp_path / "job"
+    profile = {"host": host, "executable": str(executable), "version": "fixture", "allow_tools": []}
+    review_process.prepare(directory, action, runtime, profile)
+    review_process.supervise(directory)
+    observed = json.loads(calls.read_text())
+    continued = disabled != "review-native-continuation"
+    assert len(observed) == (2 if continued else 1)
+    assert len({row["session"] for row in observed}) == 1
+    assert review_setup.read(Path(action["result_file"])) == (complete if continued else partial)
+    assert review_setup.read(directory / "receipt.json")["status"] == (
+        "failed" if interrupted and not continued else "completed")
+    if continued:
+        assert list(directory.glob("submission-*.original"))
+    review_process.supervise(directory)
+    assert json.loads(calls.read_text()) == observed
 
 
 def test_native_session_selection_is_not_substituted_for_observed_model(tmp_path):
@@ -349,8 +442,8 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
     assert receipt["worker"] == job["session"]
     assert receipt["status"] == ("failed" if mode == "error" else "completed")
     inputs = sorted(directory.glob("input-*.json"))
-    assert len(inputs) == {"correct": 2, "claim": 2, "partial": 2, "assessment": 2, "merge": 2, "exhaust": 3,
-                           "disabled": 0, "frozen-disabled": 0, "unavailable": 1, "error": 1}[mode]
+    assert len(inputs) == {"correct": 2, "claim": 2, "partial": 3, "assessment": 2, "merge": 2, "exhaust": 2,
+                           "disabled": 1, "frozen-disabled": 1, "unavailable": 1, "error": 2}[mode]
     if mode in ("correct", "claim", "partial", "assessment", "merge", "exhaust"):
         first = review_setup.read(directory / "submission-0.json")
         expected = {"claim": "invented-topic", "assessment": "Missing assessed coverage",
@@ -361,7 +454,7 @@ def test_claude_report_correction_keeps_one_session_and_preserves_submissions(
         assert "Never restart discovery" in correction
         assert str(action["result_file"]) in correction
         last = review_setup.read(directory / f"submission-{len(inputs) - 1}.json")
-        assert last["status"] == ("invalid" if mode == "exhaust" else "valid")
+        assert last["status"] == {"exhaust": "invalid", "partial": "partial"}.get(mode, "valid")
         if mode == "partial":
             assert last["check"]["structurally_complete"] is False
     if mode == "unavailable":

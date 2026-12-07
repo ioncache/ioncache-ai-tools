@@ -189,7 +189,7 @@ def prior_threads(owner, name, number, login):
     return threads
 
 
-def context(pr_url, root):
+def context(pr_url, root, *, source=None):
     """Return posting facts and an eligibility verdict. Never writes to GitHub or the worktree."""
     target = parse_pr_url(pr_url)
     if target is None:
@@ -206,19 +206,27 @@ def context(pr_url, root):
     if pull["state"] != "OPEN":
         reasons.append(reason("state", f"The pull request is {pull['state'].lower()}, not open"))
     head = git(root, "rev-parse", "HEAD").strip()
-    if head != pull["headRefOid"]:
+    if source is not None:
+        require(parse_pr_url(source["url"]) == target and source["repository"] == repo and source["number"] == number,
+                "Pinned PR source belongs to a different publication destination")
+        if head != source["head"]:
+            reasons.append(reason("source", "Private source HEAD no longer matches the pinned reviewed commit"))
+    elif head != pull["headRefOid"]:
         reasons.append(reason("head", "Local HEAD is not the pull request head commit"))
     if git(root, "status", "--porcelain=v1", "--untracked-files=normal").strip():
         reasons.append(reason("dirty", "The worktree has local changes, so the review would not match "
                               "the pull request commit"))
     merge_base = None
-    if not commit_available(root, pull["baseRefOid"]):
+    base = source["base"] if source is not None else pull["baseRefOid"]
+    if source is None and not commit_available(root, base):
         try:
             git(root, "fetch", "--no-tags", "--quiet", "origin", pull["baseRefName"])
         except ApiError:
             pass
-    if commit_available(root, pull["baseRefOid"]):
-        merge_base = git(root, "merge-base", pull["baseRefOid"], head).strip()
+    if commit_available(root, base):
+        merge_base = git(root, "merge-base", base, head).strip()
+        if source is not None:
+            require(merge_base == source["merge_base"], "Pinned PR comparison history changed")
     else:
         reasons.append(reason("base", "The pull request base commit is not available locally"))
     pending = graphql(PENDING_QUERY, {"owner": owner, "name": name, "number": number, "login": login})
@@ -228,7 +236,7 @@ def context(pr_url, root):
     return {
         "eligible": not reasons, "reasons": reasons, "url": pull["url"], "repository": repo,
         "number": number, "viewer": login, "visibility": repository.get("visibility"),
-        "base": pull["baseRefOid"], "head": pull["headRefOid"], "reviewed_commit": head,
+        "base": base, "head": pull["headRefOid"], "reviewed_commit": head,
         "merge_base": merge_base,
         "prior_threads": prior_threads(owner, name, number, login),
     }
@@ -466,6 +474,16 @@ def validate_input(document):
     coverage = document.get("coverage")
     require(isinstance(coverage, dict) and type(coverage.get("complete")) is bool and
             isinstance(coverage.get("incomplete_categories"), list), "coverage needs complete and incomplete_categories")
+    if "scope" in document:
+        scope = document["scope"]
+        require(isinstance(scope, dict) and set(scope) == {"files", "categories", "checks"},
+                "scope needs files, categories and checks")
+        for key in ("files", "categories"):
+            require(isinstance(scope[key], list) and all(isinstance(value, str) and value.strip()
+                    for value in scope[key]), f"scope {key} must list nonempty strings")
+        require(all(not Path(value).is_absolute() and ".." not in Path(value).parts for value in scope["files"]),
+                "Scope files must be repository-relative")
+        require(scope["checks"] in ("source", "targeted", "unspecified"), "Invalid scope check policy")
     findings = document.get("findings")
     require(isinstance(findings, list), "findings must be a list in report order")
     seen = set()
@@ -546,6 +564,9 @@ def build(document, facts, diff_text, read_lines, private, exclude=()):
     hidden = withheld_ids | set(exclude)
     included = {finding["id"] for finding in findings} - hidden
     rejections = []
+    for key in ("files", "categories"):
+        if any(marker in value for value in document.get("scope", {}).get(key, []) for marker in private):
+            rejections.append({"field": "scope." + key, "reason": "contains an absolute local path"})
     for finding in findings:
         if finding["id"] in hidden:
             continue
@@ -639,14 +660,24 @@ def summary_body(document, facts, comments, outside, withheld, raised, excluded)
         lines.append(f"**review-code** found {len(findings)} reportable findings: "
                      f"{by_severity}; {by_action}.")
     else:
-        lines.append("**review-code** found no reportable findings.")
+        lines.append("**review-code** found no reportable findings within the requested scope.")
     reviewed = document["reviewed_commit"]
     head = facts.get("head")
     moved = f" The pull request head has since moved to `{head}`." if head and head != reviewed else ""
     lines += ["", f"Reviewed commit: `{reviewed}`.{moved}"]
+    scope = document.get("scope")
+    if scope is not None:
+        files = scope["files"]
+        names = ", ".join(escape(path) for path in files[:20]) or "none"
+        remainder = f", plus {len(files) - 20} more" if len(files) > 20 else ""
+        lines.append(f"Files ({len(files)}): {names}{remainder}.")
+        lines.append("Categories: " + (", ".join(escape(name) for name in scope["categories"]) or "none") + ".")
+        lines.append(f"Check policy: {scope['checks']} (not a claim that executable checks passed).")
+    else:
+        lines.append("Scope details unavailable; this summary does not establish a whole-PR review.")
     coverage = document["coverage"]
     if coverage["complete"]:
-        lines.append("Coverage: complete.")
+        lines.append("Coverage: complete within this scope only.")
     else:
         names = ", ".join(sorted(str(name) for name in coverage["incomplete_categories"])) or "unspecified"
         lines.append(f"Coverage: incomplete ({names}). This is not a complete review.")
@@ -744,10 +775,13 @@ def post(facts, bundle, approved):
     if destination(facts) != bundle["destination"]:
         blocking.append(reason("destination", "This is not the pull request the payload was built for; "
                                "post to the original pull request or build and inspect again"))
-    if blocking:
-        return {"outcome": "skipped", "reasons": blocking}
+    identity_blocks = [item for item in blocking if item["code"] in ("visibility", "destination", "commit")]
+    if identity_blocks:
+        return {"outcome": "skipped", "reasons": identity_blocks}
     run = final_line(bundle["payload"]["body"]).split("run=", 1)[1].split(" ")[0]
     found = existing_review(facts, run)
+    if blocking and found is None:
+        return {"outcome": "skipped", "reasons": blocking}
     attempts = []
     if found is None:
         endpoint = f"repos/{facts['repository']}/pulls/{facts['number']}/reviews"
@@ -802,12 +836,22 @@ def main(argv=None):
     send.add_argument("--pr-url", required=True)
     send.add_argument("--out", required=True)
     send.add_argument("--approved", required=True)
+    for subcommand in (check, make, send):
+        subcommand.add_argument("--setup", type=Path, help="use the retained standalone source and PR identity")
     args = cli.parse_args(argv)
     try:
-        # The reviewed tree is the whole worktree, even when run from a subdirectory.
-        root = Path(command(["git", "rev-parse", "--show-toplevel"]).decode().strip()).resolve()
+        source = None
+        if args.setup:
+            import review_setup
+
+            setup = review_setup.load(args.setup)
+            review_setup.verify_sources(setup)
+            root = Path(setup["scope"]["root"])
+            source = setup["scope"].get("pr")
+        else:
+            root = Path(command(["git", "rev-parse", "--show-toplevel"]).decode().strip()).resolve()
         if args.operation == "context":
-            print(json.dumps(context(args.pr_url, root), indent=2))
+            print(json.dumps(context(args.pr_url, root, source=source), indent=2))
             return 0
         out = Path(args.out).resolve()
         require(not out.is_relative_to(root.resolve()), "--out must be a private directory outside the reviewed worktree")
@@ -832,7 +876,7 @@ def main(argv=None):
         built = read_json(out / "build.json")
         bundle = {"payload": read_json(out / "payload.json"), "fallback": read_json(out / "fallback.json"),
                   "visibility": built.get("visibility"), "destination": built.get("destination")}
-        receipt = post(context(args.pr_url, root), bundle, args.approved)
+        receipt = post(context(args.pr_url, root, source=source), bundle, args.approved)
         write_json(out / "receipt.json", receipt)
         print(json.dumps(receipt, indent=2))
         return 0 if receipt["outcome"] == "posted" else 1

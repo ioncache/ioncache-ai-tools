@@ -18,6 +18,43 @@ def replacement_enabled(request):
 def is_replacement(value):
     return isinstance(value, dict) and value.get("kind") == "category-replacement"
 
+def is_continuation(value):
+    return isinstance(value, dict) and value.get("kind") == "same-reviewer"
+
+
+def parent_completion(packet, result):
+    value = result["coverage"].get("parent_completion", {})
+    records.require(isinstance(value, dict) and value.keys() <= {
+        "claim_sources", "boundary_traces", "boundary_coverage"}, "Invalid parent completion evidence")
+    records.require(not value or is_continuation(packet.get("coverage_recovery")),
+                    "Parent completion evidence belongs only to a same-reviewer continuation")
+    records.claim_source_rows(value.get("claim_sources", []))
+    records.boundary_trace_rows(value.get("boundary_traces", []))
+    if "boundary_coverage" in value:
+        records.text(value["boundary_coverage"], "Parent boundary coverage")
+    return value
+
+
+def completed_original(original, continuation):
+    combined = copy.deepcopy(original["normalized_result"])
+    coverage = combined["coverage"]
+    result = continuation["normalized_result"]
+    evidence = parent_completion(continuation["packet"], result)
+    reads = {row["path"]: row for row in coverage.get("read_log", [])}
+    reads.update({row["path"]: row for row in result["coverage"].get("read_log", [])})
+    coverage["read_log"] = list(reads.values())
+    claims = {row["key"]: row for row in coverage.get("claim_sources", [])}
+    keys = {row["key"] for row in [*combined["candidates"], *coverage.get("rejected_hypotheses", [])]}
+    for row in evidence.get("claim_sources", []):
+        records.require(row["key"] in keys, "Parent completion names an unknown original claim")
+        claims[row["key"]] = row
+    coverage["claim_sources"] = list(claims.values())
+    if "boundary_traces" in evidence:
+        coverage["boundary_traces"] = [*coverage.get("boundary_traces", []), *evidence["boundary_traces"]]
+    if "boundary_coverage" in evidence:
+        coverage["boundary_coverage"] = evidence["boundary_coverage"]
+    return combined
+
 
 def confirmation(report, attempt):
     value = report.get("contamination_confirmed")
@@ -70,7 +107,7 @@ def gaps(report):
     return values
 
 
-def descriptor(plan, attempt, report):
+def descriptor(plan, attempt, report, *, same_reviewer=False):
     import review_progress
 
     if plan.get("coverage_contract", 0) != 1 or attempt["packet"].get("coverage_recovery"):
@@ -79,9 +116,12 @@ def descriptor(plan, attempt, report):
     if not review_progress.checked_assessment(report, attempt, require_coverage=False):
         return None
     targets = gaps(report)
-    if not targets or not checked["structurally_complete"]:
+    if not targets or checked["normalized_result"]["coverage"]["isolation"] == "contaminated":
         return None
-    return {"attempt": attempt["id"], "packet_identity": attempt["packet"]["identity"],
+    if (same_reviewer and attempt["worker"] is None) or (not same_reviewer and not checked["structurally_complete"]):
+        return None
+    return {**({"kind": "same-reviewer"} if same_reviewer else {}),
+            "attempt": attempt["id"], "packet_identity": attempt["packet"]["identity"],
             "result_identity": records.digest(attempt["result"]),
             "assessment_identity": records.digest(report), "gaps": copy.deepcopy(targets)}
 
@@ -89,7 +129,7 @@ def descriptor(plan, attempt, report):
 def validate(value):
     fields = {"attempt", "packet_identity", "result_identity", "assessment_identity", "gaps"}
     records.require(isinstance(value, dict) and set(value) ==
-                    fields | ({"kind"} if is_replacement(value) else set()),
+                    fields | ({"kind"} if is_replacement(value) or is_continuation(value) else set()),
                     "Recovery must bind the original attempt, packet, result, assessment and named gaps")
     for field in ("attempt", "packet_identity", "result_identity", "assessment_identity"):
         records.text(value[field], "Coverage recovery " + field)
@@ -100,8 +140,8 @@ def validate(value):
                         "Recovery needs bounded missing source work")
 
 
-def packet(plan, attempt, report, assignment, filename):
-    value = descriptor(plan, attempt, report)
+def packet(plan, attempt, report, assignment, filename, *, same_reviewer=False):
+    value = descriptor(plan, attempt, report, same_reviewer=same_reviewer)
     records.require(value is not None, "No bounded coverage recovery is available; retain the explicit gap")
     return records.derive_packet(plan, attempt["packet"]["review_type"], assignment, filename, [],
                                  recovery=value)
@@ -125,9 +165,15 @@ def check_attempt(attempt, indexed):
                                 for row in indexed.values()),
                         "Only one contaminated-category replacement is allowed per category and phase")
     else:
-        records.require(parent["normalized_result"]["outcome"] == "complete" and
+        records.require((parent["normalized_result"]["outcome"] == "complete" or is_continuation(value)) and
                         parent["normalized_result"]["coverage"]["isolation"] != "contaminated",
                         "Recovery cannot replace incomplete or invalid original discovery")
+        if is_continuation(value):
+            unobserved_failure = (attempt["worker"] is None and attempt["result"] is None and
+                                  attempt["observation"].get("terminal_status") in ("failed", "cancelled"))
+            records.require(unobserved_failure or
+                            attempt["worker"] is not None and attempt["worker"] == parent["worker"],
+                            "Coverage continuation must use the original reviewer session")
     records.require(parent["packet"]["review_type"] == attempt["packet"]["review_type"] and
                     parent["packet"]["identity"] == value["packet_identity"] and
                     records.digest(parent["result"]) == value["result_identity"] and
@@ -172,6 +218,14 @@ def resolved(indexed, reports, errors):
             continue
         if result["coverage"]["isolation"] == "contaminated":
             continue
+        if is_continuation(recovery):
+            original = indexed[recovery["attempt"]]
+            try:
+                combined = completed_original(original, attempt)
+                records.checked_reads(original["packet"], combined, complete=True)
+            except (KeyError, TypeError, ValueError) as error:
+                errors.append(f"{key}: original coverage still incomplete after continuation: {error}")
+                continue
         resolutions.append({"attempt": recovery["attempt"], "recovery": key,
                             **({"kind": "category-replacement"} if replacement else {}),
                             "assessment_identity": records.digest(report)})

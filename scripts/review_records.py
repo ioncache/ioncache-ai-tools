@@ -79,7 +79,7 @@ def git_value(root, *args):
     return result.stdout.decode().strip() if result.returncode == 0 else None
 
 
-def repository(root, *, effective=True):
+def repository_identity(root, *, effective=True):
     command = ("remote", "get-url", "origin") if effective else ("config", "--get", "remote.origin.url")
     remote = git_value(root, *command)
     canonical = None
@@ -94,6 +94,11 @@ def repository(root, *, effective=True):
     if canonical is None:
         common = git_value(root, "rev-parse", "--git-common-dir")
         canonical = str((root / common).resolve()) if common else str(root)
+    return canonical
+
+
+def repository(root, *, effective=True):
+    canonical = repository_identity(root, effective=effective)
     return {"key": storage.digest(canonical.encode()), "name": Path(canonical).name}
 
 

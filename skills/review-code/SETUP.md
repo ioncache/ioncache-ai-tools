@@ -5,7 +5,8 @@ per-run Python/controller script, implementation inspection or workflow API
 research. The `start` command prepares scope and judgment inputs without launching
 models. The returned `run` command freezes inputs, chooses execution from observed
 capabilities, and runs the native supervisor or returns an explicit direct fallback.
-Neither command fetches refs, creates worktrees or installs dependencies.
+PR preparation fetches objects into private storage. Neither command checks out
+or switches branches, creates worktrees, or installs dependencies.
 
 The caller still resolves the user's target and exact comparison base and understands
 governing requirements. These are decisions,
@@ -16,10 +17,11 @@ loop or development controller with a pinned request keeps its existing path.
 
 For help, run `review_options.py review-code --help` and stop before setup.
 Otherwise resolve the source root and base under SKILL.md's scope rules.
-For a PR, obtain its metadata once through native GitHub access. If its head is
-not available in the requested worktree, use the configured worktree launcher
-and authorized fetch, then continue; never review a different checkout by
-accident. A failed PR lookup is not evidence that no PR exists.
+For a PR, pass its explicit URL, or `pr:NUMBER` with `--repo OWNER/REPO` when the
+project has no usable remote. The helper resolves and pins the PR commits and
+materializes their exact tracked bytes outside the project. Never check out or
+switch a branch, even in another worktree, to prepare a review. A failed PR lookup
+is not evidence that no PR exists.
 For ordinary branch changes, resolve the default branch's merge-base. An
 explicit comparison base is used exactly, not replaced with a guessed branch.
 
@@ -27,17 +29,23 @@ Resolve `../../scripts/review_entry.py` relative to the installed skill:
 
 ```sh
 python3 -B "/absolute/plugin/scripts/review_entry.py" start \
-  --root "/absolute/consuming/worktree" --base "RESOLVED_BASE" --target "pr:123" \
+  --root "/absolute/consuming/project" --target "https://github.com/OWNER/REPO/pull/123" \
   --host copilot --intent "pr 123 --checks source" \
-  --head "OBSERVED_PR_HEAD_OID" -- "original target" --checks source
+  -- "original target" --checks source
 ```
 
 `--root` defaults to the current project directory, including a package below
 the Git root. That project controls configuration. Use `--target pr:123`,
 `branch:exact-branch`, `repository`, or a stable explicit-scope description.
-`--head` is optional and verifies checkout identity, not remote currency.
-The helper reads the local snapshot, including staged, unstaged and relevant
-non-ignored untracked changes; it never replaces local fixes with a remote diff.
+`--head` optionally requires an exact PR head or local snapshot head. A PR's
+default base is its pinned merge-base; `--base` explicitly overrides comparison.
+Explicit named bases resolve in the caller's repository before their commit
+objects are made available privately. Local reviews require `--base` and retain
+staged, unstaged and relevant non-ignored untracked changes.
+With `review-pr-source` enabled (the default), PR reviews never incorporate the
+caller's local changes. Disabling it selects the local-source protocol even for
+a PR target: supply `--base`, and the caller's local changes are included.
+The original project still controls configuration.
 Pass the original review arguments after `--`, separately shell-quoted.
 The shared normalizer validates them before the helper inspects Git or writes.
 Use the current authorized host (`claude`, `copilot` or `codex`), not a newly
@@ -47,7 +55,11 @@ separates input cohorts for different requests.
 
 Default scope is the net change against `--base`. Use `--all-files` for a whole
 repository or file/directory review, with repeated `--file` filters relative to
-`--root`. Without `--all-files`, filters select only changed files. An empty
+`--root` for local reviews. For a PR matching the caller's GitHub origin,
+caller-relative and contained absolute paths map to the pinned repository.
+For unrelated repositories or an unidentified origin, use paths relative to the
+PR repository root; caller-absolute paths are not accepted.
+Without `--all-files`, filters select only changed files. An empty
 change set is retained as empty, not expanded to the whole repository.
 Equivalent path spellings, filter order and duplicate filters are normalized
 before input identity is computed.

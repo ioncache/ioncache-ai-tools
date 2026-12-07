@@ -5,10 +5,11 @@ Independent category reviewers discover issues; separate adjudicators assess
 their evidence and reconcile the findings. Posting is optional and requires
 `--post-comments`.
 
-This guide separates current usage from the expected recovery and publication
-pipeline. Checkout-free PR preparation and automatic same-reviewer recovery
-across all three hosts are not fully implemented. See
-[current limitations](#current-limitations) before relying on those paths.
+By default, PR reviews use pinned Git objects in private storage, without checking
+out or switching branches in any existing worktree. Bounded recovery continues
+the original reviewer instead of restarting discovery. Disabling `review-pr-source`
+selects local-source review instead: an explicit comparison base is required and
+the caller's local changes are included.
 
 ## Use
 
@@ -62,8 +63,7 @@ Saved explicit check choices survive resume.
 
 ## Expected pipeline
 
-The diagram describes the intended end-to-end behavior. The gaps in
-[current limitations](#current-limitations) are not completed features.
+The standalone runner owns this pipeline on Claude, Copilot and Codex:
 
 ```mermaid
 flowchart TD
@@ -88,21 +88,22 @@ flowchart TD
     Partial --> Deliver
 ```
 
-For PR reviews, the intended source identity includes the repository, PR,
+For PR reviews, the source identity includes the repository, PR,
 original head and base commits, and actual merge-base. Workers read an immutable
 private view of that source. Preparation must not check out or switch a branch
 in any worktree. Tree equality can verify a materialized source view, but does
 not replace the original commit identity and comparison history.
 
 Local-change reviews retain their own snapshot semantics, including the
-requested uncommitted changes. A PR snapshot must not silently become the
-caller's working copy or adopt a newer PR head while resuming.
+requested uncommitted changes. With PR-source preparation enabled, a PR snapshot
+must not silently become the caller's working copy or adopt a newer PR head while
+resuming.
 
 Initial reviewers and independent adjudicators are separate contexts with one
 purpose each. Recovery must not rerun the category roster, broaden an assignment
 or turn adjudication into another discovery pass.
 
-## Expected recovery: continue, do not rediscover
+## Recovery: continue, do not rediscover
 
 "Finish missing work" means the original reviewer finishes its original
 assignment. It does not mean launching a fresh reviewer to start over, or a
@@ -154,7 +155,16 @@ cannot be recovered, retain the exact limitation and incomplete result rather
 than silently substituting a fresh reviewer. Cancellation is not permission to
 resume work automatically.
 
-## Expected publication
+Before collecting a draft, the runner allows at most two correction/continuation
+turns. Claude can continue through streaming input in the running process;
+interrupted Claude processes, Copilot and Codex resume the observed native
+session. If independent assessment later identifies bounded source gaps, one
+same-reviewer continuation records only that missing work in a separate report,
+followed by independent assessment. Both original reports remain unchanged.
+Legacy controller-owned development supplements retain their existing protocol;
+the standalone runner never substitutes a fresh category reviewer.
+
+## Publication
 
 The top-level caller or shipped runner owns posting, never a category worker.
 The target is one `COMMENT` review, not approval, a request for changes, or
@@ -167,7 +177,7 @@ flowchart TD
     Match --> Build["Build payload and fallback for the reviewed commit"]
     Build --> Inspect["Independent disclosure inspection of exact payload bytes"]
     Inspect -->|Approved| Existing{"Review with this run marker already posted?"}
-    Inspect -->|Correctable fields| Repair["Retain evidence, correct fields and rebuild"]
+    Inspect -->|Direct caller: correctable fields| Repair["Retain evidence, correct fields and rebuild"]
     Repair --> Build
     Inspect -->|Unresolved refusal or unavailable evidence| Retain["Retain local report and publication diagnostics"]
     Existing -->|Yes| Readback["Read back and compare the published review"]
@@ -179,14 +189,23 @@ flowchart TD
 ```
 
 Correction and delivery recovery must remain bounded. An ambiguous network
-response requires checking the run marker before another POST. Existing-thread
+response permits one retry, checking the run marker before another POST. Existing-thread
 matching prevents repeating an already-raised issue; the run marker separately
 prevents reposting the same run.
+
+The public summary names the reviewed files, categories and check policy.
+Complete coverage means that stated scope, not an implicit whole-PR review
+or a claim that executable checks passed.
 
 Preserve sensitive-finding policy, disclosure inspection and payload-identity
 checks through every recovery. Changed public bytes require renewed inspection.
 Never bypass the publisher with a hand-built API request. Publication recovery
 must reuse the assessed report, not launch another code review.
+
+The runner does not invent corrections after a disclosure refusal. It retains
+the report and refusal for the direct correction protocol. Each publication
+attempt preserves the approved bundle identity and rechecks the destination,
+visibility, pending reviews and pinned source.
 
 Keep review coverage and publication outcomes separate. When posting was
 requested, a complete local review with skipped or failed publication is not
@@ -195,17 +214,29 @@ successful completion of the whole request.
 Current posting contracts:
 [../skills/review-code/POSTING.md](../skills/review-code/POSTING.md).
 
-## Current limitations
+## Configuration and limits
 
-The expected pipeline above records the intended fixes, not a cross-host
-completion guarantee. The current runtime still has these gaps:
+The following settings are independently enabled by default:
 
-| Area | Current behavior |
+| Setting | Behavior when disabled |
 | --- | --- |
-| PR source preparation | Setup fingerprints a worktree and requires a supplied head to be checked out. Posting also depends on local HEAD and base objects. Explicit PR URLs avoid one remote-lookup dependency, not the checkout requirement. Do not switch branches to satisfy it. |
-| Native continuation | Claude can correct invalid report representations within the same process. A structurally valid partial report does not trigger that correction. Equivalent runner-controlled continuation is not implemented for Copilot and Codex. |
-| Coverage supplements | The existing recovery path launches a fresh same-category supplement for bounded gaps in otherwise complete discovery. It excludes self-reported partial discovery. This is not the same-reviewer recovery described above. |
-| Publication recovery | Incomplete coverage cannot be posted. The runner retains publication skips/failures instead of completing the full automatic recovery path shown above. |
+| `review-pr-source` | Use the existing local-source protocol; never switch branches to make a PR eligible. |
+| `review-native-continuation` | Do not automatically resume a native process or continue partial category work. Claude's separately configured format repair remains available. |
+| `review-native-report-correction` | Do not request automatic format repairs. Source-work and interrupted-session continuation remain independently available. |
+| `review-coverage-recovery` | Retain missing source work as incomplete rather than continuing it automatically. |
+| `review-publication-recovery` | Make only one publication attempt. Disclosure inspection, thread deduplication and run-marker read-back still apply. |
+
+No runtime can promise successful completion after revoked access, cancellation,
+unavailable source, or an unrecoverable native session. Such cases retain the
+findings and exact gaps instead of falsely declaring completion. Submodules and
+special files require the explicit source/coverage protocol rather than this
+private blob materializer.
+
+Live resume checks on Claude 2.1.334, Copilot 1.0.122-1 and Codex 0.172.0 retained
+the same native identity and preceding conversation. Offline regressions exercise
+partial reports, process interruption, continuation limits and publication
+recovery. These checks do not guarantee every host interruption or permission
+configuration will recover.
 
 Private records retain original reports and observed native identities. They
 do not by themselves prove that a host can resume an interrupted worker.
@@ -214,7 +245,7 @@ and [configuration.md](configuration.md) for independent feature settings.
 
 ## Platform references
 
-These document underlying capabilities, not completed plugin integration:
+These document the underlying Git, GitHub and native CLI capabilities:
 
 - Git repositories without checkout: https://git-scm.com/docs/git-clone
 - Commit and merge-base comparisons: https://git-scm.com/docs/git-diff

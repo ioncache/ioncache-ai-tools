@@ -45,6 +45,9 @@ class Fixture:
         return result
 
     def register(self, assignment, worker=None):
+        if worker is None and self.jobs[assignment].get("continue_from"):
+            worker = review_run.load(self.manifest["run_log"])["assignments"][
+                self.jobs[assignment]["continue_from"]]["worker"]
         return self.call("register", assignment, worker=worker or "native-" + assignment,
                          source="Offline native tool-return fixture, not a real launch")
 
@@ -401,6 +404,28 @@ def test_unsettled_candidate_cannot_allocate_a_coverage_supplement(review):
     report["assessments"][0]["validation"] = "pending"
     assert review_coverage.descriptor(review.plan, attempt, report) is None
 
+def test_honest_partial_discovery_finishes_in_original_reviewer_without_erasing_evidence(review):
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    original_id = "security-initial"
+    review.register(original_id)
+    partial = review.report(original_id, partial=True)
+    partial["coverage"]["read_log"] = []
+    partial["limitations"] = ["The app.txt source read was interrupted"]
+    review.write(original_id, partial)
+    result = review.terminal(original_id)
+    judge = next(row for row in result["actions"] if row.get("role") == "report-adjudicator")
+    result = review.finish_assessment(judge, coverage="incomplete", gaps=GAPS)
+    continuation = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+    assert continuation["continue_from"] == original_id
+    original = Path(review.jobs[original_id]["result_file"]).read_bytes()
+    result = review.finish_assessment(review.finish_review(continuation["assignment"]))
+    assert result["progress"]["coverage_complete"], result
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "complete"
+    state = review_run.load(review.manifest["run_log"])
+    assert state["assignments"][original_id]["worker"] == state["assignments"][continuation["assignment"]]["worker"]
+    assert Path(review.jobs[original_id]["result_file"]).read_bytes() == original
+
 
 @pytest.mark.parametrize("legacy_receipt", [False, True])
 def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_discovery(review, legacy_receipt):
@@ -453,6 +478,21 @@ def test_coverage_recovery_opt_out_keeps_the_gap_and_does_not_change_other_revie
     assert result["progress"]["merge_ready"] and not result["progress"]["coverage_complete"]
     assert len([row for row in review_run.load(review.manifest["run_log"])["assignments"].values()
                 if row["role"] == "category-reviewer"]) == 2
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "incomplete"
+
+
+def test_frozen_continuation_opt_out_does_not_reserve_an_unlaunchable_recovery(source, monkeypatch):
+    defaults = review_options.plugin_config.defaults
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults",
+                      lambda: {**defaults(), "review-native-continuation": False})
+        review = Fixture(source)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    result = review.finish_assessment(review.finish_review("security-initial", partial=True),
+                                     coverage="incomplete", gaps=GAPS)
+    state = review_run.load(review.manifest["run_log"])
+    assert not any(row.get("coverage_recovery") for row in state["assignments"].values())
     result = review.finish_merge(result)
     assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "incomplete"
 
@@ -556,7 +596,7 @@ def test_disabled_unregistered_supplement_requires_native_nonlaunch_reconciliati
     assert not any(row.get("role") == "category-reviewer" for row in result["actions"])
 
 
-def test_supplement_cannot_replace_the_original_assessment_or_reuse_its_worker(review):
+def test_continuation_cannot_replace_the_original_assessment_or_use_another_worker(review):
     judge, recovery = begin_recovery(review)
     review.finish_assessment(review.finish_review("correctness-initial"))
     result = review.finish_assessment(review.finish_review(recovery["assignment"]))
@@ -573,7 +613,7 @@ def test_supplement_cannot_replace_the_original_assessment_or_reuse_its_worker(r
     supplement["worker"] = "native-" + judge["assignment"]
     checked = review_progress.progress(review.plan, changed, adjudication)
     assert not checked["merge_ready"]
-    assert any("reused a worker" in error for error in checked["errors"])
+    assert any("original reviewer session" in error for error in checked["errors"])
 
 
 def test_category_opt_out_archives_recovery_without_requiring_inactive_assessments(review):
@@ -688,7 +728,8 @@ def test_arrival_orders_preserve_accepted_and_rejected_judgments_through_finaliz
     assert dispatch.operate(review.path)["status"] == "closed"
 
 
-def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attempt(review):
+@pytest.mark.parametrize("partial_retry", [False, True])
+def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attempt(review, partial_retry):
     review.finish_assessment(review.finish_review("security-initial"))
     review.register("correctness-initial")
     review.terminal("correctness-initial", status="failed", failure="startup", started=False)
@@ -701,7 +742,12 @@ def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attemp
         "assignment": assignment, "category": "correctness", "role": "category-reviewer",
         "result_file": filename, "retry_of": "correctness-initial", "required": True}})
     review.jobs[assignment] = {"packet": str(packet_path), "result_file": filename}
-    result = review.finish_assessment(review.finish_review(assignment))
+    result = review.finish_assessment(
+        review.finish_review(assignment, partial=partial_retry),
+        coverage="incomplete" if partial_retry else "complete", gaps=GAPS if partial_retry else [])
+    if partial_retry:
+        recovery = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+        result = review.finish_assessment(review.finish_review(recovery["assignment"]))
     assert result["progress"]["coverage_complete"]
     result = review.finish_merge(result)
     final = next(row for row in result["actions"] if row["action"] == "finalize")
@@ -710,7 +756,7 @@ def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attemp
     assert state["assignments"]["correctness-initial"]["status"] == "failed"
     assert state["assignments"]["correctness-initial"]["result"]["outcome"] == "failed"
     handback = review_setup.read(final["handback"])
-    assert len(handback["attempts"]) == 3
+    assert len(handback["attempts"]) == (4 if partial_retry else 3)
     before = Path(review.manifest["run_log"]).read_bytes()
     resumed = dispatch.operate(review.path)
     assert next(row for row in resumed["actions"] if row["action"] == "finalize") == final

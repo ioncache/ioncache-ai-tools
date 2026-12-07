@@ -1,4 +1,4 @@
-"""Check review and assessment drafts between turns of the same native Claude process."""
+"""Check drafts and continue only unfinished work in the original native session."""
 
 import json
 from pathlib import Path
@@ -26,6 +26,8 @@ class Correction:
         self.turn = 0
         self.message = None
         self.handled = set()
+        self.seen = set()
+        self.last = None
 
     def send(self, process, prompt):
         self.message = str(uuid4())
@@ -36,6 +38,8 @@ class Correction:
         process.stdin.flush()
 
     def submission(self):
+        if self.last is not None:
+            return self.last
         configuration = self.job["report_correction"]
         original = None
         value = {"turn": self.turn, "status": "unavailable", "original": None, "error": None}
@@ -77,32 +81,27 @@ class Correction:
                     else:
                         checked = review_progress.bind_assessment(packet, attempt, result, self.job["session"])
                     value.update(status="valid", check=checked, json_repairs=repairs)
+                    if self.job["role"] == "category-reviewer" and not checked["structurally_complete"]:
+                        value.update(status="partial", error="Original category work remains incomplete: " +
+                                     json.dumps(result.get("limitations", [])))
                 except (ValueError, KeyError, TypeError) as error:
                     value.update(status="invalid", error=str(error))
-            if value["status"] == "invalid" and self.job["role"] == "category-reviewer":
+            if self.job["role"] == "category-reviewer":
                 value["binding"] = report_binding(packet)
         except (OSError, ValueError, KeyError, TypeError) as error:
             value.update(status="unavailable", error=f"Report checker unavailable: {error}")
         review_setup.retain(self.directory / f"submission-{self.turn}.json", value)
+        self.last = value
         return value
 
-    def respond(self, process, event):
-        records.require(event.get("session_id") == self.job["session"],
-                        "Report correction received a different native session")
-        if event.get("user_message_uuid") not in (None, self.message):
-            return
-        key = event.get("uuid")
-        if key is not None and key in self.handled:
-            return
-        if key is not None:
-            self.handled.add(key)
-        if event.get("subtype") != "success" or event.get("is_error"):
-            process.stdin.close()
-            return
-        checked = self.submission()
-        if checked["status"] != "invalid" or self.turn >= self.job["report_correction"]["limit"]:
-            process.stdin.close()
-            return
+    def followup(self, checked, *, interrupted=False):
+        config = self.job["report_correction"]
+        signature = (checked.get("sha256"), checked["status"], checked["error"], interrupted)
+        permitted = (checked["status"] == "invalid" and config.get("format_recovery", True) or
+                     checked["status"] == "partial" and config.get("coverage_recovery", False) or interrupted)
+        if not permitted or checked["status"] == "unavailable" or self.turn >= config["limit"] or signature in self.seen:
+            return None
+        self.seen.add(signature)
         if self.job["role"] == "merge-adjudicator":
             instructions = (
                 "Follow this merge packet's output_contract and frozen ASSEMBLY.md. Preserve the original "
@@ -130,14 +129,35 @@ class Correction:
                 "if evidence is genuinely unavailable, report that limitation and a partial outcome. "
                 "Run the supplied check-result helper before returning. ")
         prompt = (
-            "Continue this same assignment from your own retained context and progress. "
-            "The report checker rejected your draft: " + checked["error"] + "\n"
+            "Continue this same assignment from your own retained context and progress. " +
+            ("The native process stopped before completion. " if interrupted else "") +
+            "Remaining report work: " + (checked["error"] or "Confirm the interrupted work and finish its report.") + "\n"
             "Correct the same assigned draft at " + self.job["result_file"] + ". " + instructions +
             "Never restart discovery, launch workers, read sibling reports or change permissions. "
             "Original draft bytes were retained "
             "by the controller; do not modify those copies.")
         self.turn += 1
-        self.send(process, prompt)
+        self.last = None
+        return prompt
+
+    def respond(self, process, event):
+        records.require(event.get("session_id") == self.job["session"],
+                        "Report correction received a different native session")
+        if event.get("user_message_uuid") not in (None, self.message):
+            return
+        key = event.get("uuid")
+        if key is not None and key in self.handled:
+            return
+        if key is not None:
+            self.handled.add(key)
+        if event.get("subtype") != "success" or event.get("is_error"):
+            process.stdin.close()
+            return
+        prompt = self.followup(self.submission())
+        if prompt is None:
+            process.stdin.close()
+        else:
+            self.send(process, prompt)
 
     def advance(self, process):
         if process.stdin.closed:
