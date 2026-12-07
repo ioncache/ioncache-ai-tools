@@ -80,3 +80,13 @@ def test_opt_out_leaves_existing_evidence_and_does_not_run_command(source, tmp_p
     assert triage.main(["capture", "--root", str(source), "--receipt", str(receipt), "--", "not-run"]) == 2
     assert not receipt.exists()
     assert "manual triage" in capsys.readouterr().err
+
+
+def test_subdirectory_input_cannot_write_a_receipt_inside_its_worktree(source, monkeypatch, capsys):
+    directory = source / "nested"
+    directory.mkdir()
+    monkeypatch.setattr(triage.plugin_config, "enabled", lambda *_: True)
+    monkeypatch.setattr(triage, "capture", lambda *_: pytest.fail("invalid root"))
+    receipt = source / "unexpected.json"
+    assert triage.main(["capture", "--root", str(directory), "--receipt", str(receipt), "--", "not-run"]) == 2
+    assert not receipt.exists() and "actual Git worktree root" in capsys.readouterr().err

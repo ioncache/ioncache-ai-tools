@@ -197,6 +197,8 @@ def main(argv=None):
     try:
         if args.mode == "capture":
             root = args.root.resolve()
+            top = Path(os.fsdecode(ledger.git(root, ["rev-parse", "--show-toplevel"])).strip()).resolve()
+            plan.require(top == root, "Use the actual Git worktree root and set --cwd for subdirectories")
             plan.require(plugin_config.enabled(FEATURE, {"cwd": str(root)}),
                          "Diagnostic capture is disabled; use manual triage without changing retry limits")
             receipt = args.receipt
