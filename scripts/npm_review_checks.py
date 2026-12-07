@@ -28,7 +28,8 @@ IDENTITY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\Z")
 MAX_LOG = 128 * 1024
 MAX_SNAPSHOT = 64 * 1024 * 1024
 require = ledger.require
-SHELL = 'mkdir -p /work/.home && tar -xf - -C /work && cd "/work/$1" && shift && exec "$@"'
+SHELL = 'mkdir -p /work/.home && tar -xf - -C /work && cd "/work/$1" || exit 125; shift; exec "$@"'
+RUNNER_PROTOCOL = 2
 
 
 def checked_environment(value):
@@ -200,7 +201,7 @@ def run_container(root, operation, name):
         outcome = "interrupted"
         reason = "Timeout; exact container cleanup: " + detail
     elif status in (125, 126, 127):
-        outcome, reason = "unavailable", "Docker or the isolated executable could not start"
+        outcome, reason = "unavailable", "Docker, container setup or the isolated executable could not start"
     else:
         outcome, reason = ("passed" if status == 0 else "failed"), None
     return {"status": outcome, "exit": status, "image_config": image, "runner_argv": command,
@@ -209,7 +210,8 @@ def run_container(root, operation, name):
 
 def launch(root, file, plan_id, execution):
     token = "ioncache-check-" + uuid4().hex
-    result = {"plan": plan_id, "execution": execution, "status": "started", "container": token}
+    result = {"plan": plan_id, "execution": execution, "status": "started", "container": token,
+              "runner_protocol": RUNNER_PROTOCOL}
     inventory.write(file, result)
     try:
         result.update(run_container(root, execution["operation"], token))
@@ -237,13 +239,17 @@ def receipts(root, folder, plan, pins, *, execute, retry=False):
                 result = inventory.read(file)
                 require(result["execution"] == execution and result["plan"] == plan_id,
                         "Check receipt no longer matches the exact plan")
-                if execute and retry and result["status"] in ("started", "unavailable", "interrupted"):
+                unclassified = result["status"] == "failed" and result.get("runner_protocol") != RUNNER_PROTOCOL
+                if execute and retry and (unclassified or result["status"] in ("started", "unavailable", "interrupted")):
                     verify_not_running(execution["operation"], result["container"])
                     history = ledger.safe_path(area, "previous")
                     history.mkdir(mode=0o700, exist_ok=True)
                     archive = ledger.safe_path(history, key + "-" + result["container"] + ".json")
                     inventory.write(archive, result)
                     result = launch(root, file, plan_id, execution)
+                elif unclassified:
+                    result = {**result, "status": "unavailable",
+                              "reason": "Old receipt cannot distinguish check failure from container setup failure"}
             elif execute:
                 result = launch(root, file, plan_id, execution)
             else:
@@ -277,13 +283,18 @@ def root_label(package, side):
 
 
 def report(state, results, judgments):
-    ledger.fields(judgments, "packages checks findings unverified notes")
+    fields = "packages checks findings unverified notes"
+    if isinstance(judgments, dict) and "required_gaps" in judgments:
+        fields += " required_gaps"
+    ledger.fields(judgments, fields)
     require(all(isinstance(judgments[key], list) for key in ("findings", "unverified", "notes")),
             "Findings, unverified items and notes must be text lists")
+    required_gaps = judgments.get("required_gaps", [])
+    require(isinstance(required_gaps, list), "Required gaps must be a text list")
     expected = state["inventory"]["packages"]
     require(judgments["packages"].keys() <= expected.keys() and judgments["checks"].keys() <= results.keys(),
             "Judgments must refer to pinned package and check identities")
-    gaps = list(state["inventory_gaps"])
+    gaps = [*state["inventory_gaps"], *(ledger.text(item) for item in required_gaps)]
     gaps.extend("Package analysis unfinished: " + identity_label(expected[key]) for key in state["pending_packages"])
     impacts, rows = set(), []
     for key, package in sorted(expected.items()):

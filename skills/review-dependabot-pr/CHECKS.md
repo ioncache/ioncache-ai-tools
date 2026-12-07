@@ -33,6 +33,9 @@ executions may serve multiple role labels. A lost check receipt is not a passed
 check. For authorized retry, use `--retry-incomplete --execute-authorized`
 only after resolving the reported failure and confirming the old container is
 gone. The helper verifies it is absent and retains the prior receipt.
+Container setup failures are unavailable evidence, not project failures. Old
+failed receipts that cannot distinguish the two require an authorized retry
+or a separate verified check.
 
 For a report, add `--judgments /absolute/private/judgments.json` with
 `packages`, `checks`, `findings`, `unverified`, and `notes`. Package keys are
@@ -41,6 +44,9 @@ inventory IDs; each has `verdict` (`breaks`, `needs a project change`,
 are receipt IDs; an assessment has `classification` (`preexisting`,
 `introduced`, `inconclusive`, `not-applicable`) and `evidence` text.
 `findings`, `unverified`, and `notes` are text lists following WORKFLOW.md.
+Use the optional `required_gaps` text list for missing evidence from required
+checks that this helper did not run. Use `unverified` for optional or hypothetical
+inputs that do not prevent a verdict.
 The renderer makes required gaps take precedence while retaining verified
 findings. Review the rendered report for disclosure and evidence quality
 before delivering it. Passing tests do not replace package source analysis.

@@ -1,6 +1,7 @@
 """Exercise the paired npm check lifecycle without starting Docker or npm."""
 
 import copy
+import shlex
 
 import pytest
 
@@ -60,6 +61,27 @@ def test_preview_failure_and_interrupted_execution_never_silently_repeat(snapsho
     assert unavailable["container"] != verified[0]
 
 
+@pytest.mark.parametrize(("cwd", "expected"), [("missing", "unavailable"), ("", "failed")])
+def test_runner_distinguishes_missing_workdir_from_a_failed_check(source, tmp_path, monkeypatch, cwd, expected):
+    root = tmp_path / "work"
+    root.mkdir()
+    operation = next(iter(checks.check_plan(plan(), dict.fromkeys(checks.ROLES, "HEAD")).values()))["operation"]
+    operation = {**operation, "cwd": cwd, "argv": ["/bin/sh", "-c", "exit 1"]}
+    monkeypatch.setattr(checks, "docker_context", lambda _: (["not-docker"], {}))
+    monkeypatch.setattr(checks, "image_identity", lambda *_: "fixture")
+    capture = checks.capture
+
+    def run_wrapper(command, env, archive, timeout):
+        offset = command.index("-c")
+        shell = (command[offset + 1].replace("/work/.home", shlex.quote(str(root / ".home")))
+                 .replace("-C /work", f"-C {shlex.quote(str(root))}")
+                 .replace('"/work/$1"', f'{shlex.quote(str(root))}/"$1"'))
+        return capture(["/bin/sh", "-c", shell, *command[offset + 2:]], env, archive, timeout)
+
+    monkeypatch.setattr(checks, "capture", run_wrapper)
+    assert checks.run_container(source, operation, "fixture")["status"] == expected
+
+
 def test_git_archive_rejects_omitted_files_instead_of_equating_snapshots(source):
     sha = ledger.git(source, ["rev-parse", "HEAD"]).decode().strip()
     assert (b"app.txt" in checks.snapshot_archive(source, sha))
@@ -98,3 +120,7 @@ def test_report_precedence_keeps_findings_alongside_required_gaps(snapshots):
         report = checks.report(state, {"base": base, "check": {**result, "status": "passed"}}, wrong)
         assert report.startswith("**incomplete**: Check unit: introduced attribution needs a failed head-only receipt")
     assert checks.report(state, {"check": {**result, "status": "passed"}}, judgments).splitlines()[0] == "**no breakage found**"
+    manual = {**judgments, "required_gaps": ["Cannot run the required install check for the consumer"]}
+    report = checks.report(state, {"check": {**result, "status": "passed"}}, manual)
+    assert report.startswith("**incomplete**: Cannot run the required install check")
+    assert "Overall evidence: incomplete" in report
