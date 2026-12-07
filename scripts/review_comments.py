@@ -775,10 +775,13 @@ def post(facts, bundle, approved):
     if destination(facts) != bundle["destination"]:
         blocking.append(reason("destination", "This is not the pull request the payload was built for; "
                                "post to the original pull request or build and inspect again"))
-    if blocking:
-        return {"outcome": "skipped", "reasons": blocking}
+    identity_blocks = [item for item in blocking if item["code"] in ("visibility", "destination", "commit")]
+    if identity_blocks:
+        return {"outcome": "skipped", "reasons": identity_blocks}
     run = final_line(bundle["payload"]["body"]).split("run=", 1)[1].split(" ")[0]
     found = existing_review(facts, run)
+    if blocking and found is None:
+        return {"outcome": "skipped", "reasons": blocking}
     attempts = []
     if found is None:
         endpoint = f"repos/{facts['repository']}/pulls/{facts['number']}/reviews"

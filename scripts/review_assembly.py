@@ -388,7 +388,7 @@ def post_input(handback, context):
         findings.append(finding)
     request = handback.get("request", {})
     scope = ({"scope": {
-        "files": list(request["files"]),
+        "files": [request.get("source_paths", {}).get(path, path) for path in request["files"]],
         "categories": sorted({attempt["packet"]["review_type"] for attempt in handback["attempts"]}),
         "checks": request.get("review_options", {}).get("effective_checks", "unspecified"),
     }} if "files" in request else {})

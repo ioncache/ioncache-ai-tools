@@ -437,6 +437,9 @@ def supervise(directory):
                 review_setup.retain(files["receipt"], receipt)
                 return
             while True:
+                if files["cancel"].exists():
+                    receipt.update(status="cancelled", failure_kind=None)
+                    break
                 run_process(directory, job, receipt, correction, prompt, append=iteration > 0)
                 review_setup.retain(directory / f"process-{iteration}.json", {**receipt, "finished": review_run.now()})
                 if correction is None or receipt["status"] == "cancelled" or not receipt["worker"]:

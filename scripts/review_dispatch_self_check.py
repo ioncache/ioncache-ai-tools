@@ -482,6 +482,21 @@ def test_coverage_recovery_opt_out_keeps_the_gap_and_does_not_change_other_revie
     assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "incomplete"
 
 
+def test_frozen_continuation_opt_out_does_not_reserve_an_unlaunchable_recovery(source, monkeypatch):
+    defaults = review_options.plugin_config.defaults
+    with monkeypatch.context() as patch:
+        patch.setattr(review_options.plugin_config, "defaults",
+                      lambda: {**defaults(), "review-native-continuation": False})
+        review = Fixture(source)
+    review.finish_assessment(review.finish_review("correctness-initial"))
+    result = review.finish_assessment(review.finish_review("security-initial", partial=True),
+                                     coverage="incomplete", gaps=GAPS)
+    state = review_run.load(review.manifest["run_log"])
+    assert not any(row.get("coverage_recovery") for row in state["assignments"].values())
+    result = review.finish_merge(result)
+    assert next(row for row in result["actions"] if row["action"] == "finalize")["outcome"] == "incomplete"
+
+
 def test_failed_supplement_assessment_retains_raw_candidates_and_merges_available_findings(review):
     candidate = {"key": "original-finding", "origin": "specialist", "title": "Handle the failing branch",
                  "summary": "The caller receives the wrong result.", "locations": ["app.txt:1"],
@@ -713,7 +728,8 @@ def test_arrival_orders_preserve_accepted_and_rejected_judgments_through_finaliz
     assert dispatch.operate(review.path)["status"] == "closed"
 
 
-def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attempt(review):
+@pytest.mark.parametrize("partial_retry", [False, True])
+def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attempt(review, partial_retry):
     review.finish_assessment(review.finish_review("security-initial"))
     review.register("correctness-initial")
     review.terminal("correctness-initial", status="failed", failure="startup", started=False)
@@ -726,7 +742,12 @@ def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attemp
         "assignment": assignment, "category": "correctness", "role": "category-reviewer",
         "result_file": filename, "retry_of": "correctness-initial", "required": True}})
     review.jobs[assignment] = {"packet": str(packet_path), "result_file": filename}
-    result = review.finish_assessment(review.finish_review(assignment))
+    result = review.finish_assessment(
+        review.finish_review(assignment, partial=partial_retry),
+        coverage="incomplete" if partial_retry else "complete", gaps=GAPS if partial_retry else [])
+    if partial_retry:
+        recovery = next(row for row in result["actions"] if row.get("role") == "category-reviewer")
+        result = review.finish_assessment(review.finish_review(recovery["assignment"]))
     assert result["progress"]["coverage_complete"]
     result = review.finish_merge(result)
     final = next(row for row in result["actions"] if row["action"] == "finalize")
@@ -735,7 +756,7 @@ def test_successful_startup_retry_can_finalize_without_erasing_the_failed_attemp
     assert state["assignments"]["correctness-initial"]["status"] == "failed"
     assert state["assignments"]["correctness-initial"]["result"]["outcome"] == "failed"
     handback = review_setup.read(final["handback"])
-    assert len(handback["attempts"]) == 3
+    assert len(handback["attempts"]) == (4 if partial_retry else 3)
     before = Path(review.manifest["run_log"]).read_bytes()
     resumed = dispatch.operate(review.path)
     assert next(row for row in resumed["actions"] if row["action"] == "finalize") == final

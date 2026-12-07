@@ -5,9 +5,11 @@ Independent category reviewers discover issues; separate adjudicators assess
 their evidence and reconcile the findings. Posting is optional and requires
 `--post-comments`.
 
-PR reviews use pinned Git objects in private storage, without checking out or
-switching branches in any existing worktree. Bounded recovery continues the
-original reviewer instead of restarting discovery.
+By default, PR reviews use pinned Git objects in private storage, without checking
+out or switching branches in any existing worktree. Bounded recovery continues
+the original reviewer instead of restarting discovery. Disabling `review-pr-source`
+selects local-source review instead: an explicit comparison base is required and
+the caller's local changes are included.
 
 ## Use
 
@@ -93,8 +95,9 @@ in any worktree. Tree equality can verify a materialized source view, but does
 not replace the original commit identity and comparison history.
 
 Local-change reviews retain their own snapshot semantics, including the
-requested uncommitted changes. A PR snapshot must not silently become the
-caller's working copy or adopt a newer PR head while resuming.
+requested uncommitted changes. With PR-source preparation enabled, a PR snapshot
+must not silently become the caller's working copy or adopt a newer PR head while
+resuming.
 
 Initial reviewers and independent adjudicators are separate contexts with one
 purpose each. Recovery must not rerun the category roster, broaden an assignment

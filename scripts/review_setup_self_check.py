@@ -205,7 +205,7 @@ def test_pinned_head_base_and_explicit_scope(source):
     assert ".gitignore" in all_files["scope"]["files"]
     assert "ignored.txt" not in all_files["scope"]["files"]
 
-@pytest.mark.parametrize("recovery", ["none", "pull-ref", "interrupted"])
+@pytest.mark.parametrize("recovery", ["none", "pull-ref", "interrupted", "mid-blob"])
 def test_pr_source_preserves_original_commits_without_touching_the_callers_worktree(
         source, tmp_path, monkeypatch, recovery):
     import review_comments
@@ -252,6 +252,19 @@ def test_pr_source_preserves_original_commits_without_touching_the_callers_workt
             patch.setattr(setup.review_pr_source, "write_blobs", interrupt)
             with pytest.raises(OSError, match="Interrupted"):
                 setup.start(source, None, url, [], head=head)
+    if recovery == "mid-blob":
+        write_bytes = Path.write_bytes
+
+        def interrupt_blob(path, body):
+            if body == b"after\n":
+                write_bytes(path, body[:2])
+                raise OSError("Interrupted mid-blob")
+            return write_bytes(path, body)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "write_bytes", interrupt_blob)
+            with pytest.raises(OSError, match="Interrupted mid-blob"):
+                setup.start(source, None, url, [], head=head)
     result = setup.start(source, None, url, [], head=head)
     scope = result["scope"]
     assert scope["head"] == head and scope["base"] == base
@@ -278,6 +291,69 @@ def test_pr_source_preserves_original_commits_without_touching_the_callers_workt
     (root / "app.txt").write_text("changed private source\n")
     with pytest.raises(ValueError, match="Pinned PR source changed"):
         setup.start(source, None, url, [], head=head)
+
+
+@pytest.mark.parametrize("same_repository", [False, True])
+@pytest.mark.parametrize("path_kind", ["relative", "absolute"])
+def test_pr_filters_preserve_caller_paths_only_for_the_same_repository(
+        source, tmp_path, monkeypatch, same_repository, path_kind):
+    import review_inputs
+
+    (source / "pkg").mkdir()
+    (source / "pkg/app.txt").write_text("package\n")
+    remote = tmp_path / "remote"
+    shutil.copytree(source, remote)
+    base = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
+    review_ledger.git(remote, ["add", "app.txt", "pkg/app.txt"])
+    review_ledger.git(remote, ["commit", "-qm", "PR filter fixture"])
+    head = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
+    caller_repo = "fixture/project" if same_repository else "other/project"
+    review_ledger.git(source, ["remote", "add", "origin", f"git@github.com:{caller_repo}.git"])
+    facts = {"url": "https://github.com/fixture/project/pull/123", "repository": "fixture/project",
+             "number": 123, "head": head, "base": base, "merge_base": base}
+    monkeypatch.setattr(setup.review_pr_source, "prepare", lambda *args, **kwargs: (remote, facts))
+    before = review_ledger.fingerprint(None, source)
+    path = str(source / "pkg/app.txt") if path_kind == "absolute" else "app.txt"
+    if path_kind == "absolute" and not same_repository:
+        with pytest.raises(ValueError, match="scope|repository|worktree"):
+            setup.start(source / "pkg", None, facts["url"], [], files=[path])
+        return
+    result = setup.start(source / "pkg", None, facts["url"], [], files=[path])
+    expected = "pkg/app.txt" if same_repository else "app.txt"
+    assert list(result["scope"]["files"]) == [expected]
+    assert result["scope"]["path_filters"] == [expected]
+    setup.finish(result["setup_file"], decisions_for(result))
+    bundle = tmp_path / "input.json"
+    review_inputs.freeze(result["setup_file"], bundle)
+    review_inputs.reuse(bundle)
+    assert review_ledger.fingerprint(None, source) == before
+
+
+@pytest.mark.parametrize("base_ref", ["fixture-base", "HEAD", "caller-only"])
+def test_explicit_pr_base_is_resolved_in_the_caller_repository(source, tmp_path, monkeypatch, base_ref):
+    base = review_ledger.git(source, ["rev-parse", "HEAD"]).decode().strip()
+    review_ledger.git(source, ["update-ref", "refs/heads/fixture-base", base])
+    remote = tmp_path / "remote"
+    shutil.copytree(source, remote)
+    review_ledger.git(remote, ["add", "app.txt"])
+    review_ledger.git(remote, ["commit", "-qm", "PR base fixture"])
+    head = review_ledger.git(remote, ["rev-parse", "HEAD"]).decode().strip()
+    review_ledger.git(remote, ["update-ref", "-d", "refs/heads/fixture-base"])
+    facts = {"url": "https://github.com/fixture/project/pull/123", "repository": "fixture/project",
+             "number": 123, "head": head, "base": base, "merge_base": base}
+    if base_ref == "caller-only":
+        (source / "app.txt").write_text("local comparison\n")
+        review_ledger.git(source, ["add", "app.txt"])
+        review_ledger.git(source, ["commit", "-qm", "Local comparison commit"])
+        base = review_ledger.git(source, ["rev-parse", "HEAD"]).decode().strip()
+        review_ledger.git(source, ["update-ref", "refs/heads/caller-only", base])
+        assert not setup.review_pr_source.comments.commit_available(remote, base)
+    monkeypatch.setattr(setup.review_pr_source, "prepare", lambda *args, **kwargs: (remote, facts))
+    before = review_ledger.fingerprint(None, source)
+    result = setup.start(source, base_ref, facts["url"], [])
+    assert result["scope"]["base"] == base
+    assert list(result["scope"]["files"]) == ["app.txt"]
+    assert review_ledger.fingerprint(None, source) == before
 
 
 def test_pr_source_opt_out_keeps_local_review_without_fetch_or_branch_switch(source, monkeypatch):

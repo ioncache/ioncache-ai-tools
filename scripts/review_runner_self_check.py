@@ -382,9 +382,10 @@ def test_native_runner_recovers_coverage_preserves_new_findings_and_resumes_with
     assert review_runner.main(["run", review.path]) == 0
     assert capsys.readouterr().out == initial and len(launches) == 7
 
-@pytest.mark.parametrize(("delivered", "recovery"), [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize(("delivered", "recovery", "closed"), [
+    (False, True, False), (True, True, False), (True, False, False), (True, True, True)])
 def test_publication_recovers_uncertain_delivery_after_inspection_without_duplicate_post(
-        source, native, monkeypatch, capsys, delivered, recovery):
+        source, native, monkeypatch, capsys, delivered, recovery, closed):
     from review_comments_self_check import FakeGitHub, PR_URL
 
     defaults = review_options.plugin_config.defaults
@@ -406,6 +407,8 @@ def test_publication_recovers_uncertain_delivery_after_inspection_without_duplic
         if len(calls) == 1:
             if delivered:
                 create(payload)
+            if closed:
+                facts.update(eligible=False, reasons=[{"code": "state", "message": "PR closed"}])
             raise review_publication.comments.ApiError("Connection closed before response", None)
         return create(payload)
 
@@ -424,14 +427,19 @@ def test_publication_recovers_uncertain_delivery_after_inspection_without_duplic
     assert len(fake.state["reviews"]) == 1
 
 
+@pytest.mark.parametrize("entry", ["regular", "deleted", "symlink"])
 def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_caller(
-        source, tmp_path, native, monkeypatch, capsys):
+        source, tmp_path, native, monkeypatch, capsys, entry):
     from review_comments_self_check import FakeGitHub, PR_URL, RUN, thread
 
     comments = review_publication.comments
     remote = tmp_path / "remote"
     shutil.copytree(source, remote)
     base = comments.git(remote, "rev-parse", "HEAD").strip()
+    if entry != "regular":
+        (remote / "app.txt").unlink()
+        if entry == "symlink":
+            (remote / "app.txt").symlink_to("missing-target")
     comments.git(remote, "add", "app.txt")
     comments.git(remote, "commit", "-qm", "Private PR fixture")
     head = comments.git(remote, "rev-parse", "HEAD").strip()
@@ -491,8 +499,9 @@ def test_partial_publication_run_keeps_posting_context_during_native_collection(
 
 
 @pytest.mark.parametrize("uncertain_launch", [False, True])
+@pytest.mark.parametrize("feature", ["review-coverage-recovery", "review-native-continuation"])
 def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
-        source, native, monkeypatch, capsys, uncertain_launch):
+        source, native, monkeypatch, capsys, uncertain_launch, feature):
     review = Fixture(source)
     launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
     operate = review_dispatch.operate
@@ -525,7 +534,7 @@ def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
                  for row in before["assignments"].values() if row["result"] is not None}
     defaults = review_options.plugin_config.defaults
     monkeypatch.setattr(review_options.plugin_config, "defaults",
-                        lambda: {**defaults(), "review-coverage-recovery": False})
+                        lambda: {**defaults(), feature: False})
     assert review_runner.main(["run", review.path]) == 1
     capsys.readouterr()
     state = review_run.load(review.manifest["run_log"])
@@ -539,6 +548,42 @@ def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
         assert handback["ids"]["security-claim"] == "SEC1"
         assert handback["merge"]["assembly"]["coverage"]["gaps"]
     assert all(Path(path).read_bytes() == content for path, content in originals.items())
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+@pytest.mark.parametrize("retained_report", [False, True])
+def test_unobserved_continuation_failure_closes_without_inventing_identity(
+        source, native, monkeypatch, capsys, status, retained_report):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
+    retain = review_setup.retain
+
+    def no_session(path, value):
+        if Path(path).name == "receipt.json" and value.get("worker", "").startswith("observed-security"):
+            job = review_setup.read(Path(path).with_name("job.json"))
+            if job.get("continue_from"):
+                value = {**value, "worker": None, "status": status, "exit_code": 1,
+                         "failure_kind": "runtime" if status == "failed" else None}
+                if not retained_report:
+                    Path(job["result_file"]).unlink()
+        return retain(path, value)
+
+    monkeypatch.setattr(review_setup, "retain", no_session)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 1
+    capsys.readouterr()
+    state = review_run.load(review.manifest["run_log"])
+    continuation = next(row for row in state["assignments"].values() if row.get("coverage_recovery"))
+    assert continuation["worker"] is None
+    assert continuation["status"] == status and continuation["terminal"] is not None
+    assert Path(continuation["result_file"]).exists() is retained_report
+    assert continuation["result"]["finalized"] is False
+    assert state["closed"]["outcome"] == "incomplete"
+    handback = review_setup.read(state["verification"]["data"]["assembly_file"])
+    assert handback["ids"] == {"security-claim": "SEC1"}
+    before = list(launches)
+    assert review_runner.main(["run", review.path]) == 1
+    capsys.readouterr()
+    assert launches == before
 
 
 @pytest.mark.parametrize("retained_progress", [False, True])

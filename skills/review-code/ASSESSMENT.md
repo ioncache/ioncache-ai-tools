@@ -99,7 +99,9 @@ for non-actionable limitations; do not invent a task from vague uncertainty.
 Complete coverage cannot retain open gaps. The supplement uses the original
 category's rules in its original native session and receives its own independent assessment.
 That assessment judges the named work and new candidates, not the original
-findings again. Neither assessment is rewritten to claim the original pass
+findings again. Assess `coverage.parent_completion` as evidence closing the
+original claim-source or boundary requirements, not as additional candidates.
+Neither assessment is rewritten to claim the original pass
 was complete; code records the bound resolution separately.
 In an open generated development review with contaminated-category recovery
 enabled, confirm actual adoption of conflicting standards with

@@ -1802,6 +1802,69 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertEqual(recovered["reports"][1:], state["reports"][1:])
         self.assertEqual(set(assignments.check(plan, revised, recovered)["replacement_rounds_used"].values()), {0})
 
+    def test_continuation_closes_original_claims_and_boundaries_without_repeating_findings(self):
+        import review_coverage
+
+        self.request["review_options"]["configuration"].update(
+            incremental_adjudication_enabled=True, report_assembly_enabled=True,
+            partial_consolidation_enabled=True, coverage_recovery_enabled=True)
+        plan = assignments.prepare(self.request)
+        handoff = self.handoff(plan)
+        parent = next(row for row in handoff["attempts"] if row["packet"]["review_type"] == "integration")
+        parent["result"]["outcome"] = "partial"
+        parent["result"]["candidates"] = [{"key": "original", "origin": "specialist"}]
+        parent["result"]["coverage"]["claim_sources"] = [
+            {"key": "original", "paths": [], "status": "open", "reason": "Consumer still needs tracing"}]
+        assessment = self.report_assessment(parent)
+        assessment.update(coverage="incomplete", coverage_gaps=[
+            {"id": "trace", "description": "Finish the original producer/consumer trace",
+             "files": ["producer.py", "consumer.py"]}])
+        supplement = self.attempt(review_coverage.packet(
+            plan, parent, assessment, "integration-coverage", str(self.scratch / "coverage.json"),
+            same_reviewer=True))
+        supplement["worker"] = supplement["result"]["worker"] = parent["worker"]
+        supplement["result"]["coverage"].update(
+            resolved_gaps=["trace"], read_log=copy.deepcopy(parent["result"]["coverage"]["read_log"]),
+            parent_completion={
+                "claim_sources": [{"key": "original", "paths": ["producer.py", "consumer.py"],
+                                   "status": "complete", "reason": "Traced the original claim's endpoints"}],
+                "boundary_coverage": "Completed the original boundary inventory",
+                "boundary_traces": [{"boundary": "original delivery", "producer": "producer.py",
+                                     "consumer": "consumer.py", "via": [], "candidate_keys": ["original"],
+                                     "evidence": "Followed the value from producer through consumer"}],
+            })
+        original = copy.deepcopy(parent)
+        invalid_parent = copy.deepcopy(parent)
+        invalid_parent["result"]["coverage"]["parent_completion"] = {"boundary_coverage": "Not a continuation"}
+        with self.assertRaisesRegex(ValueError, "only to a same-reviewer"):
+            assignments.check_report(plan, invalid_parent)
+        for defect in (None, "claim_sources", "boundary_traces", "read_log", "unrelated-claim", "open-claim",
+                       "unread-parent-source"):
+            with self.subTest(defect=defect):
+                continuation = copy.deepcopy(supplement)
+                coverage = continuation["result"]["coverage"]
+                if defect in ("claim_sources", "boundary_traces"):
+                    del coverage["parent_completion"][defect]
+                elif defect == "read_log":
+                    coverage["read_log"].pop()
+                elif defect == "unrelated-claim":
+                    coverage["parent_completion"]["claim_sources"][0]["key"] = "not-original"
+                elif defect == "open-claim":
+                    coverage["parent_completion"]["claim_sources"][0]["status"] = "open"
+                elif defect == "unread-parent-source":
+                    coverage["parent_completion"]["claim_sources"][0]["paths"].append("unread.py")
+                current = copy.deepcopy(handoff)
+                current["attempts"].append(continuation)
+                current["active"]["integration"].append(continuation["id"])
+                reports = [assessment if row["id"] == parent["id"] else self.report_assessment(row)
+                           for row in current["attempts"]]
+                current["other_workers"] = [{"role": "adjudicator", "worker": row["worker"]}
+                                            for row in reports]
+                progress = review_progress.progress(plan, current, {"reports": reports, "merge": None})
+                self.assertEqual(progress["coverage_complete"], defect is None, progress)
+                self.assertEqual(parent, original)
+                self.assertEqual(continuation["result"]["candidates"], [])
+
     def test_parent_bound_supplement_and_sibling_startup_retry_preserve_rounds_and_merge(self):
         import review_coverage
 

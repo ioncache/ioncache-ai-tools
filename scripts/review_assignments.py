@@ -273,6 +273,8 @@ def freeze_existing(registry, previous, request):
                 f"Changed {key} requires a new phase, not relabeled coverage")
     require(request.get("run_id") == previous["request"].get("run_id"),
             "Retain the review run identity when extending a phase")
+    require(request.get("source_paths") == previous["request"].get("source_paths"),
+            "Changed source path mapping requires a new phase")
     require(request.get("replacement_rounds", 1) == previous["replacement_rounds"],
             "A phase revision cannot reset replacement bounds")
     require(request.get("correction") == previous["request"].get("correction"),
@@ -372,12 +374,19 @@ def prepare(request, previous=None):
     required = {"objective", "kind", "target", "base", "snapshot", "root", "files",
                 "constraints", "scratch_directory", "review_options"}
     optional = {"project_categories", "project_sources", "exclusions", "replacement_rounds",
-                "correction", "category_context", "language_inventory", "run_id", "premises"}
+                "correction", "category_context", "language_inventory", "run_id", "premises", "source_paths"}
     require(required <= request.keys() <= required | optional, "Unknown or missing request fields")
     for key in ("objective", "target", "base", "snapshot", "root", "scratch_directory"):
         text(request[key], key)
     require(request["kind"] in ("full", "focused"), "Review kind must be full or focused")
     strings(request["files"], "Candidate files")
+    if "source_paths" in request:
+        paths = request["source_paths"]
+        require(isinstance(paths, dict) and set(paths) == set(request["files"]),
+                "Source path mapping must cover the frozen candidate files")
+        names = strings(list(paths.values()), "Original source paths")
+        require(all(not Path(name).is_absolute() and ".." not in Path(name).parts for name in names),
+                "Original source paths must be repository-relative")
     strings(request["constraints"], "Constraints")
     checks = check_policy(request)
     from review_premises import validate as validate_premise
@@ -676,7 +685,10 @@ def claim_reads(packet, result, *, complete):
 
 
 def checked_reads(packet, result, *, complete):
+    import review_coverage
+
     coverage = result["coverage"]
+    review_coverage.parent_completion(packet, result)
     callers = strings(coverage.get("caller_files", []), "Supporting caller files")
     required = list(dict.fromkeys([
         *packet["scope_files"], *callers, *boundary_reads(packet, result, complete=complete),

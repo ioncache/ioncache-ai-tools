@@ -39,9 +39,13 @@ the Git root. That project controls configuration. Use `--target pr:123`,
 `branch:exact-branch`, `repository`, or a stable explicit-scope description.
 `--head` optionally requires an exact PR head or local snapshot head. A PR's
 default base is its pinned merge-base; `--base` explicitly overrides comparison.
-Local reviews require `--base` and retain staged, unstaged and relevant
-non-ignored untracked changes. PR reviews never incorporate the caller's local
-changes. The original project still controls configuration.
+Explicit named bases resolve in the caller's repository before their commit
+objects are made available privately. Local reviews require `--base` and retain
+staged, unstaged and relevant non-ignored untracked changes.
+With `review-pr-source` enabled (the default), PR reviews never incorporate the
+caller's local changes. Disabling it selects the local-source protocol even for
+a PR target: supply `--base`, and the caller's local changes are included.
+The original project still controls configuration.
 Pass the original review arguments after `--`, separately shell-quoted.
 The shared normalizer validates them before the helper inspects Git or writes.
 Use the current authorized host (`claude`, `copilot` or `codex`), not a newly
@@ -51,7 +55,11 @@ separates input cohorts for different requests.
 
 Default scope is the net change against `--base`. Use `--all-files` for a whole
 repository or file/directory review, with repeated `--file` filters relative to
-`--root` for local reviews or the PR's private source root. Without `--all-files`, filters select only changed files. An empty
+`--root` for local reviews. For a PR matching the caller's GitHub origin,
+caller-relative and contained absolute paths map to the pinned repository.
+For unrelated repositories or an unidentified origin, use paths relative to the
+PR repository root; caller-absolute paths are not accepted.
+Without `--all-files`, filters select only changed files. An empty
 change set is retained as empty, not expanded to the whole repository.
 Equivalent path spellings, filter order and duplicate filters are normalized
 before input identity is computed.

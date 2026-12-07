@@ -674,6 +674,12 @@ Save this packet unchanged. With `coverage_recovery.kind: same-reviewer`, resume
 the original category worker only after its previous process has ended. Its
 observed native identity must match the original. Unavailable identity or resume
 support leaves the gap incomplete, not permission for a fresh reviewer.
+When finishing an original claim or boundary trace, return its completion evidence
+in `coverage.parent_completion`, using `claim_sources`, `boundary_traces` and
+`boundary_coverage` in their usual shapes with the original claim keys. Keep new
+findings in this continuation's own `candidates`; do not repeat original findings.
+The combined check retains both reports, unions read evidence and checks completed
+parent requirements against the original packet. Missing evidence remains incomplete.
 Other controller-owned packets keep their existing dispatch contract. Add the attempt
 with the parent's `round`, keep the original active, and append the supplement
 to that category's active list. Its parent-bound round neither advances nor

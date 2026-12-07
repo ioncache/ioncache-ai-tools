@@ -107,6 +107,32 @@ def test_conflicting_native_identities_are_not_silently_adopted(tmp_path):
     with pytest.raises(ValueError, match="Conflicting"):
         review_process.observations(path, "copilot")
 
+
+def test_cancellation_during_followup_prevents_the_next_native_launch(source, tmp_path, monkeypatch):
+    review = Fixture(source)
+    runtime = review_dispatch.Dispatch(review.path)
+    action = review.manifest["launches"][0]
+    directory = tmp_path / "job"
+    profile = {"host": "copilot", "executable": "/offline/copilot", "version": "fixture", "allow_tools": []}
+    job = review_process.prepare(directory, action, runtime, profile)
+    calls = []
+
+    def process(directory, job, receipt, correction, prompt, **kwargs):
+        calls.append(prompt)
+        receipt.update(worker=job["session"], failure_kind=None, shutdown_confirmed=True,
+                       status="cancelled" if (directory / "cancel.json").exists() else "completed")
+
+    def followup(*args, **kwargs):
+        review_setup.retain(directory / "cancel.json", {"requested": True})
+        return "Finish the original source reads"
+
+    monkeypatch.setattr(review_process, "run_process", process)
+    monkeypatch.setattr(review_process.review_correction.Correction, "submission", lambda *args: {})
+    monkeypatch.setattr(review_process.review_correction.Correction, "followup", followup)
+    review_process.supervise(directory)
+    assert calls == [job["prompt"]]
+    assert review_setup.read(directory / "receipt.json")["status"] == "cancelled"
+
 @pytest.mark.process
 @pytest.mark.parametrize("host", ["claude", "copilot", "codex"])
 @pytest.mark.parametrize("interrupted", [False, True])

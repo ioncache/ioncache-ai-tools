@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
 
 import review_comments as comments
 import review_ledger as storage
@@ -57,7 +58,7 @@ def fetch_objects(root, facts):
                          "Pinned PR commit is unavailable; never adopt a moving PR head")
 
 
-def write_blobs(root, head):
+def write_blobs(root, head, staging):
     entries = []
     for row in git(root, "ls-tree", "-rz", head).split(b"\0"):
         if not row:
@@ -93,7 +94,13 @@ def write_blobs(root, head):
             if path.exists():
                 comments.require(path.read_bytes() == body, "Existing PR source differs from its pinned blob")
             else:
-                path.write_bytes(body)
+                temporary = staging / "blob"
+                temporary.write_bytes(body)
+                temporary.chmod(0o755 if mode == b"100755" else 0o644)
+                with temporary.open("rb") as stream:
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+                storage.sync_directory(path.parent)
             path.chmod(0o755 if mode == b"100755" else 0o644)
 
 
@@ -118,7 +125,8 @@ def materialize(project, facts):
         fetch_objects(root, facts)
         git(root, "update-ref", "--no-deref", "HEAD", facts["head"])
         git(root, "read-tree", facts["head"])
-        write_blobs(root, facts["head"])
+        with tempfile.TemporaryDirectory(prefix=".blobs-", dir=directory) as staging:
+            write_blobs(root, facts["head"], Path(staging))
         snapshot = storage.fingerprint(None, root)["snapshot"]
         storage.atomic_write(receipt, storage.encode({"pr": facts, "snapshot": snapshot}))
     return root
@@ -129,3 +137,28 @@ def prepare(project, target, *, repository=None, head=None):
     root = materialize(project, facts)
     facts["merge_base"] = git(root, "merge-base", facts["base"], facts["head"]).decode().strip()
     return root, facts
+
+
+def caller_filters(project, facts, files):
+    expected = storage.digest(("github.com/" + facts["repository"]).encode())
+    if not files or review_records.repository(project, effective=False)["key"] != expected:
+        return files
+    root = Path(os.fsdecode(storage.git(project, ["rev-parse", "--show-toplevel"])).strip()).resolve()
+    paths = [Path(os.path.abspath(project / value)) for value in files]
+    comments.require(all(path.is_relative_to(root) and ".git" not in path.relative_to(root).parts
+                         for path in paths), "Explicit scope must stay inside the caller's repository")
+    return [str(path.relative_to(root)) for path in paths]
+
+
+def caller_base(project, base):
+    if base is None or re.fullmatch(r"[0-9a-f]{40,64}", base):
+        return base
+    return storage.git(project, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"]).decode().strip()
+
+
+def ensure_base(root, project, base):
+    if comments.commit_available(root, base):
+        return
+    caller = storage.git(project, ["rev-parse", "--show-toplevel"]).decode().strip()
+    git(root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", caller, base)
+    comments.require(comments.commit_available(root, base), "Explicit comparison commit is unavailable")

@@ -139,11 +139,15 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
         review_records.observation(context.get("harness", {}), ("name", "version"))
         review_records.observation(context.get("lead", {}), ("model", "effort"))
     if review_pr_source.is_pr(target) and config.get("pr_source_enabled", False):
+        base = review_pr_source.caller_base(project, base)
         root, facts = review_pr_source.prepare(project, target, repository=repository, head=head)
-        scope = source_scope(root, base or facts["merge_base"], files=files, all_files=all_files, head=facts["head"])
+        if base:
+            review_pr_source.ensure_base(root, project, base)
+        filters = review_pr_source.caller_filters(project, facts, files)
+        scope = source_scope(root, base or facts["merge_base"], files=filters, all_files=all_files, head=facts["head"])
         scope["pr"] = facts
     else:
-        require(base is not None, "Non-PR reviews require an explicit comparison base")
+        require(base is not None, "Local-source reviews require an explicit comparison base (--base)")
         scope = source_scope(project, base, files=files, all_files=all_files, head=head)
     return initialize(project, target, scope, options, started, scratch_parent, context)
 
@@ -299,6 +303,7 @@ def request_for(state, decisions):
         "objective": decisions["objective"], "kind": "full", "target": state["target"],
         **{key: scope[key] for key in ("root", "base", "snapshot")},
         "files": files, "language_inventory": inventory,
+        "source_paths": dict(zip(files, scope["files"])),
         "constraints": decisions["constraints"] + material_constraints,
         "scratch_directory": state["records"]["scratch_directory"],
         "review_options": state["review_options"],

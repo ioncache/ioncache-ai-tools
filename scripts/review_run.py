@@ -379,7 +379,7 @@ def register(state, record):
     parent = state["assignments"].get(continuation.get("attempt"))
     if is_continuation(continuation):
         require(parent is not None and parent["terminal"] is not None and
-                data["worker"] is not None and data["worker"] == parent["worker"] and
+                (data["worker"] is None or data["worker"] == parent["worker"]) and
                 row["category"] == parent["category"],
                 "Coverage continuation must retain its completed original reviewer session")
     require(data["worker"] is None or all(other["worker"] != data["worker"] or
@@ -541,7 +541,8 @@ def verification(state, record):
             require(any(row["role"] == "category-reviewer" and
                         (key == original or row["retry_of"] == original or
                          row.get("coverage_recovery", {}).get("kind") == "same-reviewer" and
-                         row["coverage_recovery"]["attempt"] == original) and
+                         (row["coverage_recovery"]["attempt"] == original or
+                          state["assignments"][row["coverage_recovery"]["attempt"]]["retry_of"] == original)) and
                         row["result"] is not None and row["result"]["outcome"] == "complete"
                         for key, row in state["assignments"].items()), "Initial shard coverage remains incomplete")
         require(all(not row["required"] or row["role"] == "category-reviewer" or
