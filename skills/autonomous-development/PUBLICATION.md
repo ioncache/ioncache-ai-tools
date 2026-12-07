@@ -25,8 +25,9 @@ the section is absent. Also include the actual scoped replacement in `edits`.
 This never allows editing audit markers or checklists.
 
 The operation verifies the approved remote and base, reuses the same PR,
-observes the git and GitHub head, and checks published-head evidence and any
-applicable wiki audit before readiness. It never merges, enables auto-merge,
+observes the git and GitHub head, and checks published-head evidence, current
+required GitHub check contexts, and any applicable wiki audit before
+readiness. It never merges, enables auto-merge,
 forces, or pushes from `draft-status` or `ready`. Follow-up issue decisions
 and reporting remain separate.
 

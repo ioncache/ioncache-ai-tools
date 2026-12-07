@@ -45,7 +45,7 @@ def owned(source, tmp_path, monkeypatch):
     state = {"id": "a" * 32, "store": str(store), "approval": "fixture approval", "root": str(source),
              "lifecycle": 2, "prs": {"first": progress}, "manifest": manifest, "active": assignment}
     settings = SimpleNamespace(catalog={publication.FEATURE, pr_description.FEATURE}, disabled=set())
-    server = SimpleNamespace(pull=None, creates=0, ready=0, lose_create=False, description=snapshot())
+    server = SimpleNamespace(pull=None, creates=0, ready=0, lose_create=False, description=snapshot(), checks=[])
 
     def existing(commit, *, base="main"):
         return {"number": 3, "html_url": URL, "node_id": "native", "state": "open", "draft": True,
@@ -68,6 +68,12 @@ def owned(source, tmp_path, monkeypatch):
         return copy.deepcopy(server.pull)
 
     def mark_ready(query, variables):
+        if query == publication.LIVE_CHECKS:
+            assert variables == {"id": "native", "number": 3, "cursor": None}
+            head = server.pull["head"]["sha"]
+            return {"node": {"headRefOid": head, "commits": {"nodes": [
+                {"commit": {"oid": head, "statusCheckRollup": {"contexts": {
+                    "nodes": server.checks, "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}]}}}
         assert query == publication.READY and variables == {"id": "native"}
         server.ready += 1
         server.pull["draft"] = False
@@ -202,6 +208,13 @@ def test_ready_checks_and_audit_precede_mutation_and_lost_response_is_idempotent
         execute(owned)
     assert owned.server.ready == 0
     owned.settings.disabled.add(audit_feature)
+    hosted = {"__typename": "CheckRun", "name": "Required CI", "isRequired": True,
+              "status": "IN_PROGRESS", "conclusion": None}
+    owned.server.checks = [hosted, {**hosted, "name": "Optional CI", "isRequired": False}]
+    with pytest.raises(ValueError, match="Current required GitHub check 'Required CI' is pending"):
+        execute(owned)
+    assert owned.server.ready == 0
+    hosted.update(status="COMPLETED", conclusion="SUCCESS")
     result = execute(owned)
     assert result["data"]["state"] == "ready"
     assert execute(owned) == result

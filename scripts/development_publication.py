@@ -26,6 +26,21 @@ FEATURE = operations.OWNED_PUBLICATION_FEATURE
 READY = """mutation($id:ID!) {
   markPullRequestReadyForReview(input:{pullRequestId:$id}) { pullRequest { id isDraft } }
 }"""
+LIVE_CHECKS = """query($id:ID!, $number:Int!, $cursor:String) {
+  node(id:$id) { ... on PullRequest {
+    headRefOid
+    commits(last:1) { nodes { commit { oid statusCheckRollup {
+      contexts(first:100, after:$cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on CheckRun { name status conclusion isRequired(pullRequestNumber:$number) }
+          ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
+        }
+      }
+    } } } }
+  } }
+}"""
 ERRORS = (OSError, ValueError, subprocess.TimeoutExpired)
 
 
@@ -223,6 +238,7 @@ def edit_description(url, edit, path, journal, guard):
 
 def mark_ready(repo, planned, pull, path, journal):
     if pull["draft"]:
+        require_live_checks(pull)
         journal["stage"] = "ready"
         store(path, journal)
         try:
@@ -233,6 +249,37 @@ def mark_ready(repo, planned, pull, path, journal):
     result = locate(repo, planned, pull["html_url"])
     plan.require(not result["draft"], "Readiness change is not yet verified; re-observe this PR")
     return result
+
+
+def require_live_checks(pull):
+    cursor, seen = None, set()
+    for _ in range(10):
+        remote = graphql(LIVE_CHECKS, {"id": pull["node_id"], "number": pull["number"], "cursor": cursor})["node"]
+        commit = remote["commits"]["nodes"][0]["commit"]
+        plan.require(remote["headRefOid"] == commit["oid"] == pull["head"]["sha"],
+                     "PR head changed during current required-check inspection")
+        rollup = commit["statusCheckRollup"]
+        if rollup is None and cursor is None:
+            return
+        page = rollup["contexts"]
+        for check in page["nodes"]:
+            plan.require(type(check.get("isRequired")) is bool, "Required-check status was unavailable")
+            if not check["isRequired"]:
+                continue
+            if check["__typename"] == "CheckRun":
+                passed = check["status"] == "COMPLETED" and check["conclusion"] in ("SUCCESS", "NEUTRAL", "SKIPPED")
+                name = check["name"]
+            else:
+                passed = check["__typename"] == "StatusContext" and check.get("state") == "SUCCESS"
+                name = check.get("context", "unknown")
+            plan.require(passed, f"Current required GitHub check {name!r} is pending or did not pass")
+        if page["pageInfo"]["hasNextPage"] is False:
+            return
+        cursor = page["pageInfo"]["endCursor"]
+        plan.require(isinstance(cursor, str) and cursor and cursor not in seen,
+                     "Current required-check pages could not be verified")
+        seen.add(cursor)
+    raise ValueError("Current required-check inspection reached its bound; verify GitHub checks before retrying")
 
 
 def execute(state, assignment, settings, payload):
