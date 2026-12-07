@@ -52,6 +52,7 @@
     "review-known-issues": true,
     "review-performance": true,
     "review-post-comments": true,
+    "review-scoped-comment-operations": true,
     "review-pr-source": true,
     "review-publication-recovery": true,
     "review-privacy": true,

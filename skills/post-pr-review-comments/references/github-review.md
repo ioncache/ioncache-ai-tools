@@ -5,9 +5,10 @@ assessing another reviewer's comments. It does not authorise posting.
 
 ## Posting to GitHub
 
-Use a small scratchpad script invoking `gh`, in an available runtime, with a
-`--dry-run`; avoid one-off shell mutations. Before deleting, list targets and
-exclude human-written comments, even when they share the assistant's review.
+Use the [scoped comment helper](comment-operations.md) to preview and carry
+out authorized writes. Use the manual procedures below only if the helper is
+disabled or unavailable before attempting a mutation. Never switch paths to
+retry a write that might already have succeeded.
 
 Never call `submitPullRequestReview` or `deletePullRequestReview`; submission
 and discarding belong to the human.
@@ -40,8 +41,10 @@ While pending, use GraphQL:
   `pullRequestReviewThreadId`, and `body`. Use this for unpublished threads or
   when the human wants the reply kept in a pending review, not as a prerequisite
   for replying to an existing published comment.
-- Edit: `updatePullRequestReviewComment` on the existing comment's ID.
-  Delete and re-add only when its anchor must move and the review is pending.
+- An existing pending comment cannot be edited through the helper: GitHub's
+  update mutation cannot require it to remain pending. Keep revised wording
+  local for the human to edit in the draft review; do not delete or recreate
+  the comment to bypass the race.
 
 Do not use the direct-publication endpoints below for comments intended to
 remain drafts.
