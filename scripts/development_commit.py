@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from secrets import token_hex
 import subprocess
 import sys
 
@@ -20,8 +21,9 @@ FEATURE = "autonomous-development-owned-commit"
 ERRORS = (ValueError, OSError, subprocess.TimeoutExpired)
 
 
-def git(root, *argv, data=None):
-    return audit.command(["git", "--no-replace-objects", "--literal-pathspecs", *argv], cwd=root, data=data)
+def git(root, *argv, data=None, reflog_action=None):
+    options = {"git_reflog_action": reflog_action} if reflog_action is not None else {}
+    return audit.command(["git", "--no-replace-objects", "--literal-pathspecs", *argv], cwd=root, data=data, **options)
 
 
 def names(root, *argv):
@@ -112,6 +114,19 @@ def ensure_checkout(root, branch):
                      "Another Git operation is in progress; preserve it and reconcile the assignment")
 
 
+def matches_commit_message(root, head, actual, intended, record):
+    if "message_digest" in record:
+        return ledger.digest(actual) == record["message_digest"]
+    if actual == intended:
+        return True
+    action = record.get("reflog_action")
+    if not action:
+        return False
+    entry = git(root, "reflog", "show", "-1", "--format=%H%x00%gs", "HEAD")
+    oid, _, subject = entry.partition(b"\0")
+    return oid == head.encode("ascii") and subject.startswith(action.encode("ascii") + b": ")
+
+
 def observed_commit(root, state, assignment, before, message, record):
     import development_run as run
 
@@ -125,9 +140,11 @@ def observed_commit(root, state, assignment, before, message, record):
         plan.require(record["phase"] in ("committing", "complete") and record["paths"],
                      "HEAD changed outside the journaled commit operation")
         identity = git(root, "show", "-s", "--format=%P%n%T", head).decode().splitlines()
-        raw = git(root, "cat-file", "commit", head)
-        plan.require(identity == [before["head"], record["tree"]] and raw.partition(b"\n\n")[2] == message,
+        actual = git(root, "cat-file", "commit", head).partition(b"\n\n")[2]
+        plan.require(identity == [before["head"], record["tree"]] and
+                     matches_commit_message(root, head, actual, message, record),
                      "Actual commit parent, tree or message differs; retain it and reconcile instead of duplicating it")
+        record["message_digest"] = ledger.digest(actual)
     plan.require(not tracked_changes(root, staged=True) and not tracked_changes(root, staged=False)
                  and not names(root, "ls-files", "--others", "--exclude-standard", "-z", "--"),
                  "The owned checkout is not clean after the observed commit")
@@ -165,10 +182,11 @@ def execute(state, assignment, settings, payload):
             stage(root, before, paths, path, record)
             ensure_checkout(root, planned["branch"])
             run.unchanged(record["staged"], run.capture(root))
-            record["phase"] = "committing"
+            record.update(phase="committing", reflog_action=f"ioncache-owned-commit-{token_hex(16)}")
             ledger.atomic_write(path, plan.encode(record))
             try:
-                git(root, "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", *paths, data=message)
+                git(root, "commit", "--only", "--cleanup=verbatim", "-F", "-", "--", *paths,
+                    data=message, reflog_action=record["reflog_action"])
             except ERRORS:
                 if run.capture(root)["head"] == before["head"]:
                     raise

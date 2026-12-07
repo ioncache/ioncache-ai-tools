@@ -39,12 +39,19 @@ def execute(fixture):
     return commit.execute(fixture.state, fixture.assignment, fixture.settings, fixture.request)
 
 
-def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(owned, monkeypatch):
+@pytest.mark.parametrize("add_trailer", [False, True])
+def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(owned, monkeypatch, add_trailer):
     original = commit.git
     writes = []
+    if add_trailer:
+        hooks = owned.root / ".git" / "hooks"
+        hook = hooks / "commit-msg"
+        hook.write_text('#!/bin/sh\nprintf "\\nSigned-off-by: Fixture <fixture@example.invalid>\\n" >> "$1"\n')
+        hook.chmod(0o700)
+        original(owned.root, "config", "core.hooksPath", str(hooks))
 
-    def git(root, *argv, data=None):
-        result = original(root, *argv, data=data)
+    def git(root, *argv, data=None, reflog_action=None):
+        result = original(root, *argv, data=data, reflog_action=reflog_action)
         if argv[0] == "commit":
             writes.append(argv)
             raise OSError("lost command response")
@@ -59,6 +66,25 @@ def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(
     run.commit_result(owned.state, owned.assignment, result["data"])
     receipt = json.loads(Path(result["receipt"]).read_bytes())
     assert owned.progress["commit"] == receipt["commit"] == head
+    actual = original(owned.root, "cat-file", "commit", head).partition(b"\n\n")[2]
+    assert (b"Signed-off-by: Fixture" in actual) is add_trailer
+    assert receipt["message_digest"] == commit.ledger.digest(actual)
+
+
+def test_unrelated_commit_with_same_parent_and_tree_is_not_reconciled_as_a_hook_edit(owned, monkeypatch):
+    original = commit.git
+
+    def git(root, *argv, data=None, reflog_action=None):
+        if argv[0] == "commit":
+            original(root, *argv, data=b"fix: unrelated commit message\n")
+            raise OSError("no response from owned operation")
+        return original(root, *argv, data=data, reflog_action=reflog_action)
+
+    monkeypatch.setattr(commit, "git", git)
+    with pytest.raises(ValueError, match="commit parent, tree or message differs"):
+        execute(owned)
+    with pytest.raises(ValueError, match="commit parent, tree or message differs"):
+        execute(owned)
 
 
 def test_unrelated_staged_and_unstaged_work_are_preserved(owned):

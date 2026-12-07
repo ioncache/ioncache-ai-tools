@@ -8,6 +8,8 @@ there is nothing to stage and HEAD already identifies the accepted revision.
 Do not include unrelated staged or unstaged changes. The helper verifies the
 assigned worktree, approval and source bindings before staging. It invokes
 normal Git hooks and signing and does not push, merge, amend, or reset.
+If a hook rewrites the message, the helper verifies the commit against this
+attempt's Git reflog entry and records the observed message digest.
 
 Copy the returned `data` into the existing report. On interruption or a lost
 response, inspect the retained `operations/<assignment>/commit.json` in the

@@ -446,11 +446,13 @@ def prepared(state, assignment):
     return bundle, files
 
 
-def command(argv, *, cwd=None, data=None):
+def command(argv, *, cwd=None, data=None, git_reflog_action=None):
     env = {key: value for key, value in os.environ.items() if key not in {
         "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
         "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     }}
+    if git_reflog_action is not None:
+        env["GIT_REFLOG_ACTION"] = git_reflog_action
     result = subprocess.run(argv, cwd=cwd, input=data, env=env, capture_output=True, timeout=120)
     plan.require(result.returncode == 0, result.stderr.decode(errors="replace"))
     return result.stdout
