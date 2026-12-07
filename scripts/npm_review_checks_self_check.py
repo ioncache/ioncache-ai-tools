@@ -92,4 +92,9 @@ def test_report_precedence_keeps_findings_alongside_required_gaps(snapshots):
     assert "Verified project failure" in incomplete
     broken["checks"] = {"check": {"classification": "introduced", "evidence": "Paired check attribution"}}
     assert checks.report(state, results, broken).splitlines()[0] == "**breaks**"
+    wrong = {**judgments, "checks": {"base": broken["checks"]["check"]}}
+    for roles in (["comparison_base"], ["comparison_base", "head"]):
+        base = {**result, "execution": {**result["execution"], "roles": roles}}
+        report = checks.report(state, {"base": base, "check": {**result, "status": "passed"}}, wrong)
+        assert report.startswith("**incomplete**: Check unit: introduced attribution needs a failed head-only receipt")
     assert checks.report(state, {"check": {**result, "status": "passed"}}, judgments).splitlines()[0] == "**no breakage found**"
