@@ -112,6 +112,8 @@ class GitHub:
         self.mutations.append((endpoint, copy.deepcopy(data)))
         if self.failure == "no-result":
             raise ops.gh.ApiError("connection lost", None)
+        if self.failure == "rejected":
+            raise ops.gh.ApiError("validation failed", 422)
         if endpoint == "graphql":
             result = {"data": self.graphql_write(data)}
         else:
@@ -232,6 +234,20 @@ def test_uncertainty_keeps_receipts_and_blocks_only_duplicate_target(fake, failu
     github.failure = None
     unrelated = ops.preview(request("reply-published", comment=1, body="Other work"))
     assert ops.apply(unrelated, journal)["state"] == "verified"
+
+
+def test_validation_rejection_allows_a_corrected_comment_without_resending(fake):
+    github, journal = fake
+    proposed = request("add-published", anchor=ANCHOR, body=BODY)
+    plan = ops.preview(proposed)
+    github.failure = "rejected"
+    for reconcile in (False, True, False):
+        with pytest.raises(ValueError, match="validation failed"):
+            ops.apply(plan, journal, reconcile=reconcile)
+    github.failure = None
+    corrected = ops.preview({**proposed, "body": "Corrected text at the same anchor"})
+    assert ops.apply(corrected, journal)["state"] == "verified"
+    assert [mutation[1]["body"] for mutation in github.mutations] == [BODY, "Corrected text at the same anchor"]
 
 
 def test_opt_out_leaves_api_unused(fake, tmp_path, capsys):

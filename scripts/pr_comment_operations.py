@@ -426,7 +426,7 @@ def check_unsettled(folder, plan):
         if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
             continue
         earlier = read(path)
-        if earlier["state"] != "verified" and effect_target(earlier["plan"]) == effect_target(plan):
+        if earlier["state"] not in ("verified", "rejected") and effect_target(earlier["plan"]) == effect_target(plan):
             raise ValueError(f"A related write remains unverified at {path}; reconcile it before another mutation")
 
 
@@ -450,9 +450,12 @@ def apply(plan, workspace, *, reconcile=False):
                 journal["receipt"] = send(plan)
             except RECOVERABLE as error:
                 journal["error"] = str(error)
+                if isinstance(error, gh.ApiError) and error.status == 422:
+                    journal["state"] = "rejected"
             save(path, journal)
         if journal["state"] == "verified":
             return journal
+        require(journal["state"] != "rejected", f"GitHub rejected the operation: {journal.get('error')}")
         return reconcile_journal(path, journal)
 
 
