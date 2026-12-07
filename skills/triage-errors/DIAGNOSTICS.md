@@ -26,8 +26,10 @@ Use `--groups` with a private JSON mapping of root-cause group names to
 signature lists to summarize your explicitly assigned relationships. A moved
 occurrence remains persistent; a partial result is not proof of disappearance
 or success. An optional `--base` takes a separately supplied receipt from the
-same project and command. Without one, baseline evidence is unknown; do not
-check out a base revision just to populate it.
+same worktree or a sibling Git worktree with the same relative working
+directory and exact argv. A missing or incompatible base leaves baseline
+evidence unknown without losing the current-run comparison. Do not check out a
+base revision just to populate it.
 
 The capture's exit status is in its JSON, not the helper's own success exit.
 Do not hide failed, timed-out, or unavailable commands or source drift.

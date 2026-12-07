@@ -73,6 +73,21 @@ def test_partial_runs_keep_failure_and_source_evidence(source, monkeypatch):
         triage.compare(observed, missing, None, {})
 
 
+def test_baseline_can_come_from_a_sibling_worktree_without_discarding_current_comparison(source, tmp_path):
+    sibling = tmp_path / "baseline"
+    triage.ledger.git(source, ["worktree", "add", "--detach", str(sibling), "HEAD"])
+    command = [sys.executable, "-c", "import os; print(f'{os.getcwd()}/app.c:1: error: fixture')"]
+    base = triage.capture(sibling, ".", command, 5)
+    current = triage.capture(source, ".", command, 5)
+    known = triage.compare(current, current, base, {})
+    row, = known["supplied_base"]["rows"]
+    assert known["supplied_base"]["status"] == "observed"
+    assert row["persistent"] == 1 and row["location_changes"] == 0
+    unknown = triage.compare(current, current, {**base, "repository": "/different/.git"}, {})
+    assert unknown["supplied_base"]["status"] == "unknown"
+    assert unknown["comparison"] == known["comparison"]
+
+
 def test_opt_out_leaves_existing_evidence_and_does_not_run_command(source, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(triage.plugin_config, "enabled", lambda *_: False)
     monkeypatch.setattr(triage, "capture", lambda *_: pytest.fail("capture was disabled"))

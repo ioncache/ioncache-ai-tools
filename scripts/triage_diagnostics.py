@@ -74,6 +74,8 @@ def source(root):
 def capture(root, cwd, argv, timeout):
     plan.require(bool(argv) and isinstance(argv[0], str) and bool(argv[0]), "Supply an exact executable and arguments")
     plan.require(0 < timeout <= 1800, "Timeout must be positive and at most 1800 seconds")
+    common = ledger.git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    repository = str(Path(os.fsdecode(common.removesuffix(b"\n"))).resolve())
     before = source(root)
     start = datetime.now(timezone.utc).isoformat()
     clock = time.monotonic()
@@ -90,7 +92,8 @@ def capture(root, cwd, argv, timeout):
         after, snapshot_error = None, str(error)
     output = observed.pop("output")
     diagnostics, unmatched = parse(output, observed["output_truncated"])
-    return {"schema": 1, "root": str(root), "argv": argv, "cwd": cwd, "before": before, "after": after,
+    return {"schema": 1, "root": str(root), "repository": repository, "argv": argv, "cwd": cwd,
+            "before": before, "after": after,
             "source_error": snapshot_error, "started_at": start, "duration_ms": elapsed,
             "status": observed["status"], "exit_code": observed["exit_code"],
             "launch_error": observed.get("launch_error"), "resolved_cwd": observed["resolved_cwd"],
@@ -99,22 +102,39 @@ def capture(root, cwd, argv, timeout):
             "diagnostics": diagnostics}
 
 
-def occurrences(receipt):
+def occurrences(receipt, *, normalize_paths=False):
     result = defaultdict(Counter)
     for item in receipt["diagnostics"]:
-        result[item["signature"]][(item["path"], item["line"], item["column"] or 0)] += 1
+        path = item["path"]
+        if normalize_paths and Path(path).is_absolute() and Path(path).is_relative_to(receipt["root"]):
+            path = os.path.relpath(path, receipt["resolved_cwd"])
+        result[item["signature"]][(path, item["line"], item["column"] or 0)] += 1
     return result
 
 
-def difference(previous, current):
+def comparable_worktrees(previous, current):
+    repository = previous.get("repository")
+    if not repository or repository != current.get("repository") or previous["argv"] != current["argv"]:
+        return False
+    try:
+        return (Path(previous["resolved_cwd"]).relative_to(previous["root"]) ==
+                Path(current["resolved_cwd"]).relative_to(current["root"]))
+    except ValueError:
+        return False
+
+
+def difference(previous, current, *, baseline=False):
     result = {"status": "unknown", "rows": []}
     if previous is None:
         return result
     same = all(previous[key] == current[key] for key in ("root", "resolved_cwd", "argv"))
-    plan.require(same, "Results use different Git roots, working directories or argv; retain them separately")
+    if not same and baseline and not comparable_worktrees(previous, current):
+        return {**result, "limitations": ["Supplied base does not identify the same Git repository, working directory and argv"]}
+    plan.require(same or baseline, "Results use different Git roots, working directories or argv; retain them separately")
     limits = [limit for label, receipt in (("prior", previous), ("current", current))
               for limit in limitations(receipt, label)]
-    old, new = occurrences(previous), occurrences(current)
+    old = occurrences(previous, normalize_paths=not same)
+    new = occurrences(current, normalize_paths=not same)
     rows = []
     for signature in sorted(old.keys() | new.keys()):
         earlier, later = old[signature], new[signature]
@@ -162,7 +182,7 @@ def group_progress(rows, groups):
 
 def compare(prior, current, base, groups):
     observed = difference(prior, current)
-    baseline = difference(base, current)
+    baseline = difference(base, current, baseline=True)
     counts = group_progress(observed["rows"], groups)
     limits = limitations(current, "current")
     return {"comparison": observed, "supplied_base": baseline, "groups": counts,
