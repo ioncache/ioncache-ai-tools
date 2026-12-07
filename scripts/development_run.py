@@ -1049,6 +1049,11 @@ def request(state, settings):
                if "dependency_refresh" in assignment else {}),
             "requires_dispatch_claim": requires_review(state, assignment),
             "lifecycle": state.get("lifecycle", 1),
+            "owned_commit_enabled": (
+                assignment["role"] == "commit" and lifecycle.enabled(state) and
+                not finishing.active(state, assignment) and
+                operations.enabled(settings, "autonomous-development-owned-commit") and
+                (Path(state["store"]) / "executor/scripts/development_commit.py").is_file()),
             "verification_requirements": lifecycle.verification_requirements(state, assignment),
             "check_runner_enabled": operations.enabled(settings),
             "owned_publication_enabled": (

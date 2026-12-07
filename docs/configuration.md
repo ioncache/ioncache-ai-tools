@@ -433,6 +433,11 @@ See [publication operations](../skills/autonomous-development/PUBLICATION.md).
 comparison for `triage-errors`. Disabling it leaves manual triage and read-only
 comparison of retained receipts available under the same scope and retry rules.
 
+`autonomous-development-owned-commit` gives the draft-first commit worker a
+pinned scope check, native commit and exact replay receipt. Disabling it leaves
+the existing manual role and its verification, ownership and permission
+requirements unchanged.
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON

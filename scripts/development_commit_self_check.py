@@ -1,0 +1,117 @@
+"""Verify exact owned staging and native commit replay in disposable repositories."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import development_commit as commit
+import development_jobs as jobs
+import development_run as run
+from review_setup_self_check import source
+
+
+@pytest.fixture
+def owned(source, tmp_path, monkeypatch):
+    (source / "app.txt").write_bytes(commit.git(source, "show", "HEAD:app.txt"))
+    branch = commit.git(source, "branch", "--show-current").decode().strip()
+    baseline = run.capture(source)
+    (source / "app.txt").write_text("approved change")
+    before = run.capture(source)
+    assignment = {"role": "commit", "id": "A2", "pr": "first", "task": "task",
+                  "root": str(source), "before": before}
+    prior = {**assignment, "id": "A1", "role": "implement", "before": baseline, "outcome": "complete"}
+    folder = tmp_path / "run"
+    folder.mkdir()
+    manifest = {"permissions": {"commit": True}, "prs": [{"id": "first", "branch": branch}]}
+    progress = {"verified": before}
+    state = {"lifecycle": 2, "store": str(folder), "approval": "approval", "manifest": manifest,
+             "history": [prior, assignment], "prs": {"first": progress}}
+    settings = SimpleNamespace(catalog={commit.FEATURE}, disabled=set())
+    request = {"message": "fix: use the approved data", "paths": ["app.txt"]}
+    monkeypatch.setattr(run, "check_worktree", lambda *_: source)
+    return SimpleNamespace(root=source, assignment=assignment, prior=prior, state=state, settings=settings,
+                           request=request, progress=progress, baseline=baseline)
+
+
+def execute(fixture):
+    return commit.execute(fixture.state, fixture.assignment, fixture.settings, fixture.request)
+
+
+def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(owned, monkeypatch):
+    original = commit.git
+    writes = []
+
+    def git(root, *argv, data=None):
+        result = original(root, *argv, data=data)
+        if argv[0] == "commit":
+            writes.append(argv)
+            raise OSError("lost command response")
+        return result
+
+    monkeypatch.setattr(commit, "git", git)
+    result = execute(owned)
+    assert execute(owned) == result
+    assert len(writes) == 1 and "--amend" not in writes[0]
+    head = result["data"]["commit"]
+    assert original(owned.root, "show", "-s", "--format=%P", head).decode().strip() == owned.baseline["head"]
+    run.commit_result(owned.state, owned.assignment, result["data"])
+    receipt = json.loads(Path(result["receipt"]).read_bytes())
+    assert owned.progress["commit"] == receipt["commit"] == head
+
+
+def test_unrelated_staged_and_unstaged_work_are_preserved(owned):
+    unrelated = owned.root / "unrelated.txt"
+    unrelated.write_text("separate stage")
+    commit.git(owned.root, "add", "--", "unrelated.txt")
+    unrelated.write_text("separate unstaged")
+    owned.assignment["before"] = owned.progress["verified"] = run.capture(owned.root)
+    with pytest.raises(ValueError, match="Actual staged, unstaged or new paths differ"):
+        execute(owned)
+    assert commit.git(owned.root, "show", ":unrelated.txt") == b"separate stage"
+    assert unrelated.read_text() == "separate unstaged"
+    assert run.capture(owned.root)["head"] == owned.baseline["head"]
+
+
+def test_failed_native_hook_preserves_staging_and_retry_can_finish(owned):
+    hooks = owned.root / ".git" / "hooks"
+    hook = hooks / "pre-commit"
+    hook.write_text("#!/bin/sh\nprintf 'fixture hook denial\\n' >&2\nexit 1\n")
+    hook.chmod(0o700)
+    commit.git(owned.root, "config", "core.hooksPath", str(hooks))
+    with pytest.raises(ValueError, match="fixture hook denial"):
+        execute(owned)
+    assert commit.git(owned.root, "show", ":app.txt") == b"approved change"
+    assert run.capture(owned.root)["head"] == owned.baseline["head"]
+    hook.write_text("#!/bin/sh\nexit 0\n")
+    assert execute(owned)["outcome"] == "complete"
+
+
+def test_rename_stages_and_commits_the_exact_two_paths(owned):
+    (owned.root / "app.txt").rename(owned.root / "moved.txt")
+    owned.assignment["before"] = owned.progress["verified"] = run.capture(owned.root)
+    owned.request["paths"] = ["app.txt", "moved.txt"]
+    result = execute(owned)
+    assert commit.git(owned.root, "show", f"{result['data']['commit']}:moved.txt") == b"approved change"
+    assert {name for name in ("app.txt", "moved.txt") if (owned.root / name).exists()} == {"moved.txt"}
+
+
+def test_stale_checks_or_another_branch_do_not_stage(owned):
+    accepted = owned.progress["verified"]
+    owned.progress["verified"] = owned.baseline
+    with pytest.raises(ValueError, match="drift"):
+        execute(owned)
+    owned.progress["verified"] = accepted
+    assert not commit.tracked_changes(owned.root, staged=True)
+    commit.git(owned.root, "switch", "-c", "different")
+    with pytest.raises(ValueError, match="branch changed"):
+        execute(owned)
+    assert not commit.tracked_changes(owned.root, staged=True)
+
+
+def test_generated_role_uses_the_pinned_helper_only_when_enabled(owned):
+    assignment = {**owned.assignment, "lifecycle": 2, "store": owned.state["store"]}
+    assert "Commit the exact verified" in jobs.lifecycle_instructions(assignment, "commit")
+    assert "development_commit.py" in jobs.lifecycle_instructions(
+        {**assignment, "owned_commit_enabled": True}, "commit")

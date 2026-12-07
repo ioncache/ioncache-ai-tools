@@ -757,6 +757,15 @@ def lifecycle_instructions(assignment, role):
     if role == "implement":
         return verification_instructions(assignment)
     if role == "commit":
+        if assignment.get("owned_commit_enabled"):
+            executor = Path(assignment["store"]) / "executor"
+            command = ["python3", str(executor / "scripts/development_commit.py"), assignment["store"],
+                       "--assignment", assignment["id"], "--input", "<private intent JSON>"]
+            return (
+                f"Follow {executor / 'skills/autonomous-development/COMMIT.md'}. Supply your conventional "
+                "commit message and exact owned path list; run the pinned argv with individually quoted arguments: "
+                + json.dumps(command) + ". Copy returned data and retain the private receipt. Do not stage "
+                "or commit separately on an ambiguous outcome; use the exact request to reconcile. ")
         return ("Commit the exact verified implementation snapshot for a task, or the accepted review "
                 "snapshot for a PR correction. An implementation commit does not create review acceptance. ")
     if role == "draft":
