@@ -116,8 +116,11 @@ class Scripts(HTMLParser):
         self.active = None
         self.closed = []
         self.uncertain = False
+        self.has_style = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "style" or any(name == "style" and value and value.strip() for name, value in attrs):
+            self.has_style = True
         if tag != "script":
             return
         values = dict(attrs)
@@ -126,7 +129,9 @@ class Scripts(HTMLParser):
         self.active = (values, [])
 
     def handle_startendtag(self, tag, attrs):
-        if tag == "script":
+        if tag != "script":
+            self.handle_starttag(tag, attrs)
+        else:
             if not self.component:
                 self.uncertain = True
             else:
@@ -149,6 +154,8 @@ def embedded(body, suffix):
     parser = Scripts(suffix in (".vue", ".svelte"))
     parser.feed(body)
     parser.close()
+    if parser.has_style:
+        return None, "embedded style source was not classified"
     if parser.uncertain or parser.active is not None or not parser.closed:
         return None, "no complete, unambiguous script blocks"
     languages = {"html" if suffix in (".html", ".htm") else suffix[1:]}

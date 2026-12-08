@@ -109,7 +109,8 @@ unclassified paths. Detection recognizes bounded UTF-8 source with ordinary
 JS/JSX and TS/TSX syntax in their filename modes, Python syntax, parsed JSON,
 and recognized interpreter declarations. It also recognizes complete script
 blocks with supported JavaScript, TypeScript or JSON modes in HTML, Vue and
-Svelte; it does not parse arbitrary template dialects. A supported root
+Svelte; files with `<style>` blocks or inline `style` source require manual
+language evidence. It does not parse arbitrary template dialects. A supported root
 `.gitattributes` `linguist-language` declaration (literal path or `*.extension`)
 can corroborate or contradict evidence, not establish a language by itself.
 Deleted files use the pinned base for both source bytes and that configuration.

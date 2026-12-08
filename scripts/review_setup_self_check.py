@@ -161,6 +161,10 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
         "src/view.vue": "<script setup lang=ts>let app: number = 1</script>",
         "src/view.svelte": "<script lang=coffee>app = -> 1</script>",
         "src/mixed.html": "<script>const x = 1;</script><script lang=coffee>x = -> 1</script>",
+        "src/styled.html": "<script>const x = 1;</script><style>p { color: red }</style>",
+        "src/styled.vue": '<template><p style="color: red">Text</p></template><script>const x = 1;</script>',
+        "src/style-dialect.svelte": "<script>const x = 1;</script><style lang=scss>p { color: red }</style>",
+        "src/style-example.html": "<!-- <style>example</style> --><script>const x = 1;</script>",
         "src/misleading.js": "export interface Widget { value: string }\n",
         "src/script": "#!/usr/bin/env python3\nimport sys\n",
         "src/ambiguous": "run()\n",
@@ -175,6 +179,7 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
         "src/app.tsx": ["typescript"], "src/app.py": ["python"], "src/view.html": ["html", "javascript"],
         "src/view.vue": ["typescript", "vue"], "src/script": ["python"],
         "src/type-binding.js": ["javascript"], "src/types.ts": ["typescript"],
+        "src/style-example.html": ["html", "javascript"],
     }
     automatic = started(source)
     proposed = decisions_for(automatic, plain_text=False)
@@ -183,11 +188,13 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
     assert {name: record["languages"] for name, record in detection["records"].items()} == expected
     assert "conflicts" in detection["unknown"]["src/attributed.js"]
     assert "conflicts" in detection["unknown"]["src/type-only.js"]
+    for name in ("src/styled.html", "src/styled.vue", "src/style-dialect.svelte"):
+        assert "style" in detection["unknown"][name]
     assert set(detection["unknown"]) == set(automatic["scope"]["files"]) - expected.keys()
     plan = setup.read(setup.finish(automatic["setup_file"], proposed)["plan"])
     assert set(plan["required"]) == {"correctness", "security", "jsdoc"}
     assert plan["packets"]["jsdoc"]["technical_applicability"]["matching_files"] == [
-        "src/app.js", "src/app.jsx", "src/type-binding.js", "src/view.html"]
+        "src/app.js", "src/app.jsx", "src/style-example.html", "src/type-binding.js", "src/view.html"]
 
     manual = started(source)
     judgment = decisions_for(manual, plain_text=False)
