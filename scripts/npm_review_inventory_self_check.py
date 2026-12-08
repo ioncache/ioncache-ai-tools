@@ -103,6 +103,20 @@ def test_new_globbed_workspace_missing_from_lockfile_is_retained(source, pattern
     assert any(path in gap and "missing from the selected npm lockfile" in gap for gap in data["gaps"])
 
 
+def test_standalone_unlocked_dependency_change_is_a_gap_alongside_locked_work(source):
+    unlocked = "tools/demo/package.json"
+    metadata = "examples/demo/package.json"
+    vendor = "node_modules/vendor/package.json"
+    base = commit(source, {"package-lock.json": lock(), unlocked: {"dependencies": {"leaf": "1"}},
+                           metadata: {"description": "Old"}, vendor: {"dependencies": {"leaf": "1"}}})
+    head = commit(source, {"package-lock.json": lock("sha512-updated"),
+                           unlocked: {"dependencies": {"leaf": "2"}},
+                           metadata: {"description": "New"}, vendor: {"dependencies": {"leaf": "2"}}})
+    report = npm.inventory(source, {"comparison_base": base, "target_tip": base, "head": head})
+    assert any(item["change"] == "artifact-only" for item in report["packages"].values())
+    assert report["gaps"] == [f"{unlocked}: dependency manifest changed without a selected npm lockfile"]
+
+
 def test_index_recovery_and_scoped_invalidation_keep_unchanged_work(snapshots, monkeypatch):
     root, pins = snapshots
     directory, data = npm.initialize(root, pins)

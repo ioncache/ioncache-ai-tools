@@ -25,6 +25,8 @@ version convention does not establish compatibility.
 Changed manifests matched by literal workspace paths or `*`, `?`, and
 `**` patterns remain visible even if the selected lockfile omits them.
 Unsupported workspace patterns are evidence gaps for manual analysis.
+Changes to dependency declarations in standalone manifests without a selected
+npm lockfile are also reported as gaps, even when other projects have lockfiles.
 
 The returned `directory` is a private, external run (optional `--storage`
 overrides the default). Its `inventory.packages` contains stable IDs and

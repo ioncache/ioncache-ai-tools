@@ -26,6 +26,8 @@ OTHER_LOCKS = frozenset(("yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
                          "Pipfile.lock", "poetry.lock", "uv.lock", "go.sum", "composer.lock", "packages.lock.json",
                          "gradle.lockfile", "Package.resolved"))
 DEP_FIELDS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+MANIFEST_DEP_FIELDS = (*DEP_FIELDS, "peerDependenciesMeta", "bundleDependencies",
+                       "bundledDependencies", "overrides", "workspaces")
 PACKAGE_STEPS = frozenset(("usage", "release", "source", "impact", "environment"))
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
                     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
@@ -311,6 +313,20 @@ def changed_units(directory, before, after):
     return units
 
 
+def unlocked_manifest_gap(root, before, after, name):
+    def dependency_fields(entries):
+        package = blob_json(root, entries, name) if name in entries else {}
+        require(isinstance(package, dict), "Expected a package manifest object")
+        return {key: package[key] for key in MANIFEST_DEP_FIELDS if key in package}
+
+    try:
+        if dependency_fields(before) != dependency_fields(after):
+            return f"{name}: dependency manifest changed without a selected npm lockfile"
+    except (ValueError, TypeError, OSError) as error:
+        return f"{name}: unlocked manifest could not be inspected: {error}"
+    return None
+
+
 def inventory(root, pins):
     sides = {role: tree(root, sha) for role, sha in pins.items()}
     before, after = sides["comparison_base"], sides["head"]
@@ -321,7 +337,9 @@ def inventory(root, pins):
     projects, packages = {}, {}
     gaps = [f"Unsupported ecosystem input: {name}" for name in sorted(changes)
             if name.rsplit("/", 1)[-1] in OTHER_LOCKS]
-    manifests = {name for name in changes if name.rsplit("/", 1)[-1] == "package.json"}
+    manifests = {name for name in changes if name.rsplit("/", 1)[-1] == "package.json"
+                 and "node_modules" not in PurePosixPath(name).parts}
+    covered = set()
     for directory in sorted(directories):
         direct_change = any(path_join(directory, name) in changes for name in (*LOCKS, "package.json")) or any(
             path.startswith(path_join(directory, "patches/")) for path in changes)
@@ -334,6 +352,8 @@ def inventory(root, pins):
         if not direct_change and not workspace_changes and not any(side.get("unsupported") for side in (prior, current)):
             continue
         projects[directory] = project
+        covered.update(workspace_changes)
+        covered.add(path_join(directory, "package.json"))
         packages.update(changed_units(directory, prior, current))
         if workspace_changes and prior["lock"] == current["lock"]:
             gaps.extend(f"{name}: workspace manifest changed without a change to the selected npm lockfile"
@@ -341,6 +361,9 @@ def inventory(root, pins):
     for directory, project in projects.items():
         for role, side in project.items():
             gaps.extend(f"{directory or '<root>'} [{role}]: {gap}" for gap in side["gaps"])
+    for name in sorted(manifests - covered):
+        if gap := unlocked_manifest_gap(root, before, after, name):
+            gaps.append(gap)
     return {"schema": 1, "root": str(root), "pins": pins, "projects": projects,
             "packages": packages, "gaps": gaps}
 
