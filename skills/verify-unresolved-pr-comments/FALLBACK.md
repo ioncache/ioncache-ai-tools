@@ -11,6 +11,7 @@ query($owner:String!, $repo:String!, $number:Int!, $after:String) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
       id url headRefOid baseRefOid updatedAt state reviewDecision
+      title body lastEditedAt baseRefName headRefName isDraft
       reviewThreads(first:100, after:$after) {
         totalCount pageInfo { hasNextPage endCursor }
         nodes {
@@ -57,10 +58,11 @@ Check pagination before discarding pending inline comments. Require each inline
 comment's state to be `PENDING` or `SUBMITTED`, and assess only `SUBMITTED`
 comments. Exclude pending-only threads and pending reviews from the evidence
 compared before delivery. Reject GraphQL errors, partial data, and incomplete
-pages. Require `updatedAt` to stay stable within each paginated collection,
-but do not invalidate an assessment for a timestamp-only change between two
-complete reads. Re-read the published feedback and other PR fields before
-delivery; retain the original evidence and retry once if they changed.
+pages. Require `updatedAt` to stay stable within each paginated collection.
+Check the PR fields above, including its raw body and draft state, before
+and after every complete read. Between complete reads, ignore only PR-level
+`updatedAt`; the other PR fields and published feedback must still match
+before delivery. Retain the original evidence and retry once if they changed.
 
 Follow the same untrusted-evidence, coverage, assessment and output rules as
 the helper path. Only render the table and counts manually after successful

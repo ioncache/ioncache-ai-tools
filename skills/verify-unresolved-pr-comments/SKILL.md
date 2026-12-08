@@ -78,8 +78,9 @@ python3 "/absolute/plugin root/scripts/pr_feedback.py" render "$SNAPSHOT" "$ASSE
 ```
 
 Deliver the rendered table and summary unchanged. The helper rechecks the
-head and feedback before rendering. On drift, retain the original snapshot,
-collect once more and assess the new evidence rather than mixing snapshots.
+PR context (including its description) and published feedback before rendering.
+On drift, retain the original snapshot, collect once more and assess the new
+evidence rather than mixing snapshots.
 On an assessment-format or coverage error, correct the assessment against
 the retained snapshot. If the helper is disabled or unavailable, use the
 [read-only GraphQL fallback](FALLBACK.md). If complete, consistent retrieval

@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 
 import pytest
 
@@ -35,7 +36,9 @@ def inline(key, login, actor="User", reply=None, state="SUBMITTED"):
 class GitHub:
     def __init__(self):
         self.pr = {"id": "pr", "url": URL, "headRefOid": "a" * 40, "baseRefOid": "b" * 40,
-                   "state": "OPEN", "reviewDecision": "CHANGES_REQUESTED", "updatedAt": STAMP}
+                   "state": "OPEN", "reviewDecision": "CHANGES_REQUESTED", "updatedAt": STAMP,
+                   "title": "Update rollout", "body": "Deploy on Friday.", "lastEditedAt": None,
+                   "baseRefName": "main", "headRefName": "rollout", "isDraft": False}
         self.data = {
             "reviewThreads": [thread("unresolved", outdated=True), thread("resolved", resolved=True)],
             "reviews": [note("review", "reviewer", state="CHANGES_REQUESTED"),
@@ -73,7 +76,8 @@ class GitHub:
         else:
             assert {key: variables[key] for key in ("owner", "repo", "number")} == {
                 "owner": "acme", "repo": "widgets", "number": 7}
-            pr = dict(self.pr)
+            requested = query.split("pullRequest(number:$number) {", 1)[1]
+            pr = {key: value for key, value in self.pr.items() if re.search(rf"\b{key}\b", requested)}
             for name in ("reviewThreads", "reviews", "comments"):
                 if f"{name}(first:" in query:
                     pr[name] = self.page(name, cursor)
@@ -214,6 +218,56 @@ def test_pending_inline_is_excluded_until_submitted(github):
         feedback.render(snapshot, decision(snapshot))
     fresh = feedback.collect(URL)
     assert "draft-reply" in feedback.inventory(fresh) and "draft-root" not in feedback.inventory(fresh)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("body", "Do not deploy on Friday."),
+    ("title", "Cancel rollout"),
+    ("lastEditedAt", "2026-12-07T11:00:00Z"),
+    ("baseRefName", "release"),
+    ("headRefName", "new-rollout"),
+    ("isDraft", True),
+])
+def test_pr_context_drift_invalidates_retained_assessment(github, field, value):
+    snapshot = feedback.collect(URL)
+    github.pr[field] = value
+    github.pr["updatedAt"] = "2026-12-07T11:00:00Z"
+    with pytest.raises(ValueError, match="PR or feedback changed"):
+        feedback.render(snapshot, decision(snapshot))
+    fresh = feedback.collect(URL)
+    assert "Fix: 1" in feedback.render(fresh, decision(fresh))
+
+
+def test_missing_pr_context_requires_recollection(github):
+    snapshot = feedback.collect(URL)
+    del snapshot["pr"]["body"]
+    snapshot["identity"] = feedback.digest({key: snapshot[key] for key in feedback.EVIDENCE_FIELDS})
+    github.calls.clear()
+    with pytest.raises(ValueError, match="collect fresh evidence"):
+        feedback.render(snapshot, decision(snapshot))
+    assert not github.calls
+
+    del github.pr["lastEditedAt"]
+    with pytest.raises(ValueError, match="context is unavailable"):
+        feedback.collect(URL)
+    assert not github.calls
+
+
+@pytest.mark.parametrize("field,error", [
+    ("updatedAt", "update time changed during collection"),
+    ("body", "branch context changed during collection"),
+])
+def test_collect_rejects_context_changes_during_pagination(github, field, error):
+    def fault(name, cursor, page):
+        if name == "reviewThreads" and cursor is None:
+            github.pr[field] = "changed during collection"
+
+    github.fault = fault
+    with pytest.raises(ValueError, match=error):
+        feedback.collect(URL)
+    github.fault = None
+    fresh = feedback.collect(URL)
+    assert "Fix: 1" in feedback.render(fresh, decision(fresh))
 
 
 def test_empty_feedback_and_opt_out(github, tmp_path, capsys):

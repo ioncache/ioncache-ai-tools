@@ -21,6 +21,7 @@ import plugin_config
 FEATURE = "review-pr-feedback"
 PAGE = "totalCount pageInfo { hasNextPage endCursor }"
 PR = "id url headRefOid baseRefOid reviewDecision state updatedAt"
+PR_CONTEXT = "title body lastEditedAt baseRefName headRefName isDraft"
 THREAD = "id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide"
 TEXT = "id author { login __typename } body url createdAt updatedAt"
 FIELDS = {
@@ -84,6 +85,17 @@ def pr_identity(pr, variables):
     for key in ("id", "state", "updatedAt"):
         require(isinstance(identity[key], str) and identity[key], f"Missing PR {key}")
     return identity
+
+
+def pr_context(pr):
+    fields = PR_CONTEXT.split()
+    require(isinstance(pr, dict) and all(key in pr for key in fields)
+            and all(isinstance(pr[key], str) and pr[key] for key in ("title", "baseRefName", "headRefName"))
+            and isinstance(pr["body"], str)
+            and (pr["lastEditedAt"] is None or isinstance(pr["lastEditedAt"], str) and pr["lastEditedAt"])
+            and type(pr["isDraft"]) is bool,
+            "PR description, draft state or branch context is unavailable; collect fresh evidence")
+    return {key: pr[key] for key in fields}
 
 
 def check_pr(pr, observed, variables):
@@ -168,8 +180,10 @@ def check_text(item, label):
 
 def collect(url=None):
     variables = target(url)
-    query = PR_QUERY % pr_shape(PR)
-    observed = pr_identity(pull(graphql(query, variables)), variables)
+    query = PR_QUERY % pr_shape(f"{PR} {PR_CONTEXT}")
+    initial = pull(graphql(query, variables))
+    observed = pr_identity(initial, variables)
+    context = pr_context(initial)
     threads = pull_pages(variables, observed, "reviewThreads")
     for thread in threads:
         require(type(thread.get("isResolved")) is bool and type(thread.get("isOutdated")) is bool,
@@ -187,10 +201,12 @@ def collect(url=None):
         check_text(item, "PR feedback")
     require(all(isinstance(item.get("state"), str) and item["state"] for item in reviews),
             "PR review state is unavailable")
-    check_pr(pull(graphql(query, variables)), observed, variables)
+    final = pull(graphql(query, variables))
+    check_pr(final, observed, variables)
+    require(pr_context(final) == context, "PR description or branch context changed during collection")
     published_threads = [thread for thread in threads if thread["isResolved"] or thread["comments"]]
     published_reviews = [review for review in reviews if review["state"] != "PENDING"]
-    evidence = {"schema": 1, "pr": observed, "threads": published_threads, "reviews": published_reviews,
+    evidence = {"schema": 1, "pr": {**observed, **context}, "threads": published_threads, "reviews": published_reviews,
                 "conversation": conversation}
     inventory(evidence)
     return {"enabled": True, **evidence, "identity": digest(evidence),
@@ -228,6 +244,7 @@ def verify_snapshot(snapshot, assessment):
             "Supply an intact successful collection")
     evidence = {key: snapshot[key] for key in fields}
     require(snapshot["identity"] == digest(evidence), "Retained feedback changed; use the original collection")
+    pr_context(evidence["pr"])
     require(isinstance(assessment, dict) and assessment.keys() == {"identity", "rows", "omissions"}
             and assessment["identity"] == snapshot["identity"],
             "Assessments must reference the retained collection identity")
