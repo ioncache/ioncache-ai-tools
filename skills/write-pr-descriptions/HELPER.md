@@ -13,6 +13,9 @@ default branch. If it returns `selection_required`, use the applicable
 template specified by the user with `--template PATH`. When no template
 exists, the helper returns Overview and Details. It preserves template order,
 and supports ATX and Setext headings and ordinary task-list checkboxes.
+Leading link reference definitions are preserved separately from a Setext
+heading. An optional marker on its own final heading line is removed without
+leaving a blank line before the underline.
 
 Use the returned section IDs to write the prose. Call `scaffold --ref COMMIT`
 again with the returned commit ID, the selected `--template` if applicable,

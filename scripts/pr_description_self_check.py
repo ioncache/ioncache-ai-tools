@@ -115,6 +115,46 @@ def test_preview_and_apply_preserve_unrelated_edits_and_reconcile_lost_response(
     assert calls == [(URL, {"body": expected})]
 
 
+@pytest.mark.parametrize("definition", [
+    '[docs]: https://example.com\n',
+    '[docs]: <https://example.com> "Title"\r\n',
+    '[docs]:\n  https://example.com\n  "Title"\n',
+    '[first]: /docs(a)\n[second\n label]: /release "Multi\nline title"\n',
+])
+def test_reference_definition_does_not_hide_managed_heading(definition):
+    managed = "Known Issues Not Fixed Here\n---\n\nExisting issue.\n"
+    body = "## Overview\n\nOriginal overview.\n\n" + definition + managed
+    with pytest.raises(ValueError, match="managed"):
+        descriptions.edit_body(body, body, [{"before": "Existing issue.", "after": "Replacement."}])
+    assert descriptions.edit_body(body, body, [{"before": "Original overview.", "after": "Updated."}]) == (
+        body.replace("Original overview.", "Updated."))
+
+
+@pytest.mark.parametrize("prefix", ["[Draft]", "[docs]: not a definition", "[docs]: /docs)", "[ ]: /docs"])
+def test_reference_like_prose_remains_part_of_the_heading(prefix):
+    heading = f"{prefix}\nKnown Issues Not Fixed Here\n---\n"
+    result = descriptions.scaffold(heading, {"1": "New prose."}, {})
+    assert result["sections"] == [{"id": "1", "heading": f"{prefix} Known Issues Not Fixed Here"}]
+    assert result["body"] == heading + "\nNew prose.\n\n"
+
+
+@pytest.mark.parametrize("newline,indent", [("\n", "    "), ("\r\n", "\t")])
+def test_scaffold_removes_optional_only_continuation_without_breaking_heading(newline, indent):
+    heading = newline.join(("[docs]: /docs", "Launch plan", indent + "(optional)", "---", ""))
+    later = newline.join(("", "## Checklist (optional)", "- [ ] Verify launch", ""))
+    result = descriptions.scaffold(heading + later, {"1": "Deploy carefully.", "2": "Confirm readiness."},
+                                   {"Verify launch": "Confirmed in fixture"})
+    assert result["body"] == newline.join(("[docs]: /docs", "Launch plan", "---", "", "Deploy carefully.",
+                                           "", "## Checklist", "", "Confirm readiness.", "", "- [x] Verify launch", ""))
+    assert descriptions.scaffold(result["body"], {}, {})["sections"] == [
+        {"id": "1", "heading": "Launch plan"}, {"id": "2", "heading": "Checklist"}]
+
+
+@pytest.mark.parametrize("heading", ["(optional)\n---\n", "# (optional) ##\n"])
+def test_optional_marker_as_entire_heading_is_retained(heading):
+    assert descriptions.scaffold(heading, {"1": "New prose."}, {})["body"] == heading + "\nNew prose.\n\n"
+
+
 def test_conflicts_and_managed_sections_do_not_write(monkeypatch):
     monkeypatch.setattr(descriptions, "mutation", lambda *args: pytest.fail("Unexpected mutation"))
     initial = snapshot(revisions=(1,))

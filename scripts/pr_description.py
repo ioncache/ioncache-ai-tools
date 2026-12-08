@@ -26,6 +26,12 @@ LIST_ITEM = re.compile(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 QUOTE = re.compile(r"^ {0,3}>")
 INDENT = re.compile(r"^(?: {4}| {0,3}\t)")
 THEMATIC_BREAK = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+REFERENCE_DEFINITION = re.compile(
+    r" {0,3}\[((?:\\[^\n]|[^\[\]\\]){1,999})\]:[ \t]*(?:\n[ \t]*)?"
+    r"(?:<(?:\\[^\n]|[^<>\\\n])*>|((?!<)[^\s\x00-\x1f\x7f]+))"
+    r"""(?:(?:[ \t]+|\n[ \t]*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?"""
+    r"[ \t]*\n"
+)
 CHECKBOX = re.compile(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+\S.*)$")
 AUDIT_START = "<!-- ioncache-audit:start -->"
 AUDIT_END = "<!-- ioncache-audit:end -->"
@@ -102,6 +108,30 @@ def remove_guidance(source):
     return "".join([*output, *pending])
 
 
+def valid_reference_destination(destination):
+    depth = 0
+    for token in re.findall(r"\\[\\()]|[()]", destination):
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return True
+
+
+def reference_prefix(lines):
+    if not lines or not lines[0].lstrip(" ").startswith("["):
+        return 0
+    text = "\n".join(lines) + "\n"
+    offset = 0
+    while match := REFERENCE_DEFINITION.match(text, offset):
+        if not match[1].strip() or (match[2] and not valid_reference_destination(match[2])):
+            break
+        offset = match.end()
+    return text.count("\n", 0, offset)
+
+
 def heading_rows(source):
     paragraph = []
     start = 0
@@ -115,13 +145,15 @@ def heading_rows(source):
         if heading:
             yield i, i, len(heading[1]), re.sub(r"[ \t]+#+$", "", heading[2]).strip()
         elif marker:
-            if paragraph:
-                yield start, i, 1 if marker[1].startswith("=") else 2, " ".join(paragraph)
+            first = reference_prefix(paragraph)
+            if first < len(paragraph):
+                yield start + first, i, 1 if marker[1].startswith("=") else 2, " ".join(
+                    line.strip() for line in paragraph[first:])
         elif body.strip() and not (QUOTE.match(body) or LIST_ITEM.match(body) or THEMATIC_BREAK.fullmatch(body)):
             if paragraph or not INDENT.match(body):
                 if not paragraph:
                     start = i
-                paragraph.append(body.strip())
+                paragraph.append(body.rstrip(" \t"))
                 continue
         paragraph.clear()
 
@@ -144,9 +176,14 @@ def scaffold(source, sections, checklist):
             found.add(key)
             lines[i] = match[1] + "x" + match[3] + line[len(line.rstrip("\r\n")):]
     require(found == checklist.keys(), "Checklist evidence must name an existing task")
-    for ordinal, (start, end, _, _) in reversed(list(enumerate(headings, 1))):
+    for ordinal, (start, end, _, name) in reversed(list(enumerate(headings, 1))):
         title_end = end if start == end else end - 1
-        lines[title_end] = re.sub(r"[ \t]*\(optional\)(?=[ \t#\r\n]*$)", "", lines[title_end], flags=re.IGNORECASE)
+        title = re.sub(r"[ \t]*\(optional\)(?=[ \t#\r\n]*$)", "", lines[title_end], flags=re.IGNORECASE)
+        if not title.strip() and start < title_end:
+            del lines[title_end]
+            end -= 1
+        elif name.casefold() != "(optional)":
+            lines[title_end] = title
         if str(ordinal) in sections:
             content = ledger.text(sections[str(ordinal)])
             require(not list(heading_rows(content)), "Supply section content without adding headings")
