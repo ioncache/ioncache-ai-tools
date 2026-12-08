@@ -13,7 +13,11 @@ from review_setup_self_check import source
 
 
 @pytest.fixture
-def owned(source, tmp_path, monkeypatch):
+def owned(source, tmp_path, monkeypatch, request):
+    if getattr(request, "param", None) == "without reflog":
+        target = tmp_path / "without-reflog"
+        commit.git(source, "clone", "--config", "core.logAllRefUpdates=false", "--", str(source), str(target))
+        source = target
     (source / "app.txt").write_bytes(commit.git(source, "show", "HEAD:app.txt"))
     branch = commit.git(source, "branch", "--show-current").decode().strip()
     baseline = run.capture(source)
@@ -29,14 +33,44 @@ def owned(source, tmp_path, monkeypatch):
     state = {"lifecycle": 2, "store": str(folder), "approval": "approval", "manifest": manifest,
              "history": [prior, assignment], "prs": {"first": progress}}
     settings = SimpleNamespace(catalog={commit.FEATURE}, disabled=set())
-    request = {"message": "fix: use the approved data", "paths": ["app.txt"]}
+    payload = {"message": "fix: use the approved data", "paths": ["app.txt"]}
     monkeypatch.setattr(run, "check_worktree", lambda *_: source)
     return SimpleNamespace(root=source, assignment=assignment, prior=prior, state=state, settings=settings,
-                           request=request, progress=progress, baseline=baseline)
+                           request=payload, progress=progress, baseline=baseline)
 
 
 def execute(fixture):
     return commit.execute(fixture.state, fixture.assignment, fixture.settings, fixture.request)
+
+
+@pytest.mark.parametrize("owned", ["without reflog"], indirect=True)
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_owned_attempt_creates_head_reflog_only_for_the_commit(owned, monkeypatch, interrupt):
+    original = commit.git
+    assert not original(owned.root, "reflog", "show", "HEAD")
+
+    class Interrupted(BaseException):
+        pass
+
+    def git(root, *argv, **kwargs):
+        result = original(root, *argv, **kwargs)
+        if interrupt and argv[0] == "commit":
+            raise Interrupted()
+        return result
+
+    monkeypatch.setattr(commit, "git", git)
+    if interrupt:
+        with pytest.raises(Interrupted):
+            execute(owned)
+        journal = Path(owned.state["store"]) / "operations" / "A2" / "commit.json"
+        assert json.loads(journal.read_bytes())["phase"] == "committing"
+        observed = run.capture(owned.root)["head"]
+        assert observed != owned.baseline["head"]
+        assert execute(owned)["data"]["commit"] == observed
+    else:
+        assert execute(owned)["outcome"] == "complete"
+    assert len(original(owned.root, "reflog", "show", "HEAD").splitlines()) == 1
+    assert original(owned.root, "config", "--local", "core.logAllRefUpdates").strip() == b"false"
 
 
 @pytest.mark.parametrize("add_trailer", [False, True])

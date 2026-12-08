@@ -22,8 +22,10 @@ ERRORS = (ValueError, OSError, subprocess.TimeoutExpired)
 
 
 def git(root, *argv, data=None, reflog_action=None):
-    options = {"git_reflog_action": reflog_action} if reflog_action is not None else {}
-    return audit.command(["git", "--no-replace-objects", "--literal-pathspecs", *argv], cwd=root, data=data, **options)
+    command = ["git", "--no-replace-objects", "--literal-pathspecs"]
+    if reflog_action is not None:
+        command.extend(["-c", "core.logAllRefUpdates=true"])
+    return audit.command([*command, *argv], cwd=root, data=data, git_reflog_action=reflog_action)
 
 
 def names(root, *argv):
