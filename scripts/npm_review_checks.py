@@ -327,6 +327,9 @@ def report(state, results, judgments):
             if diagnosis["classification"] == "introduced" and (status != "failed" or entry["roles"] != ["head"]):
                 gaps.append(f"Check {names}: introduced attribution needs a failed head-only receipt")
                 diagnosis = None
+            elif diagnosis["classification"] == "preexisting" and status != "failed":
+                gaps.append(f"Check {names}: preexisting attribution needs a failed receipt")
+                diagnosis = None
         settled = (status == "passed" or status == "failed" and diagnosis is not None and
                    diagnosis["classification"] in ("preexisting", "introduced"))
         if diagnosis and status == "failed" and diagnosis["classification"] == "introduced":

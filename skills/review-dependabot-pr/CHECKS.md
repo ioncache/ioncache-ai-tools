@@ -43,6 +43,9 @@ inventory IDs; each has `verdict` (`breaks`, `needs a project change`,
 `no impact`, `unverified`), `usage`, `changes`, and `evidence` text. Check keys
 are receipt IDs; an assessment has `classification` (`preexisting`,
 `introduced`, `inconclusive`, `not-applicable`) and `evidence` text.
+Use `preexisting` only for a failed receipt, and `introduced` only for a
+failed head-only receipt. Execution reasons, attribution, and accepted
+assessment evidence are shown separately.
 `findings`, `unverified`, and `notes` are text lists following WORKFLOW.md.
 Use the optional `required_gaps` text list for missing evidence from required
 checks that this helper did not run. Use `unverified` for optional or hypothetical

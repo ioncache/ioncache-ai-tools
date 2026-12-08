@@ -126,6 +126,13 @@ def test_report_precedence_keeps_findings_alongside_required_gaps(snapshots):
     report = checks.report(state, {"check": skipped}, untested)
     assert report.startswith("**incomplete**: Required check unit: skipped on head")
     assert r"| skipped | inconclusive | Toolchain unavailable \| offline | No paired run |" in report
+    for status in ("skipped", "pending", "unavailable", "passed"):
+        receipt = {**(skipped if status in ("skipped", "unavailable") else result), "status": status}
+        report = checks.report(state, {"check": receipt}, preexisting)
+        assert report.startswith("**incomplete**: Check unit: preexisting attribution needs a failed receipt")
+        reason = r"Toolchain unavailable \| offline" if receipt["reason"] else ""
+        assert f"| {status} |  | {reason} |  |" in report
+        assert "Paired check attribution" not in report
     wrong = {**judgments, "checks": {"base": broken["checks"]["check"]}}
     for roles in (["comparison_base"], ["comparison_base", "head"]):
         base = {**result, "execution": {**result["execution"], "roles": roles}}
