@@ -107,6 +107,26 @@ def test_invalid_artifact_never_publishes_inspection_files(source, monkeypatch, 
     assert not any(path.is_dir() for path in (folder / "artifacts").iterdir())
 
 
+def test_invalid_deflate_keeps_the_other_artifact_and_release_evidence(source, monkeypatch):
+    malformed = bytes.fromhex("1f8b0800000000000000070000000000000000")
+    valid = tarball("fixture", "1.0.0")
+    old = descriptor("1.0.0", sri(malformed))
+    old["resolved"] = old["resolved"].replace("fixture-1.0.0", "fixture-previous")
+    folder, refs, identity = run_for(source, old, descriptor("1.0.0", sri(valid)))
+
+    def fetch(url, target, limit):
+        target.write_bytes(malformed if url == old["resolved"] else valid)
+        return url
+
+    monkeypatch.setattr(artifacts, "fetch_registry", fetch)
+    result = artifacts.prepare(source, folder, refs, identity)
+    assert "before" not in result["artifacts"] and result["gaps"][0].startswith("before artifact:")
+    assert result["artifacts"]["after"]["observed_integrity"] == sri(valid)
+    assert result["release"]["status"] == "not-applicable"
+    assert npm.read(Path(result["evidence"]))["gaps"] == result["gaps"]
+    assert len([path for path in (folder / "artifacts").iterdir() if path.is_dir()]) == 1
+
+
 def test_release_pages_keep_prereleases_and_flag_missing_downgrade_notes(tmp_path, monkeypatch):
     files = ["1.0.0", "1.1.0-beta.1", "1.1.0", "1.2.0", "2.0.0"]
 

@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import time
 import unicodedata
+import zlib
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -312,7 +313,7 @@ def prepare(root, run, refs, identity, release_repo=None, *, refresh=False, vers
                 continue
             try:
                 artifacts[side] = prepare_artifact(parent, run.name, identity, unit, side)
-            except (ValueError, OSError, EOFError, tarfile.TarError) as error:
+            except (ValueError, OSError, EOFError, tarfile.TarError, zlib.error) as error:
                 gaps.append(f"{side} artifact: {error}")
         try:
             release = release_evidence(parent, unit, identity, release_repo, refresh=refresh, version_only=version_only)
