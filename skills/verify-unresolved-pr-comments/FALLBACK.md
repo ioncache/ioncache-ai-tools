@@ -55,10 +55,12 @@ nonempty advancing cursors on nonfinal pages, unique node IDs matching each
 unchanged total, explicit Boolean thread states, and an unchanged PR identity.
 Check pagination before discarding pending inline comments. Require each inline
 comment's state to be `PENDING` or `SUBMITTED`, and assess only `SUBMITTED`
-comments. A thread containing only pending comments contributes no feedback.
-Reject GraphQL errors, partial data, and incomplete pages. Re-read the same
-feedback and PR identity before delivery; retain the original evidence and
-retry once if it changed, rather than combining snapshots.
+comments. Exclude pending-only threads and pending reviews from the evidence
+compared before delivery. Reject GraphQL errors, partial data, and incomplete
+pages. Require `updatedAt` to stay stable within each paginated collection,
+but do not invalidate an assessment for a timestamp-only change between two
+complete reads. Re-read the published feedback and other PR fields before
+delivery; retain the original evidence and retry once if they changed.
 
 Follow the same untrusted-evidence, coverage, assessment and output rules as
 the helper path. Only render the table and counts manually after successful

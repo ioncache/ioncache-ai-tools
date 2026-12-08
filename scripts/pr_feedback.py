@@ -48,6 +48,7 @@ FAILURE = (
     "Failed to verify unresolved PR comments because review thread data with "
     "isResolved status is not available in this session."
 )
+EVIDENCE_FIELDS = ("schema", "pr", "threads", "reviews", "conversation")
 
 
 def pr_shape(fields):
@@ -187,7 +188,9 @@ def collect(url=None):
     require(all(isinstance(item.get("state"), str) and item["state"] for item in reviews),
             "PR review state is unavailable")
     check_pr(pull(graphql(query, variables)), observed, variables)
-    evidence = {"schema": 1, "pr": observed, "threads": threads, "reviews": reviews,
+    published_threads = [thread for thread in threads if thread["isResolved"] or thread["comments"]]
+    published_reviews = [review for review in reviews if review["state"] != "PENDING"]
+    evidence = {"schema": 1, "pr": observed, "threads": published_threads, "reviews": published_reviews,
                 "conversation": conversation}
     inventory(evidence)
     return {"enabled": True, **evidence, "identity": digest(evidence),
@@ -219,7 +222,7 @@ def add_item(items, item, thread=None):
 
 
 def verify_snapshot(snapshot, assessment):
-    fields = {"schema", "pr", "threads", "reviews", "conversation"}
+    fields = set(EVIDENCE_FIELDS)
     require(isinstance(snapshot, dict) and snapshot.keys() == fields | {"enabled", "identity", "observed_at"}
             and snapshot["enabled"] is True and snapshot["schema"] == 1,
             "Supply an intact successful collection")
@@ -297,9 +300,16 @@ def row_cells(row, items):
             row["summary"], row["severity"], row["action"], validity, row["response"]]
 
 
+def published_evidence(snapshot):
+    evidence = {key: snapshot[key] for key in EVIDENCE_FIELDS}
+    # The PR timestamp guards each paginated read, but is not itself feedback.
+    evidence["pr"] = {key: value for key, value in evidence["pr"].items() if key != "updatedAt"}
+    return evidence
+
+
 def render(snapshot, assessment):
     items, rows = assessments(snapshot, assessment)
-    require(collect(snapshot["pr"]["url"])["identity"] == snapshot["identity"],
+    require(published_evidence(collect(snapshot["pr"]["url"])) == published_evidence(snapshot),
             "PR or feedback changed since assessment; retain the original evidence and collect again")
     table = [
         "| # | Author | File | Issue Summary | Severity | Action | Suggestion Valid? | Required Action / PR Response |",

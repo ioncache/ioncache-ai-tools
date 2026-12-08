@@ -194,13 +194,20 @@ def test_snapshot_drift_and_missing_ids_never_render(github):
 
 
 def test_pending_inline_is_excluded_until_submitted(github):
+    snapshot = feedback.collect(URL)
     github.data["unresolved"].append(inline("draft-reply", "person", reply="first", state="PENDING"))
     github.data["reviewThreads"].append(thread("draft-only"))
     github.data["draft-only"] = [inline("draft-root", "person", state="PENDING")]
-    snapshot = feedback.collect(URL)
-    assert [item["id"] for item in snapshot["threads"][0]["comments"]] == ["first", "reply"]
-    assert snapshot["threads"][2]["comments"] == []
+    github.data["reviews"].append(note("draft-review", "person", state="PENDING"))
+    github.pr["updatedAt"] = "2026-12-07T11:00:00Z"
+    with_drafts = feedback.collect(URL)
+    assert with_drafts["threads"] == snapshot["threads"] and with_drafts["reviews"] == snapshot["reviews"]
     assert "Fix: 1" in feedback.render(snapshot, decision(snapshot))
+
+    github.data["reviewThreads"].pop()
+    github.data["reviews"].pop()
+    assert "Fix: 1" in feedback.render(with_drafts, decision(with_drafts))
+    github.data["reviewThreads"].append(thread("draft-only"))
 
     github.data["unresolved"][-1]["state"] = "SUBMITTED"
     with pytest.raises(ValueError, match="feedback changed"):
