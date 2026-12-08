@@ -259,6 +259,7 @@ def markdown(state):
         for item in selected:
             pending = " [evidence refresh required]" if item["issue"] in state["stale"] else ""
             lines.append(f"- {item['id']} (round {item['first_round']}, {item['priority']}, {item['risk']}){pending}: "
+                         f"Action: {item['action']}; validity: {item['validity']}. "
                          f"{item['summary']} {item['trigger']} {item['consequence']} {item['next_action']} "
                          f"Evidence: {'; '.join(item['evidence'])}.")
         if not selected:

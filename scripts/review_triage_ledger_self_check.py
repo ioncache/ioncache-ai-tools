@@ -117,15 +117,19 @@ def test_material_update_does_not_inflate_unique_total(workflow):
     _, _, _, apply = workflow
     responded(apply, 1, ["candidate"])
     apply("assess", round=1, candidate=0, assessment=assessment())
-    apply("finish", round=1)
+    first = apply("finish", round=1)
+    assert "Action: Act; validity: supported." in first["report"]
     apply("delivered", round=1)
     responded(apply, 2, ["new evidence on old issue"])
     apply("assess", round=2, candidate=0, assessment=assessment(
-        action="Investigate", material_update=True, reason="Caller evidence contradicts previous result"))
+        action="Investigate", validity="unverified", material_update=True,
+        reason="Caller evidence contradicts previous result"))
     current = apply("finish", round=2)
     assert current["round"]["new"] == []
     assert current["round"]["material"] == ["F001"]
     assert current["round"]["total"] == 1 and current["round"]["streak"] == 0
+    assert "Action: Investigate; validity: unverified." in current["report"]
+    assert "Action: Act; validity: supported." not in current["report"]
 
 
 def test_report_explains_why_a_material_update_withdrew_a_finding(workflow):
