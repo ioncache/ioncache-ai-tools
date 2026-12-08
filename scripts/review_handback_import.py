@@ -290,10 +290,12 @@ def import_handback(root, target, revision, inputs):
                      parsed["owner"], identity)
         for row in rows:
             ledger.record_event(saved, state, row, current)
+        staged = review_records.bounded_encode(
+            {"before": before, "ledger": saved}, message="Staged handback exceeds the recovery size limit")
         require(current == ledger.snapshot(root), "Worktree changed before import commit")
         archive(path, identity, inputs)
         stage = ledger.safe_path(path.parent, ledger.HANDOFF_PENDING)
-        ledger.atomic_write(stage, ledger.encode({"before": before, "ledger": saved}))
+        ledger.atomic_write(stage, staged)
         review_history.remember(path, saved, state)
         ledger.atomic_write(path, ledger.encode(saved))
         stage.unlink()

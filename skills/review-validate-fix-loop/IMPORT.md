@@ -44,5 +44,7 @@ Do not reconstruct events, create a replacement run or reset allowances.
 If a different writer advanced the revision, read `status` and reconcile the
 current phase rather than substituting a new revision blindly.
 
-When disabled, use the existing manual event mapping. Do not switch to manual
-events to repeat an attempted import.
+When disabled, use the existing manual event mapping. If the staged handback
+exceeds the recovery size limit, the importer rejects it before changing the
+ledger history. Verify the revision remains unchanged before using manual
+mapping. Do not switch to manual events to repeat an attempted import.

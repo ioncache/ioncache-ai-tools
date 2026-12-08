@@ -159,6 +159,21 @@ def test_batch_interruption_restores_exact_witnessed_history(source, monkeypatch
     assert [row["type"] for row in history] == ["start_review", "review_done"]
 
 
+def test_unreadable_stage_is_rejected_before_advancing_history(source, monkeypatch):
+    fixture = Fixture(source)
+    path = start(source, fixture.plan)
+    args = args_for(path, 1, fixture.plan, collect(fixture), owner())
+    original = path.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(importer.review_records, "MAX_BYTES", 1)
+        with pytest.raises(ValueError, match="Staged handback exceeds the recovery size limit"):
+            importer.import_handback(source, *args)
+    assert path.read_bytes() == original
+    assert not (path.parent / ledger.HANDOFF_PENDING).exists()
+    assert not (path.parent / "handback-imports").exists()
+    assert importer.import_handback(source, *args)["revision"] == 2
+
+
 def test_partial_stop_retries_same_counted_phase_without_duplicate_observation(source):
     fixture = Fixture(source)
     path = start(source, fixture.plan)
