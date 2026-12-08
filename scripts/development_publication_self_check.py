@@ -163,12 +163,17 @@ def test_lost_push_response_does_not_repeat_the_push(owned, monkeypatch):
     assert len(pushes) == 1 and not any(flag.startswith("--force") for flag in pushes[0])
 
 
-def test_draft_status_keeps_unpublished_corrections_and_human_text_private(owned, monkeypatch):
+@pytest.mark.parametrize("heading", [
+    "## Known issues not fixed here\n",
+    "[docs]: /docs\nKnown issues not fixed here\n-------------------------\n",
+])
+def test_draft_status_keeps_unpublished_corrections_and_human_text_private(owned, monkeypatch, heading):
     seed_draft(owned, owned.previous)
     owned.progress["incomplete"] = {"reason": "No accepted correction"}
     owned.assignment["role"] = "draft-status"
-    old = snapshot()
-    owned.server.description = snapshot("Human addition.\n\n" + BODY, revisions=(1,))
+    body = BODY.replace("## Known issues not fixed here\n", heading)
+    old = snapshot(body)
+    owned.server.description = snapshot("Human addition.\n\n" + body, revisions=(1,))
     writes = []
     monkeypatch.setattr(pr_description, "observe", lambda _: copy.deepcopy(owned.server.description))
 
@@ -178,10 +183,11 @@ def test_draft_status_keeps_unpublished_corrections_and_human_text_private(owned
         raise OSError("lost edit response")
 
     monkeypatch.setattr(pr_description, "mutation", mutate)
-    replacement = BODY.replace("Existing issue.", "Disclosed update.")
+    replacement = body.replace("Existing issue.", "Disclosed update.")
+    section = heading.removeprefix("[docs]: /docs\n") + "\nExisting issue.\n\n"
     owned.request = {"commit": owned.previous, "create": None, "edit": {
         "observed": old, "title": None, "edits": [{"before": "Existing issue.", "after": "Disclosed update."}],
-        "owned_known": {"before": pr_description.known_issues(BODY), "after": pr_description.known_issues(replacement)}}}
+        "owned_known": {"before": [section], "after": [section.replace("Existing issue.", "Disclosed update.")]}}}
     result = execute(owned)
     assert execute(owned) == result
     assert writes == [{"body": "Human addition.\n\n" + replacement}]
