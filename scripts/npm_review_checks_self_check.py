@@ -113,7 +113,19 @@ def test_report_precedence_keeps_findings_alongside_required_gaps(snapshots):
     assert incomplete.startswith("**incomplete**: Required check unit: failed on head")
     assert "Verified project failure" in incomplete
     broken["checks"] = {"check": {"classification": "introduced", "evidence": "Paired check attribution"}}
-    assert checks.report(state, results, broken).splitlines()[0] == "**breaks**"
+    report = checks.report(state, results, broken)
+    assert report.splitlines()[0] == "**breaks**"
+    assert "| failed | introduced |  | Paired check attribution |" in report
+    preexisting = {**judgments, "checks": {"check": {"classification": "preexisting",
+                                                     "evidence": "Paired check attribution"}}}
+    report = checks.report(state, results, preexisting)
+    assert report.splitlines()[0] == "**no breakage found**"
+    assert "| failed | preexisting |  | Paired check attribution |" in report
+    skipped = {**result, "status": "skipped", "reason": "Toolchain unavailable | offline"}
+    untested = {**judgments, "checks": {"check": {"classification": "inconclusive", "evidence": "No paired run"}}}
+    report = checks.report(state, {"check": skipped}, untested)
+    assert report.startswith("**incomplete**: Required check unit: skipped on head")
+    assert r"| skipped | inconclusive | Toolchain unavailable \| offline | No paired run |" in report
     wrong = {**judgments, "checks": {"base": broken["checks"]["check"]}}
     for roles in (["comparison_base"], ["comparison_base", "head"]):
         base = {**result, "execution": {**result["execution"], "roles": roles}}

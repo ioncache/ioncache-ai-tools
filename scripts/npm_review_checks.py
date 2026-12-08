@@ -334,8 +334,10 @@ def report(state, results, judgments):
         if entry["required"] and not settled:
             gaps.append(f"Required check {names}: {status} on {', '.join(entry['roles'])}")
         environment = entry.get("operation", {}).get("environment", {}).get("toolchain", "unavailable")
-        check_rows.append("| " + " | ".join(map(cell, (names, ", ".join(entry["roles"]), environment, status,
-                          diagnosis["evidence"] if diagnosis else result.get("reason") or ""))) + " |")
+        cells = (names, ", ".join(entry["roles"]), environment, status,
+                 diagnosis["classification"] if diagnosis else "", result.get("reason") or "",
+                 diagnosis["evidence"] if diagnosis else "")
+        check_rows.append("| " + " | ".join(map(cell, cells)) + " |")
     if not expected:
         gaps.append("No supported npm package inventory; account for changed dependency inputs manually")
     if not results:
@@ -348,8 +350,9 @@ def report(state, results, judgments):
     for title, entries in (("Findings", judgments["findings"]), ("Unverified", [*gaps, *judgments["unverified"]])):
         require(isinstance(entries, list), "Findings and unverified items must be lists")
         lines.extend(["", "## " + title, "", *(["- " + ledger.text(item) for item in entries] or ["None."])])
-    lines.extend(["", "## Checks", "", "| Check | Snapshot roles | Toolchain | Result | Evidence |",
-                  "| --- | --- | --- | --- | --- |", *check_rows, "",
+    lines.extend(["", "## Checks", "",
+                  "| Check | Snapshot roles | Toolchain | Result | Attribution | Execution reason | Assessment evidence |",
+                  "| --- | --- | --- | --- | --- | --- | --- |", *check_rows, "",
                   f"Package analysis: {len(expected) - len(state['pending_packages'])}/{len(expected)} complete. "
                   f"Overall evidence: {'incomplete' if gaps else 'complete'}.",
                   f"Private run: `{state['directory']}`", "", "## Notes", ""])
