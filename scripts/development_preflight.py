@@ -59,7 +59,7 @@ def remote_evidence(probes, root, repository, repo):
         plan.require(urls and all(url == approved for url in urls),
                      "Git remote destinations do not match the approved repository URL")
     head = probes.git(root, "ls-remote", "--symref", "--", remote, "HEAD")
-    ref, _ = symbolic_head(head, "repository")
+    ref, _ = symbolic_head(probes, root, head, "repository")
     plan.require(ref == f"refs/heads/{repository['default_branch']}", "Remote default branch changed")
     account = probes.github(root, "user")
     observed = probes.github(root, f"repos/{repo}")
@@ -71,9 +71,10 @@ def remote_evidence(probes, root, repository, repo):
            "Commit, push and PR write permissions remain unexercised."
 
 
-def symbolic_head(value, target):
-    match = re.fullmatch(r"ref: (refs/heads/[-A-Za-z0-9_./]+)\tHEAD\n([a-f0-9]{40}|[a-f0-9]{64})\tHEAD", value)
+def symbolic_head(probes, root, value, target):
+    match = re.fullmatch(r"ref: (refs/heads/[^\t\r\n]+)\tHEAD\n([a-f0-9]{40}|[a-f0-9]{64})\tHEAD", value)
     plan.require(match is not None, f"Initialized {target} default branch could not be established")
+    probes.git(root, "check-ref-format", match[1])
     return match[1], match[2]
 
 
@@ -83,8 +84,8 @@ def wiki_evidence(probes, root, repository, store):
         wiki = Path(scratch)
         probes.git(wiki, "init", "--bare", "-q")
         audit.configure_wiki_credentials(wiki)
-        ref, sha = symbolic_head(probes.git(wiki, "ls-remote", "--symref", "--", url, "HEAD"), "wiki")
-        probes.git(wiki, "check-ref-format", ref)
+        head = probes.git(wiki, "ls-remote", "--symref", "--", url, "HEAD")
+        ref, sha = symbolic_head(probes, wiki, head, "wiki")
         probes.git(wiki, "fetch", "--no-tags", "--", url, ref)
         plan.require(probes.git(wiki, "rev-parse", "FETCH_HEAD") == sha, "Wiki head changed during inspection")
         index = f"{audit.INDEX_PAGE}.md"
@@ -143,6 +144,15 @@ def stack_evidence(probes, root, manifest, repo, settings):
                           "Preserve the ordinary dependent branch chain; distinguish unsupported from denied access.")
 
 
+def artifact_evidence(manifest, store):
+    try:
+        plan.artifacts(manifest["artifacts"], store / "inputs")
+        return capability("verified", "Read each pinned artifact and matched its approved digest.")
+    except ERRORS as error:
+        return capability("missing", f"Cannot verify pinned inputs: {str(error)[:1500]}. "
+                          "Restore their exact approved bytes and retry within the attempt limit.")
+
+
 def observe(state, assignment, settings, probes):
     import development_run as run
 
@@ -154,12 +164,7 @@ def observe(state, assignment, settings, probes):
         "result_delivery": capability("deferred", "The owning handoff validates the submitted report."),
         "cancellation": capability("deferred", "The owning launcher observes available native cancellation controls."),
     }
-    try:
-        plan.artifacts(manifest["artifacts"], store / "inputs")
-        data["artifact_access"] = capability("verified", "Read each pinned artifact and matched its approved digest.")
-    except ERRORS as error:
-        data["artifact_access"] = capability("missing", f"Cannot verify pinned inputs: {str(error)[:1500]}. "
-                                             "Restore their exact approved bytes and retry within the attempt limit.")
+    data["artifact_access"] = artifact_evidence(manifest, store)
     repo = None
     try:
         repo = audit.repository(manifest["repository"]["url"])
@@ -182,8 +187,25 @@ def observe(state, assignment, settings, probes):
             "probes": probes.records}
 
 
-def main():
+def preflight_context(folder, assignment_id):
     import development_executor as executor
+    import development_run as run
+
+    state = run.load(folder)
+    settings = run.feature(Path(state["root"]))
+    pinned = (folder / "EXECUTOR.json").exists()
+    if pinned:
+        executor.require_current(folder)
+    assignment = state["active"]
+    plan.require(operations.enabled(settings, FEATURE), "Preflight helper disabled; use manual preflight")
+    plan.require(state["outcome"] == "running" and assignment and assignment["role"] == "preflight"
+                 and assignment["id"] == assignment_id, "No matching active preflight assignment")
+    binding = (state["id"], state["root"], state["approval"], assignment, pinned,
+               run.audit_enabled(state, settings), operations.enabled(settings, stacks.FEATURE))
+    return state, assignment, settings, binding
+
+
+def main():
     import development_run as run
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -193,15 +215,12 @@ def main():
     try:
         folder = args.store.resolve()
         with run.locked(folder):
-            state = run.load(folder)
-            settings = run.feature(Path(state["root"]))
-            if (folder / "EXECUTOR.json").exists():
-                executor.require_current(folder)
-            assignment = state["active"]
-            plan.require(operations.enabled(settings, FEATURE), "Preflight helper disabled; use manual preflight")
-            plan.require(state["outcome"] == "running" and assignment and assignment["role"] == "preflight"
-                         and assignment["id"] == args.assignment, "No matching active preflight assignment")
-            receipt = observe(state, assignment, settings, Probes())
+            state, assignment, settings, binding = preflight_context(folder, args.assignment)
+        receipt = observe(state, assignment, settings, Probes())
+        with run.locked(folder):
+            latest, _, _, current_binding = preflight_context(folder, args.assignment)
+            plan.require(current_binding == binding, "Preflight assignment or settings changed during observation")
+            receipt["data"]["artifact_access"] = artifact_evidence(latest["manifest"], folder)
             directory = ledger.safe_path(folder, f"operations/{assignment['id']}")
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             path = directory / f"preflight-{uuid4().hex}.json"
