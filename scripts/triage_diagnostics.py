@@ -201,6 +201,13 @@ def read_record(path):
     return value
 
 
+def read_baseline(path, current):
+    try:
+        return difference(read_record(path), current, baseline=True)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {"status": "unknown", "rows": [], "limitations": [f"Cannot use supplied base: {error}"]}
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands_cli = cli.add_subparsers(dest="mode", required=True)
@@ -238,9 +245,11 @@ def main(argv=None):
                               "diagnostics": result["diagnostics"], "limitations": limitations(result, "current")}))
         else:
             prior, current = read_record(args.prior), read_record(args.current)
-            base = read_record(args.base) if args.base else None
             groups = strict_loads(read_bytes(args.groups)) if args.groups else {}
-            print(json.dumps(compare(prior, current, base, groups), indent=2))
+            result = compare(prior, current, None, groups)
+            if args.base:
+                result["supplied_base"] = read_baseline(args.base, current)
+            print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"triage-diagnostics: {error}. Use the retained command output or the manual triage path.", file=sys.stderr)

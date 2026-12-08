@@ -45,6 +45,19 @@ def test_retained_capture_counts_occurrences_without_inferring_a_cause(source, t
         "persistent": 1, "location_changes": 1, "disappeared": 1, "new": 0}
     assert sum(row["disappeared"] for row in result["comparison"]["rows"]) == 2
     assert sum(row["new"] for row in result["comparison"]["rows"]) == 1
+    base_file = tmp_path / "base.json"
+    compare_args = ["compare", str(before), str(after), "--groups", str(group_file), "--base", str(base_file)]
+    for contents in (None, "{", '{"schema": 1}'):
+        if contents is not None:
+            base_file.write_text(contents)
+        assert triage.main(compare_args) == 0
+        without_base = json.loads(capsys.readouterr().out)
+        baseline = without_base.pop("supplied_base")
+        assert baseline["status"] == "unknown" and not baseline["rows"]
+        assert baseline["limitations"][0].startswith("Cannot use supplied base:")
+        assert without_base == {key: value for key, value in result.items() if key != "supplied_base"}
+    assert triage.main(["compare", str(before), str(base_file)]) == 2
+    assert not capsys.readouterr().out
     mixed = triage.compare(initial, initial, None, {})
     assert mixed["comparison"]["status"] == "partial" and not mixed["no_observed_progress"]
     assert mixed["comparison"]["limitations"] == [
