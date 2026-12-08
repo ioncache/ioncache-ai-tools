@@ -76,6 +76,22 @@ def test_scaffold_preserves_checklist_and_fenced_examples():
         descriptions.scaffold(template, {}, {"Template example": "Fenced text is not a task"})
 
 
+@pytest.mark.parametrize("indent", ["", "    ", "\t"])
+def test_multiline_setext_heading_is_one_section_and_prevents_cross_section_edits(indent):
+    heading = f"Launch plan\n{indent}and rollback\n---\n"
+    result = descriptions.scaffold(heading, {"1": "Deploy carefully."}, {})
+    assert result["sections"] == [{"id": "1", "heading": "Launch plan and rollback"}]
+    assert result["body"] == heading + "\nDeploy carefully.\n\n"
+    initial = "## Overview\n\nExact sentence.\n"
+    live = "## Overview\n\n" + heading + "\nExact sentence.\n"
+    with pytest.raises(ValueError, match="region moved to a different section"):
+        descriptions.edit_body(initial, live, [{"before": "Exact sentence.", "after": "Replacement."}])
+    stable = heading + "\nExact sentence.\n"
+    assert descriptions.edit_body(stable, stable + "\n## Notes\n", [
+        {"before": "Exact sentence.", "after": "Replacement."},
+    ]) == heading + "\nReplacement.\n\n## Notes\n"
+
+
 def test_preview_and_apply_preserve_unrelated_edits_and_reconcile_lost_response(monkeypatch):
     initial = snapshot(revisions=(1,))
     changed_elsewhere = BODY + "\n## Reviewer notes\n\nHuman wording.\n"
