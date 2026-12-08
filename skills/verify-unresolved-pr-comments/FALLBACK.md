@@ -53,6 +53,9 @@ Omit `after` on the first page of each connection, then pass the connection's
 `endCursor` with `-f after=END_CURSOR` until `hasNextPage` is false. Require
 nonempty advancing cursors on nonfinal pages, unique node IDs matching each
 unchanged total, explicit Boolean thread states, and an unchanged PR identity.
+Check pagination before discarding pending inline comments. Require each inline
+comment's state to be `PENDING` or `SUBMITTED`, and assess only `SUBMITTED`
+comments. A thread containing only pending comments contributes no feedback.
 Reject GraphQL errors, partial data, and incomplete pages. Re-read the same
 feedback and PR identity before delivery; retain the original evidence and
 retry once if it changed, rather than combining snapshots.

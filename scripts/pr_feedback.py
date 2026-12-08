@@ -147,7 +147,13 @@ def thread_comments(thread, observed, variables):
 
     comments = pages(fetch, "unresolved thread comments")
     require(bool(comments), "Unresolved thread has no available comments")
-    return comments
+    return submitted_comments(comments)
+
+
+def submitted_comments(comments):
+    require(all(item.get("state") in ("PENDING", "SUBMITTED") for item in comments),
+            "Inline review comment state is unavailable")
+    return [item for item in comments if item["state"] == "SUBMITTED"]
 
 
 def check_text(item, label):
@@ -196,7 +202,7 @@ def inventory(evidence):
     items = {}
     for thread in evidence["threads"]:
         if not thread["isResolved"]:
-            for item in thread["comments"]:
+            for item in submitted_comments(thread["comments"]):
                 add_item(items, item, thread)
     for item in evidence["reviews"]:
         if item["state"] != "PENDING" and (item["body"].strip() or item["state"] == "CHANGES_REQUESTED"):

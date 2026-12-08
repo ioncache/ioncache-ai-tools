@@ -25,10 +25,10 @@ def thread(key, resolved=False, outdated=False):
             "originalStartLine": 7, "diffSide": "RIGHT", "startDiffSide": "RIGHT"}
 
 
-def inline(key, login, actor="User", reply=None):
+def inline(key, login, actor="User", reply=None, state="SUBMITTED"):
     return note(key, login, actor, path="src/a.py", line=None, startLine=None,
                 originalLine=9, originalStartLine=7, diffHunk="@@ -7,1 +7,1 @@\n-old\n+new",
-                state="SUBMITTED", commit=None, originalCommit={"oid": "c" * 40},
+                state=state, commit=None, originalCommit={"oid": "c" * 40},
                 replyTo={"id": reply} if reply else None)
 
 
@@ -67,7 +67,7 @@ class GitHub:
         cursor = variables.get("after")
         if "node(id:$id)" in query:
             key = variables["id"]
-            assert key == "unresolved"
+            assert key != "resolved" and key in self.data
             node = next(item for item in self.data["reviewThreads"] if item["id"] == key)
             response = {"node": {**node, "pullRequest": self.pr, "comments": self.page(key, cursor)}}
         else:
@@ -143,6 +143,7 @@ def test_command_path_matches_previous_table_for_same_assessments(github, tmp_pa
     ("repeated-cursor", "missing or repeated pagination cursor"),
     ("partial", "incomplete page coverage"),
     ("missing-state", "missing resolution"),
+    ("missing-comment-state", "Inline review comment state is unavailable"),
     ("api-error", "GitHub read failed"),
 ])
 def test_incomplete_collection_fails_and_clean_read_recovers(github, capsys, problem, detail):
@@ -156,6 +157,8 @@ def test_incomplete_collection_fails_and_clean_read_recovers(github, capsys, pro
             page["nodes"] = []
         elif problem == "missing-state" and name == "reviewThreads" and cursor:
             page["nodes"] = [{"id": "resolved"}]
+        elif problem == "missing-comment-state" and name == "unresolved" and cursor:
+            page["nodes"] = [{key: value for key, value in page["nodes"][0].items() if key != "state"}]
         elif problem == "api-error" and name == "unresolved" and cursor:
             raise review_comments.ApiError("GitHub read failed", 503)
 
@@ -188,6 +191,22 @@ def test_snapshot_drift_and_missing_ids_never_render(github):
     assert "Fix: 1" in feedback.render(fresh, decision(fresh))
     assert snapshot["pr"]["headRefOid"] == "a" * 40
     assert snapshot["threads"][0]["comments"][1]["body"] == "Check the changed value."
+
+
+def test_pending_inline_is_excluded_until_submitted(github):
+    github.data["unresolved"].append(inline("draft-reply", "person", reply="first", state="PENDING"))
+    github.data["reviewThreads"].append(thread("draft-only"))
+    github.data["draft-only"] = [inline("draft-root", "person", state="PENDING")]
+    snapshot = feedback.collect(URL)
+    assert [item["id"] for item in snapshot["threads"][0]["comments"]] == ["first", "reply"]
+    assert snapshot["threads"][2]["comments"] == []
+    assert "Fix: 1" in feedback.render(snapshot, decision(snapshot))
+
+    github.data["unresolved"][-1]["state"] = "SUBMITTED"
+    with pytest.raises(ValueError, match="feedback changed"):
+        feedback.render(snapshot, decision(snapshot))
+    fresh = feedback.collect(URL)
+    assert "draft-reply" in feedback.inventory(fresh) and "draft-root" not in feedback.inventory(fresh)
 
 
 def test_empty_feedback_and_opt_out(github, tmp_path, capsys):
