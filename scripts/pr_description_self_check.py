@@ -46,11 +46,19 @@ def test_template_discovery_requires_selection_and_ignores_untracked_templates(s
     assert selected["template"] == names[0] and selected["body"] == "# Changed scope\n"
 
 
-def test_thematic_break_after_list_does_not_create_a_template_section():
-    template = "## Details\n\n- [ ] Confirm deployment (optional)\n---\n\nOther section\n------------\n"
+@pytest.mark.parametrize("block", [
+    "- [ ] Confirm deployment (optional)",
+    " > Quoted deployment note (optional)",
+    "    python deploy.py (optional)",
+    " \tpython deploy.py (optional)",
+])
+def test_thematic_break_after_nonparagraph_does_not_create_a_template_section(block):
+    template = f"## Details\n\n{block}\n---\n\nOther section\n------------\n"
     result = descriptions.scaffold(template, {}, {})
     assert result["body"] == template
     assert result["sections"] == [{"id": "1", "heading": "Details"}, {"id": "2", "heading": "Other section"}]
+    filled = descriptions.scaffold(template, {"2": "Actual section text."}, {})
+    assert filled["body"] == template + "\nActual section text.\n\n"
 
 
 def test_scaffold_preserves_checklist_and_fenced_examples():
