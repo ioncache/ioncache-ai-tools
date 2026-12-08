@@ -73,6 +73,25 @@ def test_owned_attempt_creates_head_reflog_only_for_the_commit(owned, monkeypatc
     assert original(owned.root, "config", "--local", "core.logAllRefUpdates").strip() == b"false"
 
 
+def test_owned_attempt_preserves_always_reflog_mode_for_native_hooks(owned):
+    root = owned.root
+    ref = "refs/fixture/hook-observed"
+    commit.git(root, "config", "--local", "core.logAllRefUpdates", "always")
+    hooks = root / ".git" / "hooks"
+    hook = hooks / "commit-msg"
+    hook.write_text(f"#!/bin/sh\ngit update-ref {ref} HEAD\n")
+    hook.chmod(0o700)
+    commit.git(root, "config", "core.hooksPath", str(hooks))
+    assert not commit.git(root, "for-each-ref", "--format=%(refname)", ref)
+
+    result = execute(owned)
+    assert execute(owned) == result
+    assert commit.git(root, "rev-parse", ref).decode().strip() == owned.baseline["head"]
+    observed = commit.git(root, "reflog", "show", "--format=%H", ref).decode().splitlines()
+    assert observed == [owned.baseline["head"]]
+    assert commit.git(root, "config", "--local", "core.logAllRefUpdates").strip() == b"always"
+
+
 @pytest.mark.parametrize("add_trailer", [False, True])
 def test_lost_commit_response_reuses_one_observed_commit_and_matches_collection(owned, monkeypatch, add_trailer):
     original = commit.git
