@@ -59,6 +59,39 @@ def test_only_selected_native_human_quotes_are_imported(tmp_path, monkeypatch, h
     assert "no human instruction was imported" in handoff.source_quotes(selections, context)[0]
 
 
+@pytest.mark.parametrize("variant,verified", [
+    ("captured", True), ("different interaction", False), ("nonempty memory", False),
+    ("agent-authored", False), ("completed hook", True), ("broken ancestry", False),
+])
+def test_interactive_copilot_quote_requires_matching_memory_provenance(tmp_path, monkeypatch, variant, verified):
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path))
+    hook, memory, event = json.loads((FIXTURES / "copilot-question-events.json").read_text())["interactive_question"]
+    session = hook["data"]["input"]["sessionId"]
+    path = tmp_path / "session-state" / session / "events.jsonl"
+    path.parent.mkdir(parents=True)
+    events = [hook, memory, event]
+    if variant == "different interaction":
+        memory["data"]["interactionId"] = "unrelated"
+    elif variant == "nonempty memory":
+        memory["data"]["content"] = "unrelated"
+    elif variant == "agent-authored":
+        event["data"]["agentAuthored"] = True
+    elif variant in ("completed hook", "broken ancestry"):
+        hook["id"] = "start"
+        hook["data"]["hookInvocationId"] = "invocation"
+        events.insert(1, {"type": "hook.end", "id": "end", "parentId": "start", "data": {
+            "hookType": "userPromptTransformed", "hookInvocationId": "invocation", "success": True}})
+        memory.update(id="memory", parentId="end")
+        event["parentId"] = "memory" if variant == "completed hook" else "unrelated"
+    path.write_text("".join(json.dumps(item) + "\n" for item in events))
+    quote = event["data"]["content"]
+    rows = handoff.source_quotes(
+        [{"message": event["data"]["interactionId"], "quote": quote, "scope": "original work"}],
+        {"host": "copilot", "session": session, "path": str(path)})
+    assert ("Verified copilot human message" in rows[0]) == verified
+    assert (quote in rows[0]) == verified
+
+
 def test_diagnostic_without_final_snapshot_keeps_the_recorded_exit(source, tmp_path):
     current = handoff.workspace(source)
     receipt = tmp_path / "diagnostic.json"

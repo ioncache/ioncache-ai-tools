@@ -147,15 +147,36 @@ def completed_prompt_start(event, previous, earlier):
     return {}
 
 
-def copilot_message(event, previous, session, earlier=None):
-    data = event.get("data") or {}
-    previous = previous or {}
+def copilot_prompt_start(event, preceding):
+    if not preceding:
+        return {}
+    previous, *earlier = preceding
+    data = previous.get("data") or {}
+    interaction = (event.get("data") or {}).get("interactionId")
+    if (previous.get("type") == "user.message" and not previous.get("agentId") and not data.get("agentId")
+            and data.get("source") == "memory" and data.get("content") == ""
+            and isinstance(interaction, str) and interaction and interaction == data.get("interactionId")):
+        if not earlier:
+            return {}
+        memory_id = previous.get("id")
+        linked = earlier[0].get("type") == "hook.end" or "parentId" in event or "id" in previous
+        if linked and (not memory_id or event.get("parentId") != memory_id):
+            return {}
+        event = previous
+        previous, *earlier = earlier
     if previous.get("type") == "hook.end":
-        previous = completed_prompt_start(event, previous, earlier or {})
+        return completed_prompt_start(event, previous, earlier[0] if earlier else {})
+    return previous
+
+
+def copilot_message(event, preceding, session):
+    data = event.get("data") or {}
+    if event.get("type") != "user.message" or event.get("agentId") or data.get("agentId") or not user_message(data):
+        return None
+    previous = copilot_prompt_start(event, preceding)
     hook = previous.get("data") or {}
     target = hook.get("input") or {}
-    if (event.get("type") == "user.message" and not event.get("agentId") and not data.get("agentId")
-            and user_message(data) and previous.get("type") == "hook.start"
+    if (previous.get("type") == "hook.start"
             and not previous.get("agentId") and not hook.get("agentId")
             and hook.get("hookType") == "userPromptTransformed" and target.get("sessionId") == session
             and not any(target.get(key) for key in ("agentId", "parentAgentId", "agentType"))
@@ -181,16 +202,16 @@ def history_messages(spec):
     plan.require(path.is_absolute() and path.name == name and path.resolve().is_relative_to(storage.resolve()),
                  "Selected trace is outside the native session storage")
     lines, truncated = history_tail(path)
-    messages, previous, earlier = {}, None, None
+    messages, preceding = {}, []
     for line in lines:
         event = strict_loads(line)
         observed = (claude_message(event, session) if host == "claude"
-                    else copilot_message(event, previous, session, earlier))
+                    else copilot_message(event, preceding, session))
         if observed and isinstance(observed[0], str):
             key, text = observed
             plan.require(key not in messages, "Ambiguous native message identity")
             messages[key] = (text, event.get("timestamp"))
-        earlier, previous = previous, event
+        preceding = [event, *preceding[:2]]
     return messages, truncated
 
 
