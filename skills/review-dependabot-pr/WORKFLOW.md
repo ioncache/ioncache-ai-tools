@@ -18,6 +18,10 @@ Actions, Docker base images, and any other ecosystem present. Use the actual
 files and resolved dependency graphs, not just the PR title or direct manifest
 constraints. Inventory indirect changes even when their direct parent is pinned.
 
+For npm lockfiles, use [the maintained inventory and checkpoint helper](NPM.md)
+before assigning package research. Continue to inventory non-npm inputs and
+any explicit helper gaps through the existing workflow.
+
 For each changed resolution, record:
 
 - Package identity, ecosystem, source, old/new resolved versions, and manifest
