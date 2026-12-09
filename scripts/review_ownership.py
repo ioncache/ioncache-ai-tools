@@ -252,6 +252,7 @@ def guard(root, bases, args):
 
             target = ledger.ledger_path(root, args.ledger)
             saved, state = ledger.load(target)
+            saved, state = ledger.recover_handback(target, saved, state)
             require_current(saved, closing=closing)
             if bind:
                 remember_location(target, root)

@@ -76,6 +76,7 @@
     "review-run-log": true,
     "review-setup": true,
     "review-source-languages": true,
+    "review-handback-import": true,
     "review-input-reuse": true,
     "review-dispatch": true,
     "review-comparison": true,

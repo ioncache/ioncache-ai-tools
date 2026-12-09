@@ -47,8 +47,9 @@ the loop owns launches and collection in flat mode. By default it dispatches
 independent adjudication on each returned report, then a separate final merge.
 When the frozen phase enables report assembly, use review-code/ASSEMBLY.md:
 the final judge supplies decisions, and code constructs the handback and
-human findings. Map assembled assessments into the existing ledger fields;
-keep the receipt and original judgments private without adding event fields.
+human findings. Use the [handback importer](IMPORT.md) to record retained
+observations, pass evidence and explicit owner decisions together. Keep the
+receipt and original judgments private without adding event fields.
 Keep PACKETS.md's incremental evidence with the retained handback and pass it
 to the final structural check. Aggregate mode remains available through its
 independent opt-out. Every review task uses a fresh single-purpose worker, regardless
@@ -78,7 +79,9 @@ Assign reports in private scratch outside the reviewed tree and forward their
 paths for direct adjudicator reads. These reports are separate from the loop's
 ledger artifacts; only the outer loop translates their evidence into events.
 
-Record every candidate through `finding`, including low-confidence candidates
+When the importer is disabled or the original aggregate handback needs manual
+handling, use LEDGER.md's mapping. In either path, account for every candidate,
+including low-confidence candidates
 that require validation. Use an underlying-behavior key consistently within
 the run. Repeated keys append observations instead of creating new findings.
 Provide changed locations, severity, and concrete evidence, not only a verdict.
@@ -86,10 +89,11 @@ Keep every candidate even when non-reportable or below the human report's
 severity floor. Apply the shared actionability policy before selecting fixes;
 the severity display floor alone does not change fix policy or completion.
 
-After all required reviews finish, record `review_done` with each pass's
-worker, coverage evidence, and verification checks. If a worker fails or a
-required check cannot be performed, record `stop` with an incomplete outcome.
-Do not fabricate a successful pass or label an unavailable check unnecessary.
+Collect each pass's worker and coverage evidence alongside verification checks.
+The importer records `review_done` and supplied decisions together, or records
+`stop` if coverage or verification is incomplete. In the manual path, emit the
+same events directly; do not repeat events from a successful import. Do not
+fabricate a successful pass or label an unavailable check unnecessary.
 
 The separately assigned adjudicator supplies independent validation of
 specialist findings. Check the handback for evidence completeness, matching
@@ -101,8 +105,9 @@ originating from the adjudicator. Follow the shared
 for both agent and scripted owners, never an inline fallback.
 Mechanical checks cannot replace those assessments.
 
-Record a `decision` for every pending finding after `review_done`, following
-the [handback mapping](LEDGER.md#review-handback-mapping). A reachable failure,
+Supply a decision for every pending finding, following the
+[handback mapping](LEDGER.md#review-handback-mapping). In the manual path,
+record it after `review_done`. A reachable failure,
 caller contract, documented standard, or unmet usage-documentation requirement
 can validate an issue. Model agreement alone cannot. Distinguish truth from
 scope, actionability, and risk acceptance. Apply
@@ -177,9 +182,10 @@ Use `diff` with the cycle's `before` and `after` snapshots for focused review.
 Use the same review boundary with a `focused` request. Include each attempted
 correction, affected callers, regression risk, weakened checks, and unrelated
 changes. All outstanding inner-cycle findings remain relevant, not only the
-latest changed lines. Do not silently expand this into a full review. Record
-candidates and `fixes_reviewed`, then validate the new candidates in this same
-cycle using the same single-purpose assignments and separate adjudication.
+latest changed lines. Do not silently expand this into a full review. Use
+the [handback importer](IMPORT.md) with the saved correction plan and the
+separate validator's impact evidence, or use the existing manual event mapping.
+Validate new candidates in this same cycle with separate adjudication.
 
 For each applied fix, record `fixed` only with passing relevant verification
 and completed review-fixes, or record `fix_failed` when it is not resolved.

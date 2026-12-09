@@ -31,6 +31,34 @@ from review_loop_state import (
     EvidenceUnavailable, LedgerError, apply_event, check_reconcile_request, fields, replay, require, text,
 )
 
+HANDOFF_PENDING = "HANDOFF-PENDING.json"
+
+
+def recover_handback(path, saved, state):
+    stage = safe_path(path.parent, HANDOFF_PENDING)
+    if not stage.exists():
+        return saved, state
+    from report_json import strict_loads
+    from review_history import read
+    from review_records import private_file
+
+    root = Path(saved["root"])
+    witnessed = read(root, saved["run_id"])
+    current = digest(encode(saved))
+    if witnessed is None or witnessed["unavailable"] or witnessed["digest"] == current:
+        return saved, state
+    pending = strict_loads(private_file(stage))
+    content = encode(pending["ledger"])
+    if pending["before"] != current or digest(content) != witnessed["digest"]:
+        return saved, state
+    ensure_owner(pending["ledger"], root)
+    validate_snapshots(pending["ledger"], path.parent)
+    replay(pending["ledger"], check_snapshot_transition)
+    atomic_write(path, content)
+    stage.unlink()
+    sync_directory(path.parent)
+    return load(path)
+
 
 def encode(value):
     """Use canonical JSON bytes so snapshot IDs survive process restarts."""
@@ -681,6 +709,13 @@ def append(args, root, *, validated=None):
             safe_path(root, name)
     current = snapshot(root, path.parent)
     require(current == snapshot(root), "Worktree changed during snapshot")
+    record_event(ledger, state, event, current)
+    remember(path, ledger, state)
+    atomic_write(path, encode(ledger))
+    return {"ledger": str(path), **state}
+
+
+def record_event(ledger, state, event, current):
     key = digest(encode(current))
     ledger["snapshots"][key] = current
     event.update(snapshot=key, sequence=state["revision"] + 1,
@@ -689,9 +724,6 @@ def append(args, root, *, validated=None):
     check_reconcile_request(state, event)
     apply_event(state, event)
     ledger["events"].append(event)
-    remember(path, ledger, state)
-    atomic_write(path, encode(ledger))
-    return {"ledger": str(path), **state}
 
 
 def status(args, root):
