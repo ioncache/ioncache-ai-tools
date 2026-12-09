@@ -6,6 +6,9 @@ description: Writes and edits pull request titles and descriptions for human rev
 # Write PR Titles and Descriptions
 
 Explain the problem and why the change solves it. Write for human reviewers.
+Use the [description helper](HELPER.md) for template discovery, scaffolding,
+and preservation of existing PR text. It does not supply wording or authorize
+publication.
 
 ## Preparation and structure
 
