@@ -58,6 +58,12 @@ and reporting under the existing PR-publication authorization.
 
 ## Publish once per underlying problem
 
+When the generated job provides the pinned issue receipt operation, use
+[FOLLOW_UP_RECEIPTS.md](FOLLOW_UP_RECEIPTS.md) for duplicate evidence,
+classification and publication. Keep the semantic decisions below. Use the
+manual procedure for older or disabled helpers, never to repeat an uncertain
+creation.
+
 1. Reassess the current inventory, not every historical reviewer observation.
    Consolidate duplicate causes across categories and cycles. A credible
    uncertainty gets an explicitly titled investigation issue only when its

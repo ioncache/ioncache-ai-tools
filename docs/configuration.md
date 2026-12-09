@@ -438,6 +438,11 @@ pinned scope check, native commit and exact replay receipt. Disabling it leaves
 the existing manual role and its verification, ownership and permission
 requirements unchanged.
 
+`autonomous-development-follow-up-receipts` gives publisher roles pinned
+search, tracking-marker reconciliation and issue receipt operations.
+Disabling it leaves manual follow-up publication and reporting under the
+existing independent approval and setting.
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON

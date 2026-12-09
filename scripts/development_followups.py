@@ -7,6 +7,7 @@ import review_reporting as reporting
 
 
 FEATURE = "autonomous-development-follow-ups"
+RECEIPT_FEATURE = "autonomous-development-follow-up-receipts"
 
 
 def policy(manifest, settings):
@@ -106,6 +107,12 @@ def instructions(assignment, role, executor):
                    if control["enabled"] else
                    "Do not create follow-up issues: publication is unapproved or independently disabled. "
                    "Existing issue links may be reused after read-only verification. ")
+    if assignment.get("follow_up_receipts_enabled"):
+        publication = (
+            f"Use the pinned {executor}/scripts/development_issue_publication.py search/apply operations "
+            "as described in FOLLOW_UP_RECEIPTS.md. You still decide semantic equivalence and safe disclosure. "
+            "Pass exact results into data.follow_up_issues. Creation needs the existing approval and setting. "
+            "On uncertain effects, use the same marker intent and never issue a second create. ")
     display = ("Include Known issues not fixed here from progress.known_issues_pr_draft in the PR "
                "and from progress.known_issues_report in the private report. "
                if control["reporting_enabled"] else

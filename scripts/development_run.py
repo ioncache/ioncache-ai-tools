@@ -1083,6 +1083,10 @@ def request(state, settings):
             },
             "progress": progress_summary(state["prs"][assignment["pr"]], settings) if assignment["pr"] else None,
             "follow_ups": followups.policy(manifest, settings),
+            "follow_up_receipts_enabled": (
+                assignment["role"] in lifecycle.PUBLISHING_ROLES and not finishing.active(state, assignment)
+                and operations.enabled(settings, followups.RECEIPT_FEATURE)
+                and (Path(state["store"]) / "executor/scripts/development_issue_publication.py").is_file()),
             "audit": {"enabled": audit_enabled(state, settings),
                       "index_url": audit.wiki_index(state) if audit_enabled(state, settings) else None},
             "monitoring": {"enabled": monitoring.enabled(settings)},
