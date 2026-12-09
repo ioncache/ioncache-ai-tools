@@ -212,6 +212,7 @@ remain after synchronization finishes.
 | `block_raw_worktree_add` | Worktree creation outside the setup helper |
 | `context-handoff` | Claude-only task-focused native compaction; preserves native continuation without tool denials |
 | `context-handoff-evidence` | Renders selected handoff evidence; disabling it leaves manual handoff and native compaction unchanged |
+| `prompt-output-renderer` | Render one prompt Markdown envelope; use native Claude transcript delivery when supported and preserve the manual fallback |
 | `docs-cache` | Documentation cache, distillation, and diagnostics |
 | `documentation-first` | Documentation-first startup guidance |
 | `engineering-judgment` | Startup engineering policy and skill guidance |

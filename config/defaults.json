@@ -41,6 +41,7 @@
     "no_manual_lockfile_edit_bash": true,
     "plugin-settings-ui": true,
     "triage-error-diagnostics": true,
+    "prompt-output-renderer": true,
     "response-validation": false,
     "review-auto-model-selection": true,
     "review-code-complexity": true,

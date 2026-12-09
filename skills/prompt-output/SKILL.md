@@ -12,6 +12,9 @@ When the task is to produce a prompt, any phrasing of "write me a prompt,"
 file, the ENTIRE output MUST be a single code-fenced `markdown` block and
 nothing else.
 
+Use the shipped [renderer](RENDERER.md) for the envelope. Write only the prompt
+content; the renderer chooses a delimiter that cannot close inside it.
+
 **Correct:**
 
 ````markdown
