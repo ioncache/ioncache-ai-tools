@@ -132,9 +132,18 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   A guidance or marker-clear failure must not create one afterward.
   The guard uses only the caller's own marker or native root-message evidence,
   never a parent's state, so a root question cannot stop a running child.
-  It denies `is_mutating`
-  matches and `WORK_CONTROL_TOOLS` (launching, messaging, or stopping workers;
-  task/todo creation) so the questioned agent cannot delegate around it.
+  It denies `is_mutating` matches and `WORK_CONTROL_TOOLS` (launching,
+  messaging, or stopping workers; task/todo creation). With
+  `answer-questions-research`, fresh local Claude `Agent` calls instead receive
+  a read-only assignment bound to the session and native launch tool ID.
+  `question_research.py` checks the child's own first transcript message and
+  matching `toolUseId` in its native metadata, without a permission registry,
+  agent-name exemption, or `SubagentStart` dependency. It uses a bounded head
+  read so parent turns and compaction cannot change that assignment.
+  Research descendants receive a new launch binding; existing workers stay
+  independent. Forks, resumes, named/team launches and explicit isolation are
+  not research-launch alternatives. Copilot and Codex retain their launch denial
+  until their assignment bindings are verified.
   Marker and settings failures report unavailability without a denial.
   Do not restore the old root-marker fallback, request-ID or stale-parent
   denials, or task approvals.
@@ -414,10 +423,11 @@ construct the character with `chr(0x2014)` to pass this source check.
   exhaustive shell interpreter.
 - `guidance.py` uses the pure question classifier for the question contract
   and the root identity's question marker. A question suspends the questioned
-  root's own work for that turn, including an existing assignment, and nothing
-  else. Native identities are passed through rather than mapped into shared
-  permission storage; one agent's conversation must never create a tool fence
-  for another.
+  root's own work for that turn, including an existing assignment. Newly
+  delegated Claude question research is separately scoped by its original
+  assignment. Native identities are passed through rather than mapped into
+  shared permission storage; later parent questions must never change a
+  running worker's scope.
 - Cache diagnostics use user-facing `systemMessage` or Copilot progress
   output, never repeated `additionalContext` or mandatory final-answer prose.
   Keep progress parsing at the Copilot boundary; shared handlers emit one JSON

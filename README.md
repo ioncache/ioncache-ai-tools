@@ -191,7 +191,8 @@ The names below are settings, not commands to invoke.
 
 | Setting | Default | Guidance |
 | --- | --- | --- |
-| `hook:answer-questions` | Enabled | Keep verified user-question turns answer-only for that root agent; running children remain unrestricted.<br><br>[Documentation details](docs/guardrails.md#question-turns) |
+| `hook:answer-questions` | Enabled | Keep verified user-question turns answer-only; independently authorized workers continue.<br><br>[Documentation details](docs/guardrails.md#question-turns) |
+| `hook:answer-questions-research` | Enabled | Allow fresh Claude research subagents during questions, with recognized mutations blocked for that assignment.<br><br>[Documentation details](docs/guardrails.md#delegated-question-research) |
 | `hook:autonomous-development:explicit-only` | Enabled | Prevent automatic skill-tool activation of autonomous development; require direct user invocation.<br><br>[Documentation details](docs/configuration.md#settings-command) |
 | `hook:block_raw_worktree_add` | Enabled | Block raw worktree creation and direct the agent to the configured setup helper.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 | `hook:no-manual-lockfile-edit` | Enabled | Block direct lockfile edits through file tools; use the package manager instead.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |

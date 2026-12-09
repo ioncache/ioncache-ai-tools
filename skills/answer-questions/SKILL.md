@@ -64,15 +64,25 @@ unrequested design work.
 When a root prompt has verified user origin and is classified as a question,
 the plugin denies that agent's recognized state-changing tool calls during
 the question turn. Denied calls include file edits, recognized shell mutations such as
-commits and file writes, task or todo creation, and launching, messaging, or
-stopping workers. Read-only research stays available. After a denial, answer
+commits and file writes, task or todo creation, and launching implementation,
+messaging, or stopping workers. Read-only research stays available. After a denial, answer
 from what read-only research can establish and end the turn.
+
+With `answer-questions-research` enabled, fresh local Claude `Agent` calls can
+perform research for the question. The hook adds a read-only assignment bound
+to that launch. The child's reads, searches and fetches remain available;
+recognized mutations remain blocked, regardless of its agent name or later
+parent prompts. Further research delegation gets the same restriction with
+its own launch identity. Existing workers are not repurposed or restricted.
+Use a fresh local agent without resume, name, team, fork, or isolation options.
+Copilot and Codex retain their existing launch restrictions.
 
 The guard covers recognized operations, not every possible state change. It
 also does not check the reply text: the rules above about WHY, apologies, and
 recommendations remain instructions. Prompts that subagents receive from
-their parent are not treated as user questions, and their work is not
-blocked. Host-started turns, such as worker hand-backs and task
+their parent are not treated as user questions. An explicit read-only
+research assignment is a separate constraint on that work, not a new user
+question. Host-started turns, such as worker hand-backs and task
 notifications, end the question turn instead of starting one.
 
 A prompt that starts by explicitly invoking a skill, such as
@@ -96,9 +106,12 @@ Root identity and question-like text do not prove that the user wrote the
 prompt. Copilot verifies the current root prompt against its native
 `user.message` provenance at tool time. Parent-written, automated and
 autopilot messages do not create the restriction. Child calls never inherit
-the root's question state; worker replies and notifications do not create
-root questions. The next instruction or a completed root answer ends the
-restriction. Missing, ambiguous or unreadable evidence leaves tools available.
+the root's current question state; worker replies and notifications do not
+create root questions. The next instruction or a completed root answer ends
+the root's restriction, not a child's existing read-only assignment.
+After an implementation instruction, delegate implementation to a fresh
+worker rather than repurposing a research worker. Missing, ambiguous or
+unreadable evidence leaves tools available.
 Claude checks the current `prompt_id` against a root transcript message with
 `origin.kind: "human"`. Codex checks its current turn's explicit `user` trigger,
 absence of delegation, and original `user.text` input. Neither uses question
