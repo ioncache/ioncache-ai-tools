@@ -414,6 +414,13 @@ draft state must match. API failures preserve the prior state and remain
 recoverable by inspecting the existing PR and collecting again. Disabling this
 observation does not disable local snapshot, permission or ownership checks.
 
+`autonomous-development-owned-publication` gives new draft-first runs a pinned
+operation for publishing only the assigned branch and PR. It uses normal
+fast-forward pushes, scoped description edits, and recorded read-back before
+retry. Disabling it restores the existing worker procedure; it does not disable
+publication observation, native stack support, or owned-child refresh.
+See [publication operations](../skills/autonomous-development/PUBLICATION.md).
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON

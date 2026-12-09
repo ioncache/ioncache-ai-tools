@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+import development_lifecycle as lifecycle
 import development_manifest as plan
 import development_models as models
 import development_model_policy as worker_models
@@ -108,6 +109,8 @@ def report_contract(assignment, role):
 
 
 def stack_instructions(assignment, role):
+    if assignment.get("owned_publication_enabled") and role in ("draft", "publish", "ready"):
+        return ""
     if not assignment.get("pr_stack"):
         return ""
     if role == "prepare":
@@ -728,6 +731,16 @@ def review_completion_instructions(assignment):
 def lifecycle_instructions(assignment, role):
     if assignment.get("lifecycle", 1) == 1:
         return ""
+    if assignment.get("owned_publication_enabled") and role in lifecycle.PUBLISHING_ROLES:
+        executor = Path(assignment["store"]) / "executor"
+        command = ["python3", str(executor / "scripts/development_publication.py"), assignment["store"],
+                   "--assignment", assignment["id"], "--input", "<reviewed private request JSON>"]
+        return (
+            f"Follow {executor / 'skills/autonomous-development/PUBLICATION.md'}. "
+            "Use the pinned publication operation instead of composing external mutations. Run the argv "
+            "with separately quoted arguments: " + json.dumps(command) + ". Copy the observed data unchanged "
+            "into the report and retain the receipt path as evidence. On interruption, re-observe using the "
+            "same request; do not issue a replacement PR or repeat an uncertain mutation manually. ")
     if role == "implement":
         return verification_instructions(assignment)
     if role == "commit":
