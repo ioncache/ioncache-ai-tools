@@ -28,6 +28,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-scoped-comment-operations",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
                         "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
+                        "review-triage-ledger",
                         "review-source-batches", "review-canonical-output", "review-runner", "review-source-languages",
                         "review-live-progress", "review-coverage-recovery", "review-native-report-correction",
                         "review-claude-auto-permissions", "review-contaminated-category-recovery",

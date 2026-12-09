@@ -253,6 +253,7 @@ remain after synchronization finishes.
 | `review-publication-recovery` | Retry uncertain or transient publication once, checking the run marker before posting again and preserving disclosure approval, prior-thread matching and pinned source |
 | `review-known-issues` | Named unresolved-finding sections in review reports, development final reports and PR drafts; disabling display retains the inventory and does not disable separately authorized tickets |
 | `review-records` | Shared durable review reports and observed harness/model metadata; disabling it retains private scratch handoff and does not disable reviews, ledgers or posting |
+| `review-triage-ledger` | Durable discovery rounds and generated stopping decisions for new review-triage-loop runs; disabling it keeps the legacy Markdown protocol available and does not strand existing JSON runs |
 | `review-<category>` | Independent coverage for a shipped review category; all enabled by default |
 | `scope-exactly-what-asked` | Scope guidance, without stored permission or request-freshness checks |
 | `skill:<name>` | A shipped skill, such as `skill:review-code` |
