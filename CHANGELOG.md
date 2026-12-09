@@ -4,6 +4,36 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.7 (2026-12-09)
+
+### New
+
+* **deps:** pin npm review inventories and checkpoints ([#198](https://github.com/ioncache/ioncache-ai-tools/issues/198)) ([be290f7](https://github.com/ioncache/ioncache-ai-tools/commit/be290f791adae06ca85a2d7729a6718f6c749fee))
+* **deps:** run pinned paired checks and render review coverage ([#200](https://github.com/ioncache/ioncache-ai-tools/issues/200)) ([d01742b](https://github.com/ioncache/ioncache-ai-tools/commit/d01742bce9f0f61823153fcd94479a93a97fe185))
+* **deps:** verify npm artifacts and release evidence ([#199](https://github.com/ioncache/ioncache-ai-tools/issues/199)) ([420280c](https://github.com/ioncache/ioncache-ai-tools/commit/420280c30c3ab44c2f6e8d72fece07e5c19af4af))
+* **development:** collect mechanical preflight evidence ([#207](https://github.com/ioncache/ioncache-ai-tools/issues/207)) ([db72fb8](https://github.com/ioncache/ioncache-ai-tools/commit/db72fb804e9bfa78ede6323993a7c56f2e694cb6))
+* **development:** commit owned verified snapshots ([#208](https://github.com/ioncache/ioncache-ai-tools/issues/208)) ([62dc964](https://github.com/ioncache/ioncache-ai-tools/commit/62dc96426dcdaa6d33fb8d6b1ab4bb5db222c502))
+* **development:** publish owned pull requests through scoped operations ([#202](https://github.com/ioncache/ioncache-ai-tools/issues/202)) ([8768f5d](https://github.com/ioncache/ioncache-ai-tools/commit/8768f5d69bf83a55cfdadd78b184edac6255e581))
+* **development:** reconcile follow-up issue publication receipts ([#209](https://github.com/ioncache/ioncache-ai-tools/issues/209)) ([8e9c6e6](https://github.com/ioncache/ioncache-ai-tools/commit/8e9c6e62dde1f778ecb6c9ffea36efed48906313))
+* **handoff:** render provenance-bound context handoffs ([#205](https://github.com/ioncache/ioncache-ai-tools/issues/205)) ([4f93b33](https://github.com/ioncache/ioncache-ai-tools/commit/4f93b33b7757970f88946d060056c976babce258))
+* **prompt:** render the Markdown envelope deterministically ([#206](https://github.com/ioncache/ioncache-ai-tools/issues/206)) ([089d2dd](https://github.com/ioncache/ioncache-ai-tools/commit/089d2ddd8f05ed7a51487781f85f5c256b1c9ba8))
+* **pr:** preserve templates and scoped description edits ([#197](https://github.com/ioncache/ioncache-ai-tools/issues/197)) ([e90d34e](https://github.com/ioncache/ioncache-ai-tools/commit/e90d34edf4c671f7f37448a0c3edbc5fddbd106c))
+* **review:** add scoped PR comment operations ([#194](https://github.com/ioncache/ioncache-ai-tools/issues/194)) ([2e52e74](https://github.com/ioncache/ioncache-ai-tools/commit/2e52e74be63c854dacd3821a041250a46a98dda6))
+* **review:** collect and render PR feedback deterministically ([#192](https://github.com/ioncache/ioncache-ai-tools/issues/192)) ([f986b4a](https://github.com/ioncache/ioncache-ai-tools/commit/f986b4a564ae98de04d6ec414bd69917da53b02f))
+* **review:** derive source-language evidence during setup ([#193](https://github.com/ioncache/ioncache-ai-tools/issues/193)) ([8d12637](https://github.com/ioncache/ioncache-ai-tools/commit/8d1263724dee39ede2ecbaa1467faa2c8b1fc221))
+* **review:** import retained handbacks into the fix ledger ([#195](https://github.com/ioncache/ioncache-ai-tools/issues/195)) ([ba36393](https://github.com/ioncache/ioncache-ai-tools/commit/ba3639352b55ea78ae1c921ca85026035d3d3f61))
+* **review:** persist triage rounds and stopping decisions ([#196](https://github.com/ioncache/ioncache-ai-tools/issues/196)) ([658ed8d](https://github.com/ioncache/ioncache-ai-tools/commit/658ed8d2b6d61cc915dd76b0b6d32ac0e7e19fa2))
+* **triage:** capture and compare diagnostic evidence ([#204](https://github.com/ioncache/ioncache-ai-tools/issues/204)) ([4ea4adf](https://github.com/ioncache/ioncache-ai-tools/commit/4ea4adf5438f7eace75285ec83d997955a59ba32))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* **review:** make executable checks opt-in ([#167](https://github.com/ioncache/ioncache-ai-tools/issues/167)) ([7fa61b0](https://github.com/ioncache/ioncache-ai-tools/commit/7fa61b0714427bbf21fc683a8f193e7a8e8d3880))
+* **review:** resume PR reviews and publish without checkout ([#174](https://github.com/ioncache/ioncache-ai-tools/issues/174)) ([63d2981](https://github.com/ioncache/ioncache-ai-tools/commit/63d29812e79c09df1fd3d0ad2a84bfbb3aa921b1))
+
 ## 1.16.6 (2026-12-06)
 
 ### New
