@@ -211,6 +211,7 @@ remain after synchronization finishes.
 | `autonomous-development-native-stacks` | Guarded native GitHub REST stack registration by authorized PR publishers; disabled preserves the ordinary dependent-PR chain without removing existing membership |
 | `block_raw_worktree_add` | Worktree creation outside the setup helper |
 | `context-handoff` | Claude-only task-focused native compaction; preserves native continuation without tool denials |
+| `context-handoff-evidence` | Renders selected handoff evidence; disabling it leaves manual handoff and native compaction unchanged |
 | `docs-cache` | Documentation cache, distillation, and diagnostics |
 | `documentation-first` | Documentation-first startup guidance |
 | `engineering-judgment` | Startup engineering policy and skill guidance |

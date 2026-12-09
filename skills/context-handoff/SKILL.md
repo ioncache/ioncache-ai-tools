@@ -16,6 +16,11 @@ that separately. Claude's automatic handoff instructions run independently at
 native compaction boundaries; `/compact` requests that operation manually.
 Copilot and Codex have no automatic context replacement from this feature.
 
+Use [EVIDENCE.md](EVIDENCE.md) to collect the workspace facts and render this
+structure. Supply decisions, goals, and scope yourself; the helper does not
+infer consent or reconstruct past execution from prose. If unavailable or
+disabled, follow the manual contract below.
+
 Include these sections, with `None.` for empty ones:
 
 1. Goal and completion criteria.
