@@ -16,7 +16,9 @@ from review_setup_self_check import source
 def owned(source, tmp_path, monkeypatch, request):
     if getattr(request, "param", None) == "without reflog":
         target = tmp_path / "without-reflog"
-        commit.git(source, "clone", "--config", "core.logAllRefUpdates=false", "--", str(source), str(target))
+        commit.git(source, "clone", "--config", "core.logAllRefUpdates=false",
+                   "--config", "user.useConfigOnly=true", "--config", "user.name=Fixture",
+                   "--config", "user.email=fixture@example.invalid", "--", str(source), str(target))
         source = target
     (source / "app.txt").write_bytes(commit.git(source, "show", "HEAD:app.txt"))
     branch = commit.git(source, "branch", "--show-current").decode().strip()
