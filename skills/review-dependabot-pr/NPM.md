@@ -27,6 +27,10 @@ Changed manifests matched by literal workspace paths or `*`, `?`, and
 Unsupported workspace patterns are evidence gaps for manual analysis.
 Changes to dependency declarations in standalone manifests without a selected
 npm lockfile are also reported as gaps, even when other projects have lockfiles.
+If either comparison side lacks a selected npm lockfile, the inventory reports
+a gap instead of inferring package additions or removals. Changes to root
+dependency declarations with an unchanged selected lockfile also report a gap;
+the lockfile cannot establish the resolutions for the edited declarations.
 
 The returned `directory` is a private, external run (optional `--storage`
 overrides the default). Its `inventory.packages` contains stable IDs and

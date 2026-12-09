@@ -78,6 +78,31 @@ def test_unsupported_lock_version_does_not_imply_empty_supported_changes(source)
     assert any("Only npm lockfile versions 2 and 3" in gap for gap in data["gaps"])
 
 
+@pytest.mark.parametrize("missing_role", ["comparison_base", "head"])
+def test_missing_lock_does_not_invent_package_additions_or_removals(source, missing_role):
+    unlocked = commit(source, {"package.json": {"dependencies": {"parent": "1"}}})
+    locked = commit(source, {"package-lock.json": lock()})
+    pins = {"comparison_base": locked, "target_tip": locked, "head": locked}
+    pins[missing_role] = unlocked
+    data = npm.inventory(source, pins)
+    assert not data["packages"]
+    assert data["projects"][""][missing_role]["lock"] is None
+    assert any(f"[{missing_role}]" in gap and "missing npm lockfile" in gap for gap in data["gaps"])
+
+
+@pytest.mark.parametrize("field", ["dependencies", "devDependencies", "optionalDependencies",
+                                  "peerDependencies", "description"])
+def test_root_manifest_dependency_edits_with_the_same_lock_are_reported(source, field):
+    before, after = ("Old description", "New description") if field == "description" else ({"parent": "1"}, {"parent": "2"})
+    base = commit(source, {"package-lock.json": lock(), "package.json": {field: before}})
+    head = commit(source, {"package.json": {field: after}})
+    data = npm.inventory(source, {"comparison_base": base, "target_tip": base, "head": head})
+    unit, = data["packages"].values()
+    assert unit["change"] == "project-metadata"
+    assert data["gaps"] == ([] if field == "description" else [
+        "package.json: root dependency manifest changed without a change to the selected npm lockfile"])
+
+
 def test_workspace_manifest_change_without_lock_update_is_not_silent(source):
     name = "packages/workspace/package.json"
     base = commit(source, {"package-lock.json": lock(), name: {"dependencies": {"leaf": "0.2.0"}}})

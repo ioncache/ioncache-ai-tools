@@ -268,7 +268,8 @@ def workspace_manifests(entries, directory, packages, declaration, changed_manif
 def project_side(root, entries, directory, changed_manifests):
     selected = next((path_join(directory, name) for name in LOCKS if path_join(directory, name) in entries), None)
     if selected is None:
-        return {"lock": None, "packages": {}, "metadata": {}, "gaps": []}
+        return {"lock": None, "packages": {}, "metadata": {}, "unsupported": True,
+                "gaps": ["missing npm lockfile; exact resolutions are unavailable"]}
     result = {"lock": {"path": selected, "blob": entries[selected][2]}, "packages": {}, "metadata": {}, "gaps": []}
     try:
         lock = blob_json(root, entries, selected)
@@ -313,7 +314,7 @@ def changed_units(directory, before, after):
     return units
 
 
-def unlocked_manifest_gap(root, before, after, name):
+def manifest_dependency_gap(root, before, after, name, changed_message):
     def dependency_fields(entries):
         package = blob_json(root, entries, name) if name in entries else {}
         require(isinstance(package, dict), "Expected a package manifest object")
@@ -321,9 +322,9 @@ def unlocked_manifest_gap(root, before, after, name):
 
     try:
         if dependency_fields(before) != dependency_fields(after):
-            return f"{name}: dependency manifest changed without a selected npm lockfile"
+            return f"{name}: {changed_message}"
     except (ValueError, TypeError, OSError) as error:
-        return f"{name}: unlocked manifest could not be inspected: {error}"
+        return f"{name}: dependency manifest could not be inspected: {error}"
     return None
 
 
@@ -353,16 +354,22 @@ def inventory(root, pins):
             continue
         projects[directory] = project
         covered.update(workspace_changes)
-        covered.add(path_join(directory, "package.json"))
+        manifest = path_join(directory, "package.json")
+        covered.add(manifest)
         packages.update(changed_units(directory, prior, current))
-        if workspace_changes and prior["lock"] == current["lock"]:
+        if prior["lock"] is not None and prior["lock"] == current["lock"]:
             gaps.extend(f"{name}: workspace manifest changed without a change to the selected npm lockfile"
                         for name in sorted(workspace_changes))
+            if manifest in manifests and (gap := manifest_dependency_gap(
+                    root, before, after, manifest,
+                    "root dependency manifest changed without a change to the selected npm lockfile")):
+                gaps.append(gap)
     for directory, project in projects.items():
         for role, side in project.items():
             gaps.extend(f"{directory or '<root>'} [{role}]: {gap}" for gap in side["gaps"])
     for name in sorted(manifests - covered):
-        if gap := unlocked_manifest_gap(root, before, after, name):
+        if gap := manifest_dependency_gap(root, before, after, name,
+                                          "dependency manifest changed without a selected npm lockfile"):
             gaps.append(gap)
     return {"schema": 1, "root": str(root), "pins": pins, "projects": projects,
             "packages": packages, "gaps": gaps}
