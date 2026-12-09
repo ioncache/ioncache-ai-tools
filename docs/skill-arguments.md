@@ -79,12 +79,16 @@ Its full review contract is in
 
 ## verify-unresolved-pr-comments
 
-This skill defines no target argument or flags. It uses the active PR associated
-with the current branch; switch to the intended branch before invoking it.
+Pass a GitHub PR URL to target a specific PR, including one outside the current
+repository. The default is the active PR associated with the current branch.
 
 | Invocation | Default | What it does |
 | --- | --- | --- |
 | No arguments | Active PR for the current branch | Evaluate unresolved inline threads, review bodies, and PR conversation comments without editing, posting, resolving threads, or running tests. |
+| GitHub PR URL | None | Use the same read-only triage on the requested PR. |
+
+The default helper collects complete feedback, checks for drift and renders
+the triage table and counts. The assistant still assesses each claim.
 
 ## post-pr-review-comments
 
