@@ -292,6 +292,11 @@ The coordinator runs shared checks once per required snapshot/environment
 combination and saves results under the check identifiers used by packages.
 Workers must not run overlapping installs or checks in shared environments.
 
+For a supported npm inventory and an already authorized plan, use the
+[paired check helper](CHECKS.md). It never assumes authorization or isolated
+execution from a package checkpoint. For other environments, follow this
+manual procedure and preserve any required gaps.
+
 Use separate disposable comparison-base and head environments, with each
 snapshot's own lockfiles and the project's pinned tools where possible.
 If the target-branch tip differs from the comparison base, also run the
@@ -339,6 +344,9 @@ private run directory for resume, package-analysis counts by status,
 shared-check outcomes, covered environments,
 and overall completeness as a separate statement after the check table.
 A completed analysis record cannot substitute for required check results.
+When using the npm paired check helper, supply explicit package judgments and
+check attribution to its renderer instead of reconstructing counts and verdict
+precedence manually.
 
 ### Verdict line
 

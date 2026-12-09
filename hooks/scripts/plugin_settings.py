@@ -21,6 +21,7 @@ WORKFLOW_SETTINGS = frozenset({
     'context-handoff-evidence',
     'npm-review-artifacts',
     'npm-review-inventory',
+    'npm-review-paired-checks',
     'pr-description-preservation',
     'triage-error-diagnostics',
 })
