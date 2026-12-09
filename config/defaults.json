@@ -17,6 +17,7 @@
     "autonomous-development-native-stacks": true,
     "autonomous-development-owned-publication": true,
     "autonomous-development-progress": true,
+    "autonomous-development-preflight-evidence": true,
     "autonomous-development-publication-observation": true,
     "autonomous-development-quiet-monitoring": true,
     "autonomous-development-rebase-review": true,
