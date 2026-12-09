@@ -8,7 +8,9 @@ in the order they appear, group them by root cause first.
 
 ## Process
 
-1. **Collect all errors.** Run the failing command and capture every error.
+1. **Collect all errors.** For an authorized command in a Git checkout, use
+   [DIAGNOSTICS.md](DIAGNOSTICS.md) to retain and parse its output. Otherwise,
+   capture the output manually.
 2. **Group by root cause.** Many errors share a single cause (missing import,
    renamed function, changed signature, removed file). Identify the groups.
 3. **Prioritize by dependency.** Fix upstream causes first, a missing export
@@ -16,8 +18,9 @@ in the order they appear, group them by root cause first.
    individually.
 4. **Fix one group.** Apply the fix for one root cause across all affected
    files.
-5. **Re-run and repeat.** After each group fix, re-run the command to get a
-   fresh error list. Some errors will have resolved as side effects.
+5. **Re-run and repeat.** Capture the exact same command after each group fix.
+   Use the diagnostic comparison rather than recounting supported messages.
+   Inspect unknown output and keep the root-cause assessment your own.
 6. **Stop when clean.** Continue until the command passes.
 
 ## Rules

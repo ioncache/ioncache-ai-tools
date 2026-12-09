@@ -17,7 +17,10 @@ INSTRUCTION_SETTINGS = frozenset({
     'documentation-first', 'engineering-judgment', 'scope-exactly-what-asked',
     'writer-quality-guidance',
 })
-WORKFLOW_SETTINGS = frozenset({'pr-description-preservation'})
+WORKFLOW_SETTINGS = frozenset({
+    'pr-description-preservation',
+    'triage-error-diagnostics',
+})
 
 
 def setting_groups(names):

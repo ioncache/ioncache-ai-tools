@@ -421,6 +421,10 @@ retry. Disabling it restores the existing worker procedure; it does not disable
 publication observation, native stack support, or owned-child refresh.
 See [publication operations](../skills/autonomous-development/PUBLICATION.md).
 
+`triage-error-diagnostics` enables bounded capture and normalized diagnostic
+comparison for `triage-errors`. Disabling it leaves manual triage and read-only
+comparison of retained receipts available under the same scope and retry rules.
+
 `review-report-json-recovery` enables dependency-free syntax recovery in the
 standalone report decoder and development handoff:
 one enclosing Markdown fence, trailing commas outside strings, and one extra JSON
