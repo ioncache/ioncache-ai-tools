@@ -249,6 +249,7 @@ remain after synchronization finishes.
 | `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |
 | `review-post-comments` | Publishing review-code findings to the PR with `--post-comments`; when disabled the review still runs and reports that posting was off |
 | `review-pr-feedback` | Collect complete PR feedback and render assessments for `verify-unresolved-pr-comments`; disabling retains read-only GraphQL triage and never enables posting |
+| `review-scoped-comment-operations` | Preview, apply and verify explicitly authorized human-driven PR comment operations; disabling retains the skill's documented GitHub procedures without enabling submission |
 | `review-publication-recovery` | Retry uncertain or transient publication once, checking the run marker before posting again and preserving disclosure approval, prior-thread matching and pinned source |
 | `review-known-issues` | Named unresolved-finding sections in review reports, development final reports and PR drafts; disabling display retains the inventory and does not disable separately authorized tickets |
 | `review-records` | Shared durable review reports and observed harness/model metadata; disabling it retains private scratch handoff and does not disable reviews, ledgers or posting |

@@ -25,6 +25,7 @@ NON_CATEGORY_FEATURES = ("review-auto-model-selection", POSTING_FEATURE, "review
                         "review-pr-feedback",
                         "review-targeted-checks", "review-timing", "review-report-assembly",
                         "review-research-cache", "review-run-log", "review-worker-isolation",
+                        "review-scoped-comment-operations",
                         "review-work-progress", "review-partial-consolidation", "review-claim-sources",
                         "review-setup", "review-dispatch", "review-comparison", "review-assessment-decisions",
                         "review-source-batches", "review-canonical-output", "review-runner", "review-source-languages",

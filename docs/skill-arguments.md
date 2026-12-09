@@ -112,6 +112,8 @@ Adding comments to a review normally uses a pending review. Explicit requests
 for direct publication are honored, but the skill never submits the review.
 Writing and posting details:
 [../skills/post-pr-review-comments/SKILL.md](../skills/post-pr-review-comments/SKILL.md).
+For authorized writes, the helper previews the target and visibility, then
+verifies the result without submitting the review.
 
 ## write-pr-descriptions
 
