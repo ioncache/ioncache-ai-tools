@@ -19,6 +19,7 @@ INSTRUCTION_SETTINGS = frozenset({
 })
 WORKFLOW_SETTINGS = frozenset({
     'context-handoff-evidence',
+    'npm-review-artifacts',
     'npm-review-inventory',
     'pr-description-preservation',
     'triage-error-diagnostics',
