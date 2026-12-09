@@ -37,7 +37,12 @@ python3 "/absolute/plugin/scripts/review_handback_import.py" "$LEDGER" \
 
 Use the exact ledger revision and do not change the retained files after an
 attempt. The importer rechecks coverage and snapshot, archives the input
-bytes, and commits the batch without partially advancing events. If interrupted
+bytes, and commits the batch without partially advancing events. For a
+dispatcher-backed phase, keep the original scratch directory and lifecycle log.
+Completion requires its final verification, matching assembly and assignment
+checks, and unchanged source evidence. If verification is incomplete or
+unavailable, recover the existing evidence or import a non-success outcome
+without decisions. If interrupted
 or a response is lost, rerun with the same files and original revision. This
 can finish publishing the exact witnessed batch or return its existing receipt.
 Do not reconstruct events, create a replacement run or reset allowances.

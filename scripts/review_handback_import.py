@@ -15,6 +15,8 @@ import review_history
 import review_ledger as ledger
 import review_ownership
 import review_records
+import review_run
+import review_setup
 from review_loop_state import checks_pass, checks_valid, strings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks" / "scripts"))
@@ -215,6 +217,55 @@ def review_assembly_fields(assessment):
     checked_fields(assessment, complete=True, posting=None)
 
 
+def verification_artifact(verification, key):
+    ref = verification["files"][key]
+    content = review_records.private_file(Path(ref["path"]))
+    require(len(content) == ref["bytes"] and ledger.digest(content) == ref["sha256"],
+            "Retained evidence changed; recover the original final verification artifacts")
+    return strict_loads(content)
+
+
+def verify_final_dispatch(plan, handoff, adjudication, checked, index):
+    request = plan["request"]
+    scratch = ledger.external_directory(Path(request["scratch_directory"]), Path(request["root"]))
+    log = ledger.safe_path(scratch, "run.jsonl")
+    dispatched = ledger.safe_path(scratch, "dispatch").exists()
+    manifest_path = ledger.safe_path(scratch, "launches.json")
+    manifest = review_setup.read(manifest_path) if manifest_path.exists() else None
+    if not dispatched and not log.exists() and not (manifest and manifest["run_log"]):
+        return
+    require(log.exists(), "Final review run log is missing; recover the original log before importing completion")
+    run = review_run.load(log)
+    require(run["plan"] == plan, "Final review verification belongs to a different frozen plan")
+    verification = run["verification"]
+    if not dispatched and verification is None:
+        return
+    require(verification is not None, "Final review verification is missing; finish the existing dispatch")
+    require(verification["data"]["outcome"] == "complete"
+            and (run["closed"] is None or run["closed"]["outcome"] == "complete"),
+            "Final review verification is incomplete; recover the existing evidence before importing completion")
+    if dispatched:
+        final = verification_artifact(verification, "checks_file")
+        assembled = verification_artifact(verification, "assembly_file")
+        require(final["structurally_complete"] is True and final["assignments"] == checked,
+                "Imported coverage does not match the dispatcher's final assignment checks")
+        require(final["source"] == {"source_integrity": "unchanged", "snapshot": request["snapshot"]},
+                "Imported source does not match the dispatcher's final source checks")
+        require(assembled["request"] == request and assembled["adjudication"] == adjudication
+                and assembled["attempts"] == [*index.values()],
+                "Imported evidence does not match the dispatcher's final assembly")
+        raw = ledger.safe_path(scratch, "dispatch/handoff-" + assignments.digest(handoff) + ".json")
+        require(review_setup.read(raw) == handoff, "Imported evidence differs from the retained handoff")
+        require(manifest is not None and manifest["plan_identity"] == plan["identity"]
+                and manifest["run_log"] == str(log),
+                "Dispatch manifest does not match the frozen plan and run log")
+        setup = review_setup.load(manifest["setup_file"])
+        require(setup["records"]["scratch_directory"] == str(scratch) and
+                setup["scope"]["root"] == request["root"] and setup["scope"]["snapshot"] == request["snapshot"],
+                "Dispatch setup does not match the frozen source")
+        review_setup.verify_sources(setup)
+
+
 def build(path, saved, state, plan, handoff, adjudication, owner, identity):
     ledger.fields(owner, "actor observations decisions checks incomplete")
     actor = ledger.text(owner["actor"])
@@ -229,15 +280,23 @@ def build(path, saved, state, plan, handoff, adjudication, owner, identity):
         checks_valid(owner["checks"])
     require(full or owner["checks"] == [], "Focused review keeps checks on the existing fix_done event")
     incomplete = not checked["structurally_complete"] or full and not checks_pass(owner["checks"])
+    verification_error = None
+    if not incomplete:
+        try:
+            verify_final_dispatch(plan, handoff, adjudication, checked, index)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            if owner["incomplete"] is None:
+                raise
+            verification_error = str(error)
     impact_error = None
-    if not full and not incomplete:
+    if not full and not incomplete and not verification_error:
         try:
             require_impact(plan, handoff)
         except ValueError as error:
             if owner["incomplete"] is None:
                 raise
             impact_error = str(error)
-    if incomplete or impact_error:
+    if incomplete or verification_error or impact_error:
         require(not owner["decisions"], "Do not import final dispositions for incomplete coverage")
         ledger.fields(owner["incomplete"], "outcome reason")
         outcome = owner["incomplete"]["outcome"]
@@ -245,6 +304,7 @@ def build(path, saved, state, plan, handoff, adjudication, owner, identity):
         return [*rows, event("stop", actor, identity, outcome=outcome, reason={
             "phase_plan": plan, "owner_reason": ledger.text(owner["incomplete"]["reason"]),
             "checks": checked, "verification_checks": owner["checks"], "active": handoff["active"],
+            **({"verification_error": verification_error} if verification_error else {}),
             **({"impact_error": impact_error} if impact_error else {}),
             "attempts": handoff["attempts"], "other_workers": handoff["other_workers"]})]
     require(owner["incomplete"] is None, "Completed handback cannot carry an incomplete disposition")

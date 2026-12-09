@@ -11,6 +11,8 @@ import review_assignments
 import review_handback_import as importer
 import review_ledger as ledger
 import review_ownership
+import review_run
+import review_setup
 from review_dispatch_self_check import Fixture
 from review_setup_self_check import source
 
@@ -32,7 +34,7 @@ def start(root, plan):
     return path
 
 
-def collect(fixture, *, partial=False, candidates=False):
+def collect(fixture, *, partial=False, candidates=False, outcome="complete"):
     for index, key in enumerate(fixture.plan["required"]):
         assignment = f"{key}-initial"
         candidate = {"key": assignment + "-claim", "origin": "specialist"} if candidates else None
@@ -44,7 +46,7 @@ def collect(fixture, *, partial=False, candidates=False):
         return {key: Path(result[key]).read_bytes() for key in ("handoff", "adjudication")}
     result = fixture.finish_merge(result)
     final = next(row for row in result["actions"] if row["action"] == "finalize")
-    assert final["outcome"] == "complete"
+    assert final["outcome"] == outcome
     return {"handoff": Path(result["handoff"]).read_bytes(),
             "adjudication": Path(final["adjudication"]).read_bytes()}
 
@@ -54,6 +56,57 @@ def owner(*, partial=False, focused=False):
             "checks": [] if focused else [
                 {"name": "source-only", "result": "not_applicable", "evidence": "Fixture does not approve execution"}],
             "incomplete": {"outcome": "blocked", "reason": "Evidence needs recovery"} if partial else None}
+
+
+def test_native_import_respects_dispatcher_final_source_verdict(source, monkeypatch):
+    fixture = Fixture(source)
+    path = start(source, fixture.plan)
+    with monkeypatch.context() as changed:
+        def unavailable(_setup):
+            raise ValueError("Retained baseline source changed")
+
+        changed.setattr(review_setup, "verify_sources", unavailable)
+        collected = collect(fixture, outcome="incomplete")
+    baseline = path.read_bytes()
+    with pytest.raises(ValueError, match="Final review verification is incomplete"):
+        importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner()))
+    assert path.read_bytes() == baseline
+    stopped = importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner(partial=True)))
+    assert stopped["outcome"] == "blocked"
+    assert json.loads(path.read_bytes())["events"][-1]["type"] == "stop"
+
+
+def test_native_import_requires_original_verification_and_still_checks_source(source, monkeypatch):
+    fixture = Fixture(source)
+    path = start(source, fixture.plan)
+    collected = collect(fixture)
+    log = Path(fixture.manifest["run_log"])
+    verified = review_run.load(log)["verification"]
+    checks = Path(verified["data"]["checks_file"])
+    original = checks.read_bytes()
+    baseline = path.read_bytes()
+    moved = log.with_suffix(".moved")
+    log.rename(moved)
+    with pytest.raises(ValueError, match="Final review run log is missing"):
+        importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner()))
+    moved.rename(log)
+    assert path.read_bytes() == baseline
+    checks.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match="Retained evidence changed"):
+        importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner()))
+    assert path.read_bytes() == baseline
+    checks.write_bytes(original)
+    with monkeypatch.context() as changed:
+        def unavailable(_setup):
+            raise ValueError("Retained baseline source changed after final verification")
+
+        changed.setattr(review_setup, "verify_sources", unavailable)
+        with pytest.raises(ValueError, match="Retained baseline source changed after final verification"):
+            importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner()))
+    assert path.read_bytes() == baseline
+    result = importer.import_handback(source, *args_for(path, 1, fixture.plan, collected, owner()))
+    assert json.loads(path.read_bytes())["events"][-1]["type"] == "review_done"
+    assert result["revision"] == 2
 
 
 def args_for(path, revision, plan, collected, judgment):
@@ -164,8 +217,13 @@ def test_unreadable_stage_is_rejected_before_advancing_history(source, monkeypat
     path = start(source, fixture.plan)
     args = args_for(path, 1, fixture.plan, collect(fixture), owner())
     original = path.read_bytes()
+    bounded_encode = importer.review_records.bounded_encode
     with monkeypatch.context() as patch:
-        patch.setattr(importer.review_records, "MAX_BYTES", 1)
+        def bound_stage(value, *, message):
+            patch.setattr(importer.review_records, "MAX_BYTES", 1)
+            return bounded_encode(value, message=message)
+
+        patch.setattr(importer.review_records, "bounded_encode", bound_stage)
         with pytest.raises(ValueError, match="Staged handback exceeds the recovery size limit"):
             importer.import_handback(source, *args)
     assert path.read_bytes() == original
@@ -219,6 +277,7 @@ def test_focused_import_requires_exact_correction_and_independent_impact(source)
     delta = ledger.diff(SimpleNamespace(ledger=str(path), from_snapshot=before, to_snapshot=after), None)
     request = copy.deepcopy(fixture.plan["request"])
     request["review_options"]["configuration"]["incremental_adjudication_enabled"] = False
+    request["scratch_directory"] = str(fixture.private / "focused")
     request.update(kind="focused", snapshot=after, correction={
         "before": before, "after": after, "delta": delta, "impact": {
             "status": "complete", "files": ["app.txt"], "evidence": ["Offline caller trace"]}})
