@@ -229,6 +229,7 @@ remain after synchronization finishes.
 | `review-timing` | Collect review timing evidence and render runtime statistics; disabling it leaves an explicit unavailable total without affecting the review |
 | `review-run-log` | Keep code-owned private lifecycle records and finalized timing evidence; disabling optional logging does not permit rediscovery or premature timing |
 | `review-setup` | Compose standalone source inventory, private storage, packet preparation and reservations in code; disabling it retains the direct helper protocols without adding a setup agent |
+| `review-source-languages` | Derive supported source-language facts during standalone review setup; disabling retains source-backed caller decisions and the same category policy |
 | `review-pr-source` | Prepare pinned PR objects and tracked source in private storage without checkout, branch switches or caller-worktree changes |
 | `review-input-reuse` | Reuse immutable inputs for matching ordinary review invocations when durable records are enabled; disabling prepares separate input definitions without changing review coverage or execution routing |
 | `review-dispatch` | Compose native-event collection, report checks, independent-assessment packets, binding and assembly in code; disabling it retains direct handoffs and never changes native dispatch authority |

@@ -34,11 +34,14 @@ def source(tmp_path, repository_seeds, monkeypatch):
     return root
 
 
-def decisions_for(result):
+def decisions_for(result, *, plain_text=True):
     decisions = setup.read(result["decisions_file"])
     decisions["objective"] = "Review the requested fixture changes"
     for group in decisions["language_groups"]:
         group.update(languages=[], evidence="Read the fixture's plain-text source")
+    if plain_text and "app.txt" in result["scope"].get("language_detection", {}).get("unknown", {}):
+        decisions["language_groups"].append(
+            {"files": ["app.txt"], "languages": [], "evidence": "Read the fixture's plain-text source"})
     decisions["readiness"] = {
         "mode": "flat", "delegation": "Offline fake native-tool declaration, not a live-host claim",
         "collection": "Offline terminal notice fixture", "cancellation": "Offline native stop fixture",
@@ -136,12 +139,121 @@ def test_interrupted_reservations_recover_same_plan(source, monkeypatch):
 def test_invalid_decisions_recover_without_allocating_a_plan(source):
     result = started(source)
     decisions = decisions_for(result)
-    decisions["language_groups"][0]["languages"] = None
+    decisions["language_groups"] = [{"files": ["app.txt"], "languages": None, "evidence": "Read fixture"}]
     with pytest.raises(ValueError, match="needs a list"):
         setup.finish(result["setup_file"], decisions)
     assert setup.inspect(result["setup_file"])["plan"] is None
     decisions["language_groups"][0]["languages"] = []
     assert setup.finish(result["setup_file"], decisions)["delivery"] == "prepared"
+
+
+def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
+    bodies = {
+        "src/app.js": "export function app() { return 1 }\n",
+        "src/app.jsx": "const app = <Widget />;\n",
+        "src/app.ts": "export interface Widget { value: string }\n",
+        "src/app.tsx": "const app: Widget = <Panel />;\n",
+        "src/type-binding.js": 'import type from "./values";\n',
+        "src/type-only.js": 'import type { Widget } from "./types";\n',
+        "src/types.ts": 'export type { Widget } from "./types";\n',
+        "src/app.py": "def app():\n    return 1\n",
+        "src/view.html": "<script type=module>export const app = 1;</script>",
+        "src/view.vue": "<script setup lang=ts>let app: number = 1</script>",
+        "src/view.svelte": "<script lang=coffee>app = -> 1</script>",
+        "src/mixed.html": "<script>const x = 1;</script><script lang=coffee>x = -> 1</script>",
+        "src/styled.html": "<script>const x = 1;</script><style>p { color: red }</style>",
+        "src/styled.vue": '<template><p style="color: red">Text</p></template><script>const x = 1;</script>',
+        "src/style-dialect.svelte": "<script>const x = 1;</script><style lang=scss>p { color: red }</style>",
+        "src/style-example.html": "<!-- <style>example</style> --><script>const x = 1;</script>",
+        "src/misleading.js": "export interface Widget { value: string }\n",
+        "src/script": "#!/usr/bin/env python3\nimport sys\n",
+        "src/ambiguous": "run()\n",
+        "src/attributed.js": "const app = 1;\n",
+        ".gitattributes": "src/attributed.js linguist-language=TypeScript\n",
+    }
+    (source / "src").mkdir()
+    for name, body in bodies.items():
+        (source / name).write_text(body)
+    expected = {
+        "src/app.js": ["javascript"], "src/app.jsx": ["javascript"], "src/app.ts": ["typescript"],
+        "src/app.tsx": ["typescript"], "src/app.py": ["python"], "src/view.html": ["html", "javascript"],
+        "src/view.vue": ["typescript", "vue"], "src/script": ["python"],
+        "src/type-binding.js": ["javascript"], "src/types.ts": ["typescript"],
+        "src/style-example.html": ["html", "javascript"],
+    }
+    automatic = started(source)
+    proposed = decisions_for(automatic, plain_text=False)
+    assert proposed["language_groups"] == []
+    detection = automatic["scope"]["language_detection"]
+    assert {name: record["languages"] for name, record in detection["records"].items()} == expected
+    assert "conflicts" in detection["unknown"]["src/attributed.js"]
+    assert "conflicts" in detection["unknown"]["src/type-only.js"]
+    for name in ("src/styled.html", "src/styled.vue", "src/style-dialect.svelte"):
+        assert "style" in detection["unknown"][name]
+    assert set(detection["unknown"]) == set(automatic["scope"]["files"]) - expected.keys()
+    plan = setup.read(setup.finish(automatic["setup_file"], proposed)["plan"])
+    assert set(plan["required"]) == {"correctness", "security", "jsdoc"}
+    assert plan["packets"]["jsdoc"]["technical_applicability"]["matching_files"] == [
+        "src/app.js", "src/app.jsx", "src/style-example.html", "src/type-binding.js", "src/view.html"]
+
+    manual = started(source)
+    judgment = decisions_for(manual, plain_text=False)
+    judgment["language_groups"] = [
+        {"files": [name], "languages": languages, "evidence": "Independently read the fixture source"}
+        for name, languages in expected.items()
+    ]
+    other = setup.read(setup.finish(manual["setup_file"], judgment)["plan"])
+    assert other["technical_applicability"] == plan["technical_applicability"]
+
+
+def test_deleted_evidence_unknown_recovery_and_source_configuration_drift(source):
+    (source / "removed.jsx").write_text("const app = <Panel />;\n")
+    (source / ".gitattributes").write_text("*.jsx linguist-language=JavaScript\n")
+    review_ledger.git(source, ["add", "removed.jsx", ".gitattributes"])
+    review_ledger.git(source, ["commit", "-qm", "Pin comparison language evidence"])
+    (source / "removed.jsx").unlink()
+    (source / ".gitattributes").write_text("*.jsx linguist-language=TypeScript\n")
+    result = started(source, files=["removed.jsx"])
+    detected = result["scope"]["language_detection"]["records"]["removed.jsx"]
+    assert "linguist-language=javascript" in detected["evidence"] and "comparison blob" in detected["evidence"]
+    manifest = setup.finish(result["setup_file"], decisions_for(result))
+    plan = setup.read(manifest["plan"])
+    frozen = plan["request"]["language_inventory"]
+    assert list(frozen.values()) == [detected]
+    assert plan["technical_applicability"]["jsdoc"]["matching_files"] == list(frozen)
+    (source / ".gitattributes").write_text("*.jsx linguist-language=Vue\n")
+    with pytest.raises(ValueError, match="Source snapshot changed"):
+        setup.finish(result["setup_file"], decisions_for(result))
+    assert setup.read(manifest["plan"])["request"]["language_inventory"] == frozen
+
+    unknown = started(source, files=["app.txt"])
+    first = setup.finish(unknown["setup_file"], decisions_for(unknown, plain_text=False))
+    assert first["deferred_categories"] == ["jsdoc"]
+    assert {item["category"] for item in first["launches"]} == {"correctness", "security"}
+    correction = started(source, files=["app.txt"])
+    judgment = decisions_for(correction)
+    judgment["language_groups"] = [{"files": ["app.txt"], "languages": [], "evidence": "Read plain-text fixture"}]
+    corrected = setup.read(setup.finish(correction["setup_file"], judgment)["plan"])
+    assert corrected["technical_applicability"]["jsdoc"]["status"] == "not_applicable"
+
+
+def test_detection_empty_scope_and_opt_out(source, monkeypatch):
+    empty = started(source, files=[".gitignore"])
+    assert empty["scope"]["language_detection"] == {"records": {}, "unknown": {}}
+    assert not setup.read(empty["decisions_file"])["language_groups"]
+    settings = review_options.plugin_config
+    root = source.parent / "settings"
+    monkeypatch.setenv("COPILOT_HOME", str(root))
+    config, _ = settings.paths(str(source))["copilot"]
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('{"features": {"review-source-languages": false}}')
+    (source / "app.js").write_text("const app = 1;\n")
+    fallback = started(source, files=["app.js"])
+    assert "language_detection" not in fallback["scope"]
+    decisions = decisions_for(fallback)
+    decisions["language_groups"][0].update(languages=["javascript"], evidence="Read the app declaration")
+    plan = setup.read(setup.finish(fallback["setup_file"], decisions)["plan"])
+    assert plan["technical_applicability"]["jsdoc"]["status"] == "applicable"
 
 
 def test_snapshot_drift_does_not_replace_prepared_work(source):

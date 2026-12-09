@@ -97,12 +97,31 @@ Edit the generated `decisions.json`, not a request, plan, roster or script:
 | --- | --- |
 | `objective` | The actual review objective. |
 | `constraints` | User limits and verified execution boundaries. Include relevant governing-reference roles and limitations; no invented token/time limits. |
-| `language_groups` | Source-backed `{files, languages, evidence}` groups. Initial suffix grouping is a convenience, not classification. Use lowercase names including `javascript` or `typescript`; include embedded languages. Empty languages means verified non-source. Omit genuinely unclassified files rather than guessing; affected language-specific coverage remains unresolved. |
+| `language_groups` | Leave empty when automatic evidence is sufficient. Add source-backed `{files, languages, evidence}` groups only for inspected unknown files or to correct a captured record. Use lowercase names including `javascript` or `typescript`; include embedded languages. Empty languages means verified non-source. |
 | `project_sources` | Governing same-purpose requirements: `{category, path, applicability, exceptions}`. `path` is an absolute authoritative file; code copies content and computes identity. Use optional `ranges: [{start, end}]` for scoped line excerpts when a document contains multiple purposes. The caller must read essential sources and scope applicability. Leave empty when none exists, not when one is unread. |
 | `project_categories` | Additional purposes: `{id, title, path, applicability, exceptions}` and optional `language` or `ranges`. IDs use `project:<slug>`; do not duplicate a shipped purpose. |
 | `exclusions` | Only original user-authorized exclusions in PACKETS.md's schema; empty by default. |
 | `readiness` | Fill only `requirements` with governing-reference availability. Entry code supplies execution fields; they are not caller-selected routing or permission verdicts. |
 | `selection` | Actual `mode` (`auto`, `configured`, `explicit`, `mixed`), `evidence`, pre-launch `disclosure`, and `roles` mapping `lead`, `reviewer`, `validator` to `{model, effort}`. Null means configured default, not an observed model. |
+
+`scope.language_detection` contains the sealed automatic records and
+unclassified paths. Detection recognizes bounded UTF-8 source with ordinary
+JS/JSX and TS/TSX syntax in their filename modes, Python syntax, parsed JSON,
+and recognized interpreter declarations. It also recognizes complete script
+blocks with supported JavaScript, TypeScript or JSON modes in HTML, Vue and
+Svelte; files with `<style>` blocks or inline `style` source require manual
+language evidence. It does not parse arbitrary template dialects. A supported root
+`.gitattributes` `linguist-language` declaration (literal path or `*.extension`)
+can corroborate or contradict evidence, not establish a language by itself.
+Deleted files use the pinned base for both source bytes and that configuration.
+Unsupported, malformed or conflicting inputs remain unclassified rather
+than being guessed; this can defer a language-specific category, not general
+coverage. Disabling `review-source-languages` restores the manual groups.
+
+Before freezing, supply at most one correction per inspected file via
+`language_groups`, citing the source or governing mode that supports it.
+After freezing, use the existing corrected-phase protocol in PACKETS.md;
+do not overwrite retained evidence or rerun completed categories.
 
 Do not put speculative runner limitations or direct-dispatch instructions into
 constraints or selection disclosure. The entry checks the executable, version and
