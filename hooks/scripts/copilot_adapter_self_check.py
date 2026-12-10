@@ -897,6 +897,36 @@ class CopilotAdapterTests(unittest.TestCase):
             self.assertIn('${COPILOT_PLUGIN_ROOT}/hooks/scripts/copilot_adapter.py', entries[0]['bash'])
             self.assertTrue(entries[0]['bash'].endswith(event))
 
+    @pytest.mark.process(helpers=False)
+    def test_native_skill_discovery_and_invocation(self):
+        bundle = os.environ.get('IONCACHE_COPILOT_BUNDLE')
+        if not bundle:
+            self.skipTest('Set IONCACHE_COPILOT_BUNDLE to an installed Copilot 1.0.125-1 bundle')
+        result = subprocess.run(
+            ['node', str(ROOT / 'scripts/copilot_skill_self_check.js'), bundle],
+            cwd=self.project, env=self.env, text=True, capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_review_alias_respects_canonical_and_independent_opt_outs(self):
+        path = plugin_config.paths(self.project)['copilot'][1]
+        for disabled in ('review-code', 'review'):
+            with self.subTest(disabled=disabled):
+                features = {'skill:review': True, 'skill:' + disabled: False}
+                self.write_config(path, {'features': features})
+                self.assertEqual(self.tool('skill', {'skill': 'ioncache-ai-tools:review'})[
+                    'permissionDecision'], 'deny')
+                self.assertEqual(self.tool('bash', {'command': 'git status --short'}), {})
+                self.assertEqual(self.tool('bash', {'command': 'pkill fixture'})['permissionDecision'], 'deny')
+                if disabled == 'review':
+                    self.assertEqual(self.tool('skill', {'skill': 'ioncache-ai-tools:review-code'}), {})
+                else:
+                    self.assertIn('Disabled plugin skills: review, review-code',
+                                  str(self.prompt('Use the available review entry')))
+                    self.assertTrue(json.loads(path.read_text())['features']['skill:review'])
+                self.write_config(path, {'features': {'skill:' + disabled: True}})
+                self.assertEqual(self.tool('skill', {'skill': 'ioncache-ai-tools:review'}), {})
+
     def test_prompt_preserves_transformation_and_supplies_stateless_guidance(self):
         output = self.prompt('Implement the feature')
         text = output['modifiedTransformedPrompt']
