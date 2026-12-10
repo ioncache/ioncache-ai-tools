@@ -137,6 +137,12 @@ The bundle must contain `index.js` and `copilot-sdk/index.js`. The check isolate
 HOME and host state, mounts the source plugin, and exercises native discovery
 and slash-command expansion with and without a project `review-code`. It checks
 the alternate entry's native opt-out and preserves the project skill's bytes.
+The Copilot manifest adds `.github/plugin/skills/` to the shared `skills/`
+directory; Claude and Codex discover only the shared directory. Keep both
+directories in the opt-out and review-role inventories. The configuration
+self-check covers these manifest paths and Claude's native plugin inventory.
+The Copilot `skills` path-array format is documented at
+https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference#component-path-fields.
 It never sends the expanded prompt to a model or launches a review. Without the
 explicit bundle path, pytest skips this host-specific check; adapter tests alone
 do not establish native discovery or model interpretation of the forwarding

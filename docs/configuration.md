@@ -283,7 +283,7 @@ When a skill is disabled, continue with other available tools. The worktree
 guard supplies its setup helper's path, so recovery does not depend on loading
 the `create-worktree` skill.
 
-`skill:review` controls the explicit alternate code-review entry.
+`skill:review` controls the Copilot-only explicit alternate code-review entry.
 Disabling `skill:review-code` also disables that entry without changing its
 stored preference. Disabling only `skill:review` leaves `review-code` enabled.
 Native host skill-disable settings address the two names independently.

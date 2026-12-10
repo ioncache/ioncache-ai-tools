@@ -154,8 +154,10 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   A Claude `WebFetch` hit needs a fact distilled for the same question. Every
   hit names the live marker (`[live]` prompt prefix, or a `#live` URL fragment
   for tools without a prompt); marked calls never read the cache or emit allow.
-- `skills/*/SKILL.md` contains both workflow and behavior instructions with
-  activation descriptions. Do not rely on legacy `commands/` migration:
+- `skills/*/SKILL.md` contains shared workflow and behavior instructions with
+  activation descriptions. Copilot-only skills live in `.github/plugin/skills/`,
+  loaded alongside shared skills by its manifest; keep both in the role catalog
+  and skill opt-out inventory. Do not rely on legacy `commands/` migration:
   Codex may ignore templates or large commands. Their examples describe behavior
   for consuming projects, not necessarily this plugin's implementation stack.
   `skills/review-code/` shares `CRITERIA.md`, `CONTRACTS.md`, and

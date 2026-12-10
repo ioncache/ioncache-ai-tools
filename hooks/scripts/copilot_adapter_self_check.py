@@ -884,7 +884,8 @@ class CopilotAdapterTests(unittest.TestCase):
             self.assertEqual(manifest['name'], other['name'])
             self.assertEqual(manifest['version'], other['version'])
         self.assertNotIn('commands', manifest)
-        self.assertEqual((ROOT / manifest['skills']).resolve(), ROOT / 'skills')
+        self.assertEqual([(ROOT / path).resolve() for path in manifest['skills']],
+                         [ROOT / 'skills', ROOT / '.github/plugin/skills'])
         hooks = json.loads((ROOT / manifest['hooks']).read_text())
         self.assertEqual(hooks['version'], 1)
         self.assertEqual(set(hooks['hooks']), {

@@ -75,7 +75,7 @@ jobs:
 
       - name: Check skill frontmatter
         run: |
-          for f in skills/*/SKILL.md; do
+          for f in skills/*/SKILL.md .github/plugin/skills/*/SKILL.md; do
             head -1 "$f" | grep -q '^---$' || { echo "missing frontmatter: $f"; exit 1; }
             grep -q '^name:' "$f" || { echo "missing name: $f"; exit 1; }
             grep -q '^description:' "$f" || { echo "missing description: $f"; exit 1; }

@@ -95,13 +95,14 @@ assistant's interactive input, **not your shell**:
 | Codex CLI | `$ioncache-ai-tools:review-code` | `/skills`, or type `$` to select a skill |
 
 All skill and settings invocations elsewhere in this README use the `/`
-form. In Codex, replace only that leading `/` with `$`, keeping the
+form. For skills available in Codex, replace only that leading `/` with `$`, keeping the
 `ioncache-ai-tools:` prefix and arguments unchanged.
 
 Append a target or task when needed, for example
 `/ioncache-ai-tools:review-code branch`. If Copilot hides this entry because
 the project has its own `review-code` skill, use `/ioncache-ai-tools:review`
-with the same arguments. The repository's `/review-code` stays unchanged.
+with the same arguments. This alternate entry is Copilot-only; Claude and Codex
+keep `review-code` without the alias. The repository's `/review-code` stays unchanged.
 Same-name skill conflicts and discovery:
 [docs/workflows.md#skill-discovery](docs/workflows.md#skill-discovery).
 
@@ -146,7 +147,7 @@ The `review:canonical-output` setting controls this independently of progress.
 | Invocation | Default | Guidance |
 | --- | --- | --- |
 | `/ioncache-ai-tools:review-code` | Enabled | Review files, branches, repositories, or PRs without fixes; defaults to the active PR or branch changes, with source-only checks.<br><br>Usage, check modes, pipeline and limitations: [docs/review-code.md](docs/review-code.md).<br><br><strong>Token usage:</strong> Separate specialist reviewers and adjudication add model calls. Large reviews and additional validation passes can be token-heavy. |
-| `/ioncache-ai-tools:review` | Enabled, user-invoked only | Alternate entry for the same plugin review when `review-code` is shadowed. Accepts the same arguments and has the same token usage. Disabling `skill:review-code` also disables this entry. |
+| `/ioncache-ai-tools:review` | Enabled, user-invoked only | Copilot-only alternate entry for the same plugin review when `review-code` is shadowed. Accepts the same arguments and has the same token usage. Disabling `skill:review-code` also disables this entry. |
 | `/ioncache-ai-tools:review-dependabot-pr` | Enabled | Check dependency-update PRs against actual usage without changing them.<br><br>Task arguments (PR or saved run): [Argument details](docs/skill-arguments.md#review-dependabot-pr).<br><br><strong>Token usage:</strong> May launch separate package-review workers. Usage grows with the number of dependencies and the analysis each requires. |
 | `/ioncache-ai-tools:verify-unresolved-pr-comments` | Enabled | Evaluate PR feedback without editing, posting, resolving threads, or running tests. A read-only helper collects feedback and counts assessed actions.<br><br>Pass a GitHub PR URL or omit it to use the current branch's PR: [Argument details](docs/skill-arguments.md#verify-unresolved-pr-comments). |
 | `/ioncache-ai-tools:post-pr-review-comments` | Enabled | Draft or edit comments and post requested replies; never submit a review.<br><br>Task arguments (PR, findings, requested action): [Argument details](docs/skill-arguments.md#post-pr-review-comments).<br><br><strong>Token usage:</strong> Separate correctness and clarity reviewers add model calls before presentation or posting. Revised comments can require repeated checks. |
