@@ -41,6 +41,11 @@ For each changed resolution, record:
 - Direct or indirect status in each snapshot, including workspace and
   runtime/development/optional scope. For an indirect package, name every
   direct root that pulls it in and preserve the resolved dependency paths.
+- Local patches, overrides, and forks affecting this resolution in either
+  snapshot. Record the controlling files, expected patch behavior, and the
+  actual version and source selected. Examples include `patch-package` files
+  under `patches/`, pnpm `patchedDependencies`, Yarn's `patch:` protocol and
+  `resolutions`, and npm `overrides`.
 - Lockfile format changes and resolver/tool compatibility. Record changed
   language/runtime floors, package engine constraints, Python requirements,
   platform constraints, and toolchain requirements.
@@ -57,10 +62,11 @@ Record repository/PR identity, each snapshot role and SHA, manifest/lockfile
 fingerprints, environment assumptions, and the complete ordered package list.
 
 Each package analysis record contains its snapshot SHAs and input fingerprints,
-identity and version pair or absent side, dependency parents, status (`pending`,
-`in_progress`, `complete`, or `blocked`), completed steps, usage sites/searches,
-release and documentation URLs, artifact identities, source citations, impact
-decisions, environment drift, required check identifiers, and unverified gaps.
+identity and version pair or absent side, dependency parents, local patches,
+overrides and forks, status (`pending`, `in_progress`, `complete`, or `blocked`),
+completed steps, usage sites/searches, release and documentation URLs, artifact
+identities, source citations, impact decisions, environment drift, required
+check identifiers, and unverified gaps.
 
 Save after each substantive step and immediately after steps 2 through 6
 finish for that package. `complete` means those analysis steps are finished
@@ -161,6 +167,15 @@ base artifact. Trace the parent/project path on both sides to explain how
 the dependency becomes reachable or ceases to be used. Link replacement
 packages rather than pretending they are two versions of the same package.
 For same-version source or digest changes, inspect both distinct artifacts.
+
+Use the effective artifacts selected after overrides and forks. Check whether
+an override still selects a version or source other than the one the PR intends
+to bump. For each patch expected at head, verify that the project's patch
+mechanism applies it to the new artifact and that the resulting code provides
+the behavior the project needs. For removed or skipped patches,
+check whether the new artifact provides that behavior without the patch. Use
+verified applied contents as evidence; if an application check requires running
+installation hooks, do it only as part of authorized isolated checks in step 7.
 
 Keep each inspection copy in its own empty directory outside the project.
 Download artifacts as data. Before extraction, check paths and link targets
