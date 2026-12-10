@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.10 (2026-12-10)
+
+### New
+
+* None.
+
+### Updated
+
+* None.
+
+### Fixed
+
+* **copilot:** add fallback for review skill name collisions ([#211](https://github.com/ioncache/ioncache-ai-tools/issues/211)) ([07a5eca](https://github.com/ioncache/ioncache-ai-tools/commit/07a5eca7cf485dfb321e99866741b61272aadb69))
+
 ## 1.16.9 (2026-12-10)
 
 ### New
