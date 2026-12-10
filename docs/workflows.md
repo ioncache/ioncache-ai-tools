@@ -8,16 +8,31 @@ Each skill's file defines its scope, inputs, and stopping conditions.
 ## Skill discovery
 
 If the host lists same-name skills separately, select this plugin's entry.
-Copilot instead ignores a plugin skill when a project or personal skill has
-the same name. Remove the conflicting skill or exclude its directory using
-`ignoredSkillsLocations` in Copilot's `~/.copilot/settings.json`, then start a
-new session. A skill disabled in plugin settings can still appear in the
-host's menu.
+Copilot CLI 1.0.125-1 hides the plugin's `review-code` when a project or personal
+skill has that name, even when requesting `/ioncache-ai-tools:review-code`.
+In this case, invoke `/ioncache-ai-tools:review` with the same arguments.
+It reads the plugin's canonical review instructions directly, without changing
+or invoking the repository's `/review-code`. The original plugin command remains
+available outside the collision.
+
+Copilot documents first-found precedence for duplicate skill names and namespaced
+plugin commands, but no separate command-name override for a skill. Changing the
+skill name changes its command too; a legacy command file has the same collision.
+The alternate entry does not restore the suppressed original command or promise
+coexistence if another skill is also named `review`. Keep the repository skill;
+do not delete or rename it to make this plugin work.
+
+The alternate entry is explicit-only and has its own `skill:review` opt-out.
+Disabling `skill:review-code` disables both plugin entries; disabling only
+`skill:review` leaves the original available. Copilot's native `disabledSkills`
+controls each name separately. A skill disabled in plugin settings can still
+appear in the host's menu.
 
 Host skill-invocation references:
 
 - https://code.claude.com/docs/en/skills
 - https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills
+- https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
 - https://learn.chatgpt.com/docs/build-skills
 
 ## Workflow catalog
@@ -31,6 +46,7 @@ Every skill's inputs, supported flags, defaults, and meanings are listed in
 | --- | --- |
 | [../skills/investigate/SKILL.md](../skills/investigate/SKILL.md) | The feature, workflow, or system to explain without changes |
 | [../skills/review-code/SKILL.md](../skills/review-code/SKILL.md) | A file, directory, repository, branch, or PR; defaults to the active PR or branch changes |
+| [../skills/review/SKILL.md](../skills/review/SKILL.md) | The same arguments as `review-code`, using an alternate explicit entry when that name is shadowed |
 | [../skills/review-dependabot-pr/SKILL.md](../skills/review-dependabot-pr/SKILL.md) | The dependency-update PR, including grouped updates; a saved run directory when resuming |
 | [../skills/verify-unresolved-pr-comments/SKILL.md](../skills/verify-unresolved-pr-comments/SKILL.md) | Pass a GitHub PR URL or invoke from the branch with the active PR |
 | [../skills/post-pr-review-comments/SKILL.md](../skills/post-pr-review-comments/SKILL.md) | The PR, findings or comments, and whether to draft, edit, reply, or post; new inline comments prefer pending reviews, requested replies post directly, and the skill never submits a review |

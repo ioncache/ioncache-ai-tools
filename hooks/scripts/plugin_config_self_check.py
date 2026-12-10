@@ -315,7 +315,7 @@ class ConfigurationTests(unittest.TestCase):
                 expected['docs-cache'] = False
             self.assertEqual(features, expected)
         self.assertEqual(config.synchronize(str(self.project), persist=False),
-                         {'docs-cache', 'skill:review-code'} | DEFAULT_OFF)
+                         {'docs-cache', 'skill:review', 'skill:review-code'} | DEFAULT_OFF)
         self.assertEqual(self.settings_command('--hook:answer-questions=disabled')[0], 0)
         self.assertIn('answer-questions', config.synchronize(str(self.project), persist=False))
 
@@ -1326,7 +1326,8 @@ class ConfigurationTests(unittest.TestCase):
         for skill in ('review-code', 'autonomous-development', 'ioncache-ai-tools-settings'):
             self.write(path, {'features': {'skill:' + skill: False}})
             output = guidance.run_hook('UserPromptSubmit', {**self.data, 'prompt': 'Review the code'})
-            self.assertIn('Disabled plugin skills: ' + skill, str(output))
+            names = 'review, review-code' if skill == 'review-code' else skill
+            self.assertIn('Disabled plugin skills: ' + names, str(output))
             for name in (skill, 'ioncache-ai-tools:' + skill):
                 denied = guidance.run_hook('PreToolUse', {
                     **self.data, 'tool_name': 'Skill', 'tool_input': {'skill': name},

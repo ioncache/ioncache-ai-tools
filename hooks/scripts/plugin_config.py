@@ -261,6 +261,8 @@ def synchronize(project, harness=None, *, strict=False, catalog=None, persist=Tr
             print(f'plugin-config: failed to read/sync {host} settings: {error}', file=sys.stderr)
             print('plugin-config: plugin features paused until this configuration is repaired.', file=sys.stderr)
             return set(catalog)
+    if 'skill:review-code' in disabled and 'skill:review' in catalog:
+        disabled.add('skill:review')
     return disabled
 
 

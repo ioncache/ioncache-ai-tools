@@ -124,6 +124,24 @@ claims to cover and confirm the relevant test fails.
 
 #### Review-runner coverage and manual verification
 
+The optional Copilot discovery check uses the installed host's bundled SDK and
+CLI entrypoint. With Copilot CLI 1.0.125-1, run:
+
+```sh
+IONCACHE_COPILOT_BUNDLE=/absolute/copilot-bundle \
+  .venv/bin/python -m pytest -n auto \
+  hooks/scripts/copilot_adapter_self_check.py::CopilotAdapterTests::test_native_skill_discovery_and_invocation
+```
+
+The bundle must contain `index.js` and `copilot-sdk/index.js`. The check isolates
+HOME and host state, mounts the source plugin, and exercises native discovery
+and slash-command expansion with and without a project `review-code`. It checks
+the alternate entry's native opt-out and preserves the project skill's bytes.
+It never sends the expanded prompt to a model or launches a review. Without the
+explicit bundle path, pytest skips this host-specific check; adapter tests alone
+do not establish native discovery or model interpretation of the forwarding
+instructions.
+
 The automated suite must not invoke AI models or consume tokens. Controller
 tests use simulated native outcomes; process-tier tests also run the real
 Python supervisor against isolated fake Claude executables. The streaming
