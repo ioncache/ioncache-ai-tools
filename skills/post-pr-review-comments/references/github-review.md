@@ -10,7 +10,7 @@ out authorized writes. Use the manual procedures below only if the helper is
 disabled or unavailable before attempting a mutation. Never switch paths to
 retry a write that might already have succeeded.
 
-For every comment or reply you create or edit, use a JSON serializer to write
+For manual comment or reply creation and edits, use a JSON serializer to write
 the body and the other request data to a payload file. Pass that file to
 `gh api ... --input <file>` with the appropriate HTTP method. For GraphQL,
 include the mutation and its variables in the payload, with the body in a
