@@ -16,8 +16,17 @@ inventing an API, changing frameworks or importing another framework's rules.
 ## Framework-neutral quality
 
 - Assert observable behavior, including relevant supported failures and side
-  effects. Assertions must fail when that behavior regresses, not merely repeat
-  the implementation or confirm that a mock returned its configured value.
+  effects. Consider two edits: one that breaks the intended behavior must
+  make the test fail; one that changes only internals must leave it passing.
+  If the test fails after the second edit, look for coupling to private helpers,
+  internal call order, or intermediate data. This reasoning does not require
+  running mutations. Watch for assertions that cannot catch a regression:
+  expected values computed by the code under test, assertions on data the
+  test built itself or values a mock was configured to return, assertions in
+  unawaited promises or callbacks that never fire, and negative assertions
+  without a positive case showing the event can occur. Prefer the error type
+  or code callers use over message text unless that text is part of the
+  contract, such as a hook denial that must name a recovery step.
 - Keep tests independent of order, shared mutable state and accidental timing.
   Use the framework's lifecycle and cleanup mechanisms to restore modified
   resources, mocks, clocks and environment values, including after failures.
