@@ -25,9 +25,11 @@ QUESTION_CONTRACT = (
     'the supported cause, not a description of what happened; if the cause is unknown, '
     'say what is unknown. No apologies, deflections, unsolicited recommendations, plans, '
     'or offers of more work. A work product belongs only when the question explicitly '
-    'requests it. Read-only research remains available. Until the next non-question '
-    'instruction, this agent cannot edit, commit, create tasks, or launch, message, or '
-    'stop workers, even to continue an existing assignment. Other agents continue.'
+    'requests it. Read-only research remains available, including fresh research '
+    'subagents where the host supports a read-only assignment. Until the next '
+    'non-question instruction, this agent cannot edit, commit, create tasks, launch '
+    'implementation work, or message or stop existing workers, even to continue an '
+    'existing assignment. Other agents continue.'
 )
 
 

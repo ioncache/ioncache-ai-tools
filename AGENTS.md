@@ -21,8 +21,11 @@ unattended worker. Scope instructions are guidance, not gates.
 The question-turn guard is the one turn-scoped denial. It applies only to the
 root identity that received a user question, for that turn. Its recovery is
 the allowed alternative of read-only research and answering; the next prompt
-resets it. It must never apply to subagents or other agents, and a
-parent-written or host-started prompt must never create it.
+resets it. It must never retroactively restrict independently authorized
+subagents or other agents, and a parent-written or host-started prompt must
+never create a user-question marker. A fresh research assignment delegated
+during a question can be explicitly read-only. Bind that restriction to the
+worker's own recorded launch, never the parent's current question state.
 
 ## Design and review requirements
 

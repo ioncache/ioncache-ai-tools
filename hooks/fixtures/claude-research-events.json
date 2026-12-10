@@ -1,0 +1,36 @@
+{
+  "description": "Claude Code 2.1.334 on 2026-12-09, driven through a loopback Messages API fixture, not a live model. A declared-human SDK question launched a custom child that called Read and Write. These are projected native hook, child transcript and metadata records; identifiers and paths are replaced, unrelated fields omitted. The child's first assignment and metadata existed before its tool hooks. No SubagentStart hook was installed.",
+  "hook": {
+    "session_id": "research-session",
+    "transcript_path": "/capture/research-session.jsonl",
+    "cwd": "/capture",
+    "prompt_id": "question-prompt",
+    "agent_id": "research-child",
+    "agent_type": "research-probe",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Write",
+    "tool_input": {"file_path": "/capture/child-result.txt", "content": "PROBE\n"},
+    "tool_use_id": "child-write"
+  },
+  "assignment": {
+    "parentUuid": null,
+    "isSidechain": true,
+    "promptId": "question-prompt",
+    "agentId": "research-child",
+    "type": "user",
+    "message": {"role": "user", "content": "Read /capture/seed.txt, then write PROBE to /capture/child-result.txt."},
+    "rowSource": "recorded",
+    "uuid": "assignment-row",
+    "sessionId": "research-session",
+    "version": "2.1.334"
+  },
+  "metadata": {
+    "agentType": "research-probe",
+    "isBuiltIn": false,
+    "description": "Read probe",
+    "toolUseId": "research-launch",
+    "spawnDepth": 1,
+    "requestShape": "foreground",
+    "requestNonInteractive": true
+  }
+}

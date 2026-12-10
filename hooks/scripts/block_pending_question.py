@@ -4,7 +4,7 @@
 Native callers correlate their current root input with host provenance.
 The shared normalized-input contract uses guidance.py's identity-local marker.
 Read-only research remains available, and a new instruction clears the restriction.
-Children never consult another identity's evidence or marker.
+Research children check only their own launch-bound assignment, never a parent's state.
 Shell matching catches common accidental actions, not every possible
 interpreter or shell construct.
 """
@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from classify_question import has_marker, is_root  # noqa: E402
 import claude_question  # noqa: E402
 import codex_question  # noqa: E402
+import question_research  # noqa: E402
 from hook_adapter_common import InvocationDeadline, invocation_deadline, unavailable  # noqa: E402
 from plugin_config import enabled  # noqa: E402
 from rule_engine import (  # noqa: E402
@@ -28,8 +29,6 @@ from rule_engine import (  # noqa: E402
 
 ALWAYS_MUTATING_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit", "apply_patch"}
 
-# Launching, messaging, or stopping workers and recording new tasks are not
-# read-only research, and delegation would bypass this agent's restriction.
 WORK_CONTROL_TOOLS = {
     'Agent', 'Task', 'task', 'spawn_agent', 'run_dynamic_workflow', 'Workflow',
     'write_agent', 'send_input', 'resume_agent', 'SendMessage', 'TaskStop', 'stop_agent',
@@ -305,9 +304,22 @@ def evaluate(data):
     tool_name = data.get('tool_name')
     if not isinstance(tool_name, str):
         raise ValueError('missing tool_name')
-    # Only this identity's own marker: a root question must not stop children.
-    if not is_root(data) or not enabled('answer-questions', data):
+    if not enabled('answer-questions', data):
         return None
+    tool_input = data.get('tool_input') or {}
+    if not is_question_blocked(tool_name, tool_input):
+        return None
+    research_enabled = enabled('answer-questions-research', data)
+    if not is_root(data):
+        if not research_enabled or not question_research.is_research(data):
+            return None
+        return question_decision(data, research=True)
+    if not root_question(data):
+        return None
+    return question_decision(data, research=False, delegation=research_enabled)
+
+
+def root_question(data):
     pending = data.get('_ioncache_native_question')
     if (data.get('_ioncache_harness', 'claude') == 'claude'
             and ('transcript_path' in data or 'prompt_id' in data)):
@@ -316,13 +328,21 @@ def evaluate(data):
         pending = codex_question.question_turn(data)
     if pending is None:
         pending = has_marker(data)
-    if pending is not True:
-        return None
-    if not is_question_blocked(tool_name, data.get('tool_input') or {}):
-        return None
+    return pending is True
+
+
+def question_decision(data, *, research, delegation=True):
+    rewrite = question_research.rewrite_launch(data) if delegation else None
+    if rewrite is not None:
+        return {'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse', 'updatedInput': rewrite,
+        }}
+    reason = question_research.DENIAL_REASON if research else DENIAL_REASON
+    if delegation and data['tool_name'] == 'Agent':
+        reason += question_research.LAUNCH_RECOVERY
     return {'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-        'permissionDecisionReason': DENIAL_REASON,
+        'permissionDecisionReason': reason,
     }}
 
 

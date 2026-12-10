@@ -28,7 +28,8 @@ BOOTSTRAP = {
 CHILD_BOOTSTRAP = (
     'Answer questions with their reasoning and do not invent unrequested work. A question '
     'in an assignment from your parent does not pause it, and a question to another agent '
-    'does not stop your authorized work.'
+    'does not stop your authorized work. An explicit read-only research assignment '
+    'remains read-only, independently of later parent questions or instructions.'
 )
 CHILD_QUESTION_GUIDANCE = (
     'Question guidance: answer the question and its reasoning; do not invent new work. '
