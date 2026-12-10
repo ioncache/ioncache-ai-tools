@@ -4,6 +4,24 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.9 (2026-12-10)
+
+### New
+
+* None.
+
+### Updated
+
+* restore em-dash replacement examples ([#166](https://github.com/ioncache/ioncache-ai-tools/issues/166)) ([6639bc9](https://github.com/ioncache/ioncache-ai-tools/commit/6639bc90efa1e4ec85a01128de5b3f0456c9196e)), closes [#107](https://github.com/ioncache/ioncache-ai-tools/issues/107)
+* **review:** check suppressions and resolved dependency behavior ([#172](https://github.com/ioncache/ioncache-ai-tools/issues/172)) ([f21b4ca](https://github.com/ioncache/ioncache-ai-tools/commit/f21b4cafac1b70eca7164b16e05a197f69de40f1)), closes [#112](https://github.com/ioncache/ioncache-ai-tools/issues/112)
+* **testing:** protect assertions of observable behavior ([#171](https://github.com/ioncache/ioncache-ai-tools/issues/171)) ([ed6f044](https://github.com/ioncache/ioncache-ai-tools/commit/ed6f044b84bf205565f9be3cfb4d07032f253b85)), closes [#108](https://github.com/ioncache/ioncache-ai-tools/issues/108)
+
+### Fixed
+
+* **review:** send PR comment bodies as JSON payloads ([#170](https://github.com/ioncache/ioncache-ai-tools/issues/170)) ([e8a3fa5](https://github.com/ioncache/ioncache-ai-tools/commit/e8a3fa58c9e991db6b19e3d734ad1c03f139f524)), closes [#110](https://github.com/ioncache/ioncache-ai-tools/issues/110)
+* **review:** triage complete PR comment threads ([#169](https://github.com/ioncache/ioncache-ai-tools/issues/169)) ([5fc5851](https://github.com/ioncache/ioncache-ai-tools/commit/5fc585151903fa7aa9a4aa809c1ff6dcb9f4753f)), closes [#109](https://github.com/ioncache/ioncache-ai-tools/issues/109)
+* **triage:** bound retries and defer behavior changes ([#168](https://github.com/ioncache/ioncache-ai-tools/issues/168)) ([8abd0e3](https://github.com/ioncache/ioncache-ai-tools/commit/8abd0e31a6e98991adec166a608a31cb03503705)), closes [#111](https://github.com/ioncache/ioncache-ai-tools/issues/111)
+
 ## 1.16.8 (2026-12-10)
 
 ### New
