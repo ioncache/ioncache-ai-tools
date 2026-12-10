@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.16.8 (2026-12-10)
+
+### New
+
+* None.
+
+### Updated
+
+* **dependabot:** check local patches and overrides ([#173](https://github.com/ioncache/ioncache-ai-tools/issues/173)) ([dbba1b6](https://github.com/ioncache/ioncache-ai-tools/commit/dbba1b6eac076e88b0d0f971776e78f7f78c14ae)), closes [#113](https://github.com/ioncache/ioncache-ai-tools/issues/113)
+
+### Fixed
+
+* allow read-only question research in Claude subagents ([#210](https://github.com/ioncache/ioncache-ai-tools/issues/210)) ([70c4cc4](https://github.com/ioncache/ioncache-ai-tools/commit/70c4cc4523c5d5a65562e054c517ffe97e13f997))
+
 ## 1.16.7 (2026-12-09)
 
 ### New
