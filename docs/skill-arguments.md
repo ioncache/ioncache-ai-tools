@@ -14,7 +14,7 @@ Only skills whose tables list `--help` define that flag.
 
 ## review-code
 
-The explicit alternate `/ioncache-ai-tools:review` accepts these same arguments.
+The Copilot-only alternate `/ioncache-ai-tools:review` accepts these same arguments.
 It selects the bundled plugin review when a same-name project skill hides
 `/ioncache-ai-tools:review-code`; it does not invoke the project skill.
 

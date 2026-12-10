@@ -254,6 +254,16 @@ class ConfigurationTests(unittest.TestCase):
             str(cli), '--plugin-dir', str(ROOT), '--setting-sources', '',
             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-chrome',
         ]
+        inventory = subprocess.run(
+            [*command, 'plugin', 'details', 'ioncache-ai-tools'],
+            cwd=self.project, env=env, text=True, capture_output=True, timeout=20,
+        )
+        self.assertEqual(inventory.returncode, 0, inventory.stderr)
+        listed = re.search(r'^\s+Skills \(\d+\)\s+(.+)$', inventory.stdout, re.MULTILINE)
+        self.assertIsNotNone(listed, inventory.stdout)
+        skills = listed.group(1).split(', ')
+        self.assertIn('review-code', skills)
+        self.assertNotIn('review', skills)
         for arguments in ('', '--list', '--hook:docs-cache=disabled',
                           '--hook:plugin-settings-ui=disabled', ''):
             result = subprocess.run(
@@ -1318,8 +1328,30 @@ class ConfigurationTests(unittest.TestCase):
             **self.data, 'tool_name': 'Write', 'tool_input': {'file_path': 'x', 'content': dash},
         }), [])
 
+    def test_review_alias_is_packaged_only_for_copilot(self):
+        for host, manifest in (
+            ('claude', '.claude-plugin/plugin.json'),
+            ('codex', '.codex-plugin/plugin.json'),
+            ('copilot', '.github/plugin/plugin.json'),
+        ):
+            with self.subTest(host=host):
+                plugin = json.loads((ROOT / manifest).read_text())
+                directories = plugin.get('skills', './skills')
+                if isinstance(directories, str):
+                    directories = [directories]
+                skills = {path.parent.name: path for directory in directories
+                          for path in (ROOT / directory).glob('*/SKILL.md')}
+                self.assertIn('review-code', skills)
+                self.assertEqual('review' in skills, host == 'copilot')
+                if host == 'copilot':
+                    source = skills['review'].read_text()
+                    for target in re.findall(r'\]\(([^)]+\.md)\)', source):
+                        self.assertEqual((skills['review'].parent / target).resolve(),
+                                         ROOT / 'skills/review-code/SKILL.md')
+
     def test_skill_catalog_and_independent_opt_out(self):
-        skills = {path.parent.name for path in (ROOT / 'skills').glob('*/SKILL.md')}
+        skills = {path.parent.name for directory in ('skills', '.github/plugin/skills')
+                  for path in (ROOT / directory).glob('*/SKILL.md')}
         self.assertEqual({name.removeprefix('skill:') for name in config.defaults()
                           if name.startswith('skill:')}, skills)
         path = config.paths(self.project)['claude'][0]
@@ -1480,7 +1512,13 @@ class ConfigurationTests(unittest.TestCase):
         for manifest in ('.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.github/plugin/plugin.json'):
             with self.subTest(manifest=manifest):
                 plugin = json.loads((ROOT / manifest).read_text())
-                skill_dir = ROOT / plugin.get('skills', './skills') / 'autonomous-development'
+                directories = plugin.get('skills', './skills')
+                if isinstance(directories, str):
+                    directories = [directories]
+                matches = [ROOT / path / 'autonomous-development' for path in directories
+                           if (ROOT / path / 'autonomous-development/SKILL.md').is_file()]
+                self.assertEqual(len(matches), 1)
+                skill_dir = matches[0]
                 skill = (skill_dir / 'SKILL.md').read_text()
                 metadata = yaml.safe_load(skill.split('---', 2)[1])
                 hint = metadata['argument-hint']

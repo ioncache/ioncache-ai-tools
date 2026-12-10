@@ -43,10 +43,10 @@ async function checkSession(client, options) {
     const result = await session.rpc.commands.invoke({ name: '/ioncache-ai-tools:review', input: '--help' })
     assert.equal(result.kind, 'agent-prompt')
     assert.equal(result.displayPrompt, '/ioncache-ai-tools:review --help')
-    assert.ok(result.prompt.includes('../review-code/SKILL.md'))
-    assert.ok(result.prompt.includes(join(plugin, 'skills/review')))
+    assert.ok(result.prompt.includes('../../../../skills/review-code/SKILL.md'))
+    assert.ok(result.prompt.includes(join(plugin, '.github/plugin/skills/review')))
     assert.ok(!result.prompt.includes('PROJECT_REVIEW_FIXTURE'))
-    const target = resolve(alias.path, '..', '../review-code/SKILL.md')
+    const target = resolve(alias.path, '..', '../../../../skills/review-code/SKILL.md')
     assert.equal(await readFile(target, 'utf8'), await readFile(join(plugin, 'skills/review-code/SKILL.md'), 'utf8'))
   } finally {
     await session.disconnect()

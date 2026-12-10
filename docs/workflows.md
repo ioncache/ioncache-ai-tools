@@ -22,7 +22,9 @@ The alternate entry does not restore the suppressed original command or promise
 coexistence if another skill is also named `review`. Keep the repository skill;
 do not delete or rename it to make this plugin work.
 
-The alternate entry is explicit-only and has its own `skill:review` opt-out.
+The alternate entry is Copilot-only and explicit-only, with its own `skill:review` opt-out.
+It remains available in Copilot with or without a collision; Claude and Codex
+do not load this alias and retain their existing `review-code` entry.
 Disabling `skill:review-code` disables both plugin entries; disabling only
 `skill:review` leaves the original available. Copilot's native `disabledSkills`
 controls each name separately. A skill disabled in plugin settings can still
@@ -46,7 +48,7 @@ Every skill's inputs, supported flags, defaults, and meanings are listed in
 | --- | --- |
 | [../skills/investigate/SKILL.md](../skills/investigate/SKILL.md) | The feature, workflow, or system to explain without changes |
 | [../skills/review-code/SKILL.md](../skills/review-code/SKILL.md) | A file, directory, repository, branch, or PR; defaults to the active PR or branch changes |
-| [../skills/review/SKILL.md](../skills/review/SKILL.md) | The same arguments as `review-code`, using an alternate explicit entry when that name is shadowed |
+| [../.github/plugin/skills/review/SKILL.md](../.github/plugin/skills/review/SKILL.md) | Copilot only: the same arguments as `review-code`, using an alternate explicit entry when that name is shadowed |
 | [../skills/review-dependabot-pr/SKILL.md](../skills/review-dependabot-pr/SKILL.md) | The dependency-update PR, including grouped updates; a saved run directory when resuming |
 | [../skills/verify-unresolved-pr-comments/SKILL.md](../skills/verify-unresolved-pr-comments/SKILL.md) | Pass a GitHub PR URL or invoke from the branch with the active PR |
 | [../skills/post-pr-review-comments/SKILL.md](../skills/post-pr-review-comments/SKILL.md) | The PR, findings or comments, and whether to draft, edit, reply, or post; new inline comments prefer pending reviews, requested replies post directly, and the skill never submits a review |

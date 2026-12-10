@@ -6,7 +6,7 @@
     "name": "Mark Jubenville"
   },
   "license": "MIT",
-  "skills": "./skills",
+  "skills": ["./skills", "./.github/plugin/skills"],
   "agents": "./agents",
   "extensions": "./extensions",
   "hooks": "./hooks/copilot-hooks.json"

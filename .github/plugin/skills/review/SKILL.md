@@ -1,6 +1,6 @@
 ---
 name: review
-description: Explicit alternate entry for the plugin's read-only code review. Use when a same-name repository or personal review-code skill hides the plugin entry.
+description: Explicit Copilot-only alternate entry for the plugin's read-only code review. Use when a same-name repository or personal review-code skill hides the plugin entry.
 argument-hint: "[target] [--help] [review-code options]"
 disable-model-invocation: true
 user-invocable: true
@@ -8,7 +8,7 @@ user-invocable: true
 
 # Bundled code review
 
-Read [../review-code/SKILL.md](../review-code/SKILL.md) directly from this
+Read [../../../../skills/review-code/SKILL.md](../../../../skills/review-code/SKILL.md) directly from this
 plugin and follow it with the original arguments unchanged. Resolve its
 references from the `review-code` directory, not this directory or the project.
 Use `review-code` as the skill identity for its option and setup helpers.

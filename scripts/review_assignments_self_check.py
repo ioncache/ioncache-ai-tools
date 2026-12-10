@@ -1430,7 +1430,10 @@ class ReviewAssignmentTests(unittest.TestCase):
         roles = assignments.catalog()["skill_roles"]
         classified = [name for values in roles.values() for name in values]
         self.assertEqual(len(classified), len(set(classified)))
-        self.assertEqual(set(classified), {path.parent.name for path in skills.glob("*/SKILL.md")})
+        skill_files = [path for directory in (skills, skills.parent / ".github/plugin/skills")
+                       for path in directory.glob("*/SKILL.md")]
+        self.assertEqual(len(classified), len(skill_files))
+        self.assertEqual(set(classified), {path.parent.name for path in skill_files})
         links = re.compile(r"\[[^]]*\]\(([^)#]+\.md)(?:#[^)]*)?\)")
         for name in roles["category"]:
             allowed = {(skills / name / "SKILL.md").resolve(),
