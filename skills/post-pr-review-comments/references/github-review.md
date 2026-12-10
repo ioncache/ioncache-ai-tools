@@ -10,6 +10,15 @@ out authorized writes. Use the manual procedures below only if the helper is
 disabled or unavailable before attempting a mutation. Never switch paths to
 retry a write that might already have succeeded.
 
+For manual comment or reply creation and edits, use a JSON serializer to write
+the body and the other request data to a payload file. Pass that file to
+`gh api ... --input <file>` with the appropriate HTTP method. For GraphQL,
+include the mutation and its variables in the payload, with the body in a
+variable. Never interpolate comment text into a shell command or use
+`-f body=@file`: the raw-field flag sends `@file` literally, and shell quoting
+can corrupt text containing quotes or backticks. Read back the saved comment or
+reply and verify that the body matches the intended text.
+
 Never call `submitPullRequestReview` or `deletePullRequestReview`; submission
 and discarding belong to the human.
 
