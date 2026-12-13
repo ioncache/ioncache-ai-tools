@@ -1,7 +1,7 @@
 # Documentation Writing
 
 Rules for writing and updating documentation: function and API documentation
-in any language (JSDoc, Python docstrings, Javadoc and other native formats),
+in any language (Python docstrings, Javadoc and other native formats),
 READMEs, usage guides and operational docs. Inline implementation comments
 follow the comments guidance instead.
 

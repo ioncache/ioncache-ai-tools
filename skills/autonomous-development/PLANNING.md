@@ -83,7 +83,7 @@ preparatory change. Keep each slice's tests, configuration, documentation and
 dependent callers with it.
 
 Decide boundaries before implementation. List each PR's separable parts and
-estimated reviewable size, excluding JSDoc, generated files and lockfiles.
+estimated reviewable size, excluding doc comments, generated files and lockfiles.
 State exclusions and uncertainty; an estimate is planning evidence, not a gate
 or a promise. Prefer a few small, understandable PRs over a feature-sized PR.
 Standalone tooling and additive preparation should normally be separate
@@ -333,7 +333,7 @@ manifest fields.
 | Record | Required meaning |
 | --- | --- |
 | Delivery recommendation | One PR or several; reasons for the selected boundaries and material rejected alternatives. |
-| Review scope and estimate | Separable parts and estimated reviewable size for each PR, excluding JSDoc, generated files and lockfiles; concrete reasons for bundling standalone tooling or additive preparation. |
+| Review scope and estimate | Separable parts and estimated reviewable size for each PR, excluding doc comments, generated files and lockfiles; concrete reasons for bundling standalone tooling or additive preparation. |
 | Stack grouping | Related PRs grouped bottom-to-top, ultimate target, technical versus chosen ordering, and safe whole-stack or ordered partial landing options for the human. |
 | Increment map | Stable ID, goal or value, scope, proposed PR, issue or parent section and whether that PR may close it, true dependencies, and safe post-merge state. |
 | Boundary contracts | Producers, consumers, shared authoritative contract, compatibility obligations and checks at each meaningful split. |
