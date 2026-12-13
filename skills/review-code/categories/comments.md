@@ -35,15 +35,14 @@ the project.
 
 ## Implementation comment rules
 
-1. **DEFAULT: NO COMMENT**, only add comments when absolutely necessary
-2. **ONLY WHY, NEVER WHAT**, explain the reason/decision, not what the code
-   does
-3. **NEVER comment about removed/refactored/changed code**, comments describe
-   present code only
-4. **NEVER mention LLM actions**, no "imported function", "removed code",
-   "refactored", etc.
-5. **Code should be self-documenting**, fix unclear code instead of commenting
-   it
+1. Default to no comment; add one only when a reader could not follow the
+   decision without it.
+2. Explain why, not what. The code already shows what it does.
+3. Describe present code only, never removed, refactored or changed code; a
+   later reader has no use for the history.
+4. Leave out narration of the assistant's own edits ("imported function",
+   "removed code", "refactored").
+5. Fix unclear code instead of commenting it.
 
 ## When implementation comments are useful
 
