@@ -9,6 +9,6 @@ Resolve mismatches against the intended contract; do not assume the code
 is right and rewrite documentation to match a bug.
 
 Accurate documentation that differs only in style or shape is not an actionable
-finding. For example, an accurate inline JSDoc object type instead of a named
-typedef violates a presentation convention, not the documented contract.
+finding. For example, an accurate inline type annotation instead of a named
+type alias violates a presentation convention, not the documented contract.
 Being new code or violating a documented style rule does not change that.

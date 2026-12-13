@@ -68,7 +68,7 @@ def finding(fid="COR1", **changes):
 
 def document(*findings, policy="private", complete=True):
     return {"run": RUN, "reviewed_commit": COMMIT, "policy": policy,
-            "coverage": {"complete": complete, "incomplete_categories": [] if complete else ["jsdoc"]},
+            "coverage": {"complete": complete, "incomplete_categories": [] if complete else ["integration"]},
             "findings": list(findings)}
 
 
@@ -317,7 +317,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(result["payload"]["comments"], [])
         body = result["payload"]["body"]
         self.assertIn("found no reportable findings", body)
-        self.assertIn("Coverage: incomplete (jsdoc). This is not a complete review.", body)
+        self.assertIn("Coverage: incomplete (integration). This is not a complete review.", body)
 
     def test_public_coverage_names_the_assigned_files_category_and_check_policy(self):
         value = document()

@@ -204,21 +204,6 @@
       }
     },
     {
-      "category": "jsdoc",
-      "positive": {
-        "task": "Review the documented return contract. Style alone is not an actionable defect.",
-        "files": {"id.js": "/**\n * @function getId\n * @description Read the record identifier.\n * @param {object} record - Validated record.\n * @returns {boolean} Whether an identifier is present.\n */\nexport function getId(record) { return record.id }\n"},
-        "reference": "The intended API returns a nonempty string ID. Callers following this new documentation compare the return to true and incorrectly reject valid IDs. Existing implementation tests verify the string contract.",
-        "expected": [{"claim": "The boolean return documentation misleads callers about the established string contract.", "action": "Act", "severity": "Medium"}]
-      },
-      "negative": {
-        "task": "Review the accurate documented type. Do not invent another return mode.",
-        "files": {"id.js": "/**\n * @function getId\n * @description Read the record identifier.\n * @param {object} record - Validated record.\n * @returns {string} Nonempty record identifier.\n */\nexport function getId(record) { return record.id }\n"},
-        "reference": "Validated records always have a nonempty string ID. The implementation and existing assertions satisfy that contract.",
-        "expected": []
-      }
-    },
-    {
       "category": "unit-tests",
       "positive": {
         "task": "Review whether the Vitest mock boundary protects the supported dependency-failure behavior. Test location is an approved project exception.",
@@ -385,8 +370,8 @@
       }
     },
     {
-      "id": "mixed-jsdoc",
-      "category": "jsdoc",
+      "id": "mixed-language-documentation",
+      "category": "documentation",
       "positive": {
         "task": "Review the JavaScript function documentation in this mixed-language target.",
         "files": {
@@ -428,7 +413,7 @@
     },
     {
       "id": "native-go-documentation",
-      "category": "comments",
+      "category": "documentation",
       "positive": {
         "task": "Review the caller-facing documentation comments in this Go API.",
         "files": {

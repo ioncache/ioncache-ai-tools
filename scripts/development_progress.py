@@ -9,7 +9,7 @@ import time
 import development_manifest as plan
 import development_replan as replanning
 import development_summary as human
-from review_assignments import PROJECT_ID
+from review_assignments import PROJECT_ID, RETIRED_CATEGORIES
 import review_ledger as review
 
 
@@ -86,7 +86,8 @@ def records(state, assignment):
             item = json.loads(path.read_bytes())
             plan.require(item["assignment"] == assignment["id"] and item["dispatch"] == number and
                          item["role"] in ROLES and item["event"] in EVENTS and
-                         (item.get("category") is None or known_category(item["category"])),
+                         (item.get("category") is None or known_category(item["category"]) or
+                          item["category"] in RETIRED_CATEGORIES),
                          "Invalid progress record")
             projected = {key: item[key] for key in ("dispatch", "role", "category", "event")}
             for key in ("loop", "cycle", "updated_at", "started_at"):

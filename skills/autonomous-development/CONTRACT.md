@@ -219,7 +219,7 @@ across batches. Checkpoints preserve these script-owned holds; they cannot reset
 them. Matching frozen assessment packets consume the held leaf slots.
 
 For a sizing estimate, let `C` be the enabled full roster, including project
-categories and JSDoc where applicable, `L = review_loops`, and `F = fix_cycles`.
+categories and language-gated categories where applicable, `L = review_loops`, and `F = fix_cycles`.
 Read `review_options.py`'s effective `configuration.review_features` and
 `skills/review-code/categories.json`; a prepared phase's `required` roster is
 more precise. When applicability is not yet known, budget the larger roster.

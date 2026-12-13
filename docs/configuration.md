@@ -304,7 +304,7 @@ Disabling `review-auto-model-selection` selects configured defaults for
 unspecified roles without disabling reviews, explicit role choices, or other
 safeguards. See [../skills/review-code/OPTIONS.md](../skills/review-code/OPTIONS.md).
 
-The review categories are `security`, `code-complexity`, `comments`, `jsdoc`,
+The review categories are `security`, `code-complexity`, `comments`,
 `unit-tests` (framework-adaptive), `documentation`, `design-coherence`, `correctness`,
 `integration`, `privacy`, `performance`, and `test-coverage` (framework-neutral).
 For example, `review-comments: false` removes that category's review obligation.
@@ -312,10 +312,11 @@ Disabling `skill:comments` only disables its writing/explicit skill activation;
 it does not silently remove comment review. Disabling `skill:review-code` still
 disables that workflow.
 
-Review enablement is separate from technical language applicability. JSDoc
-requires evidenced JavaScript source and does not apply to TypeScript; no JSDoc
-worker launches for a verified JavaScript-free target. General categories still
-adapt to the target's languages and frameworks. This is not a config exclusion,
+Review enablement is separate from technical language applicability. A category
+with a language prerequisite launches only for evidenced source in that language,
+and none is launched for a verified target without it; no shipped category
+currently has one. General categories still adapt to the target's languages and
+frameworks. This is not a config exclusion,
 and missing language evidence does not silently count as absence.
 
 Additional project categories live in a request-local `project:<slug>` registry,

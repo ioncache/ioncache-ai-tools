@@ -36,7 +36,7 @@ def category_name(category):
 
     if not known_category(category):
         return "Unrecognized category"
-    return "JSDoc" if category == "jsdoc" else category.replace("-", " ").capitalize()
+    return category.replace("-", " ").capitalize()
 
 
 def batch_for(state, assignment):

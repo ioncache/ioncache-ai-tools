@@ -320,7 +320,6 @@ These switches are independent of similarly named writing skills.
 | `--review:incremental-adjudication=STATE` | Unchanged | Assess individual reports before all discovery finishes; disabling uses aggregate adjudication. |
 | `--review:report-assembly=STATE` | Unchanged | Build incremental reports in code from judge decisions; disabling uses full-assessment merge output. |
 | `--review:integration=STATE` | Unchanged | Include the separate cross-component integration review. |
-| `--review:jsdoc=STATE` | Unchanged | Include JSDoc review when the target contains JavaScript; this does not make it apply to other languages. |
 | `--review:known-issues=STATE` | Unchanged | Display unresolved material findings in reports and PR drafts; disabling display does not discard the inventory. |
 | `--review:performance=STATE` | Unchanged | Include the performance review category. |
 | `--review:post-comments=STATE` | Unchanged | Permit review-code's requested comment-posting step. Enabling this alone does not request posting. |
@@ -346,7 +345,6 @@ These flags control skill use, not whether the CLI displays the skill in its men
 | `--skill:documentation-writing=STATE` | Unchanged | Control the documentation-writing guidance skill. |
 | `--skill:engineering-judgment=STATE` | Unchanged | Control the engineering-judgment skill and its load reminder. |
 | `--skill:investigate=STATE` | Unchanged | Control the read-only investigation skill. |
-| `--skill:jsdoc=STATE` | Unchanged | Control the JavaScript JSDoc guidance skill. |
 | `--skill:ioncache-ai-tools-settings=STATE` | Unchanged | Control the settings skill; the standalone settings helper remains available. |
 | `--skill:post-pr-review-comments=STATE` | Unchanged | Control the PR comment-writing and posting skill. |
 | `--skill:prompt-output=STATE` | Unchanged | Control the prompt-output formatting skill. |
@@ -433,7 +431,7 @@ Accepts plain-language input; no fixed flags.
 
 | Input | Default | What it does |
 | --- | --- | --- |
-| Code, comments, or comment-writing task | Current request | Apply guidance for useful implementation comments and preserving native API documentation. |
+| Code, comments, or comment-writing task | Current request | Apply guidance for useful inline implementation comments; function and API documentation follows the documentation guidance. |
 
 ## documentation-writing
 
@@ -458,14 +456,6 @@ Accepts plain-language input; no fixed flags.
 | Input | Default | What it does |
 | --- | --- | --- |
 | Behavior, source files, tests, or test-writing task | Current request | Apply test-writing or test-review guidance using the target project's language and test framework. |
-
-## jsdoc
-
-Accepts plain-language input; no fixed flags.
-
-| Input | Default | What it does |
-| --- | --- | --- |
-| JavaScript API, source files, or JSDoc task | Current request | Write or review JavaScript documentation contract accuracy, including types and examples. Mechanical conventions belong to project linting. This skill does not target TypeScript or other languages. |
 
 ## security
 

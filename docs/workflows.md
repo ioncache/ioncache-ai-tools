@@ -62,13 +62,13 @@ Every skill's inputs, supported flags, defaults, and meanings are listed in
 
 Writing and implementation guidance lives in [../skills/](../skills/):
 `engineering-judgment`, `code-complexity`, `comments`,
-`documentation-writing`, `prompt-output`, `unit-tests`, `jsdoc`, and `security`.
+`documentation-writing`, `prompt-output`, `unit-tests`, and `security`.
 Unit-test guidance adapts to the actual language and runner; Vitest conventions
-apply only to Vitest suites. JSDoc guidance is JavaScript-only, not TypeScript.
-General documentation and contract review remain relevant to other languages,
-including Python docstrings, Javadoc and other native formats. Across formats,
-leave mechanical conventions to project linters or documentation tools; review
-focuses on consequential errors or omissions in caller-facing contracts.
+apply only to Vitest suites. Documentation guidance covers function and API
+documentation in any language, including JSDoc, Python docstrings, Javadoc and
+other native formats; the comments guidance covers inline implementation
+comments only. Review focuses on consequential errors or omissions in
+caller-facing contracts.
 
 Question-answering behavior is an automatic hook, not a skill users need to
 invoke. The `answer-questions` skill file is a policy reference.
@@ -219,12 +219,12 @@ With `--model-selection configured`, automatic selection is off and unspecified
 roles use configured defaults. Explicit choices are not silently replaced.
 The lead is the review coordinator or adjudicator, not your conversation's model.
 
-Reviews provide 12 independently enabled categories across the requested scope:
-security, complexity, comments, JSDoc, unit-test quality, documentation, design
+Reviews provide 11 independently enabled categories across the requested scope:
+security, complexity, comments, unit-test quality, documentation, design
 coherence, correctness, integration, privacy, performance and test coverage.
-General categories adapt to the actual stack. JSDoc requires JavaScript source;
-TypeScript-only and other JavaScript-free targets retain general documentation
-and contract review without a JSDoc worker.
+General categories adapt to the actual stack. A category may declare a language
+prerequisite and then launches only for evidenced source in that language; no
+shipped category currently does.
 
 Independent `review-<category>` settings control shipped coverage, separately
 from writing-skill settings. A default flat phase allocates one reviewer and

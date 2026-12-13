@@ -12,6 +12,24 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
+LANGUAGE_FIXTURE = {
+    "id": "js-fixture", "source": "categories/comments.md", "feature": "review-js-fixture",
+    "language": "javascript", "applicability": "Language-gated fixture category",
+    "assessment": ["assessment/DOCUMENTATION.md"],
+}
+
+
+def language_gated_catalog(assignments):
+    """Patch the catalog with a JavaScript-gated category; no shipped category has a language."""
+    shipped = assignments.catalog
+
+    def catalog(resources=None):
+        value = shipped(resources)
+        return {**value, "categories": [*value["categories"], LANGUAGE_FIXTURE]}
+
+    return patch.object(assignments, "catalog", catalog)
+
+
 def uses_process(test):
     method = getattr(test, test._testMethodName, None)
     return any(

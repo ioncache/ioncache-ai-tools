@@ -1,37 +1,9 @@
-# Comments and Documentation
+# Comments
 
-## Distinguish implementation comments from API documentation
-
-Implementation comments explain non-obvious reasoning inside code. Apply the
-why-only rules below to those comments, not to caller-facing API documentation.
-
-Native doc comments and docstrings may need to describe what an operation does:
-parameters, returns, failures, side effects and caller-visible guarantees. Keep
-that contract information when the project's documentation conventions or
-tools use it. Readable implementation does not replace a public contract.
-Use the target language's established format; do not impose JSDoc on another
-language or omit native documentation because no dedicated guide is shipped.
-
-For Python docstrings, Javadoc and other native formats, leave mechanical
-requirements to the project's configured linters or documentation tools:
-block and tag presence, signature matching, syntax and formatting. Do not
-duplicate those checks with a manual audit or invent blanket requirements for
-every function, parameter, error or example. When writing, follow established
-project conventions and preserve useful contract information.
-
-Review whether descriptions, types, examples and failure conditions accurately
-state what callers can rely on. Missing information is material when it creates
-a concrete misunderstanding or maintenance risk, not merely because a block
-or tag is absent. Name that consequence; style-only deviations are not findings.
-Do not assume the implementation is correct and rewrite a contract to match a bug.
-
-If an expected mechanical check is unavailable or was not run, record that
-limitation and continue semantic review. Do not treat it as a pass, perform a
-manual lint sweep or add tooling just to satisfy this guidance.
-
-Keep both kinds accurate and about the present contract. Do not add narration
-about an assistant's edits or invent documentation obligations unsupported by
-the project.
+These rules cover inline implementation comments: notes inside code that
+explain non-obvious reasoning. Docblocks, docstrings, Javadoc and other
+caller-facing API documentation state a contract and follow the documentation
+guidance, not the why-only rules below.
 
 ## Implementation comment rules
 
@@ -44,9 +16,14 @@ the project.
    "removed code", "refactored").
 5. Fix unclear code instead of commenting it.
 
+A comment must also be true of the code it sits on. A stale or wrong rationale
+misleads more than a missing one, so check each comment's claim against the
+implementation and its callers. If the implementation looks wrong, do not
+write a comment that presents the bug as intended behavior.
+
 ## When implementation comments are useful
 
-Add a WHY comment ONLY when the reader would genuinely struggle to understand
+Add a why comment only when the reader would genuinely struggle to understand
 the decision without it:
 
 - **Non-obvious decisions**: Why this approach over alternatives
@@ -87,8 +64,9 @@ const DETECTION_THRESHOLD = 0.7
 ## Implementation comment checklist
 
 - [ ] No comment added unless truly necessary
-- [ ] Comment explains WHY, never WHAT
-- [ ] No mention of removed/refactored/changed code
-- [ ] No LLM action descriptions ("imported", "removed", "refactored")
+- [ ] Comment explains why, never what
+- [ ] No mention of removed, refactored or changed code
+- [ ] No assistant action descriptions ("imported", "removed", "refactored")
 - [ ] Comment is about present behavior only
+- [ ] Comment's claim matches the code
 - [ ] Could not make code clearer instead of commenting

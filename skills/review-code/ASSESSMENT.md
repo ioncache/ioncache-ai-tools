@@ -44,8 +44,7 @@ Validate technical language decisions against their source evidence, including
 any omitted language-specific category. Unknown languages or absent dedicated
 guides cannot justify a no-language decision. Preserve general documentation,
 unit-test quality and other stack-adaptive purposes. A native-framework unit-test
-review is not out of purpose merely because it is not Vitest; JSDoc-specific
-rules do not apply to TypeScript or other non-JavaScript code.
+review is not out of purpose merely because it is not Vitest.
 
 Incorrect frozen language facts require a corrected, counted phase under
 PACKETS.md, not relabeled old coverage. Newly classified files may extend the

@@ -15,6 +15,7 @@ import review_ledger
 import review_options
 import review_run
 import review_setup as setup
+from self_check_support import language_gated_catalog
 
 
 @pytest.fixture
@@ -27,11 +28,21 @@ def source(tmp_path, repository_seeds, monkeypatch):
     def defaults():
         catalog = original()
         for row in review_assignments.catalog()["categories"]:
-            catalog[row["feature"]] = row["id"] in ("correctness", "security", "jsdoc")
+            catalog[row["feature"]] = row["id"] in ("correctness", "security", "js-fixture")
         return catalog
 
     monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
     return root
+
+
+@pytest.fixture
+def gated_catalog():
+    """Add a JavaScript-gated category to the catalog; no shipped category is gated.
+
+    Only in-process tests may use it; a child process would not see the patch.
+    """
+    with language_gated_catalog(review_assignments):
+        yield
 
 
 def decisions_for(result, *, plain_text=True):
@@ -147,7 +158,7 @@ def test_invalid_decisions_recover_without_allocating_a_plan(source):
     assert setup.finish(result["setup_file"], decisions)["delivery"] == "prepared"
 
 
-def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
+def test_detected_inventory_selects_same_categories_as_manual_evidence(source, gated_catalog):
     bodies = {
         "src/app.js": "export function app() { return 1 }\n",
         "src/app.jsx": "const app = <Widget />;\n",
@@ -192,8 +203,8 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
         assert "style" in detection["unknown"][name]
     assert set(detection["unknown"]) == set(automatic["scope"]["files"]) - expected.keys()
     plan = setup.read(setup.finish(automatic["setup_file"], proposed)["plan"])
-    assert set(plan["required"]) == {"correctness", "security", "jsdoc"}
-    assert plan["packets"]["jsdoc"]["technical_applicability"]["matching_files"] == [
+    assert set(plan["required"]) == {"correctness", "security", "js-fixture"}
+    assert plan["packets"]["js-fixture"]["technical_applicability"]["matching_files"] == [
         "src/app.js", "src/app.jsx", "src/style-example.html", "src/type-binding.js", "src/view.html"]
 
     manual = started(source)
@@ -206,7 +217,7 @@ def test_detected_inventory_selects_same_categories_as_manual_evidence(source):
     assert other["technical_applicability"] == plan["technical_applicability"]
 
 
-def test_deleted_evidence_unknown_recovery_and_source_configuration_drift(source):
+def test_deleted_evidence_unknown_recovery_and_source_configuration_drift(source, gated_catalog):
     (source / "removed.jsx").write_text("const app = <Panel />;\n")
     (source / ".gitattributes").write_text("*.jsx linguist-language=JavaScript\n")
     review_ledger.git(source, ["add", "removed.jsx", ".gitattributes"])
@@ -220,7 +231,7 @@ def test_deleted_evidence_unknown_recovery_and_source_configuration_drift(source
     plan = setup.read(manifest["plan"])
     frozen = plan["request"]["language_inventory"]
     assert list(frozen.values()) == [detected]
-    assert plan["technical_applicability"]["jsdoc"]["matching_files"] == list(frozen)
+    assert plan["technical_applicability"]["js-fixture"]["matching_files"] == list(frozen)
     (source / ".gitattributes").write_text("*.jsx linguist-language=Vue\n")
     with pytest.raises(ValueError, match="Source snapshot changed"):
         setup.finish(result["setup_file"], decisions_for(result))
@@ -228,16 +239,16 @@ def test_deleted_evidence_unknown_recovery_and_source_configuration_drift(source
 
     unknown = started(source, files=["app.txt"])
     first = setup.finish(unknown["setup_file"], decisions_for(unknown, plain_text=False))
-    assert first["deferred_categories"] == ["jsdoc"]
+    assert first["deferred_categories"] == ["js-fixture"]
     assert {item["category"] for item in first["launches"]} == {"correctness", "security"}
     correction = started(source, files=["app.txt"])
     judgment = decisions_for(correction)
     judgment["language_groups"] = [{"files": ["app.txt"], "languages": [], "evidence": "Read plain-text fixture"}]
     corrected = setup.read(setup.finish(correction["setup_file"], judgment)["plan"])
-    assert corrected["technical_applicability"]["jsdoc"]["status"] == "not_applicable"
+    assert corrected["technical_applicability"]["js-fixture"]["status"] == "not_applicable"
 
 
-def test_detection_empty_scope_and_opt_out(source, monkeypatch):
+def test_detection_empty_scope_and_opt_out(source, gated_catalog, monkeypatch):
     empty = started(source, files=[".gitignore"])
     assert empty["scope"]["language_detection"] == {"records": {}, "unknown": {}}
     assert not setup.read(empty["decisions_file"])["language_groups"]
@@ -253,7 +264,7 @@ def test_detection_empty_scope_and_opt_out(source, monkeypatch):
     decisions = decisions_for(fallback)
     decisions["language_groups"][0].update(languages=["javascript"], evidence="Read the app declaration")
     plan = setup.read(setup.finish(fallback["setup_file"], decisions)["plan"])
-    assert plan["technical_applicability"]["jsdoc"]["status"] == "applicable"
+    assert plan["technical_applicability"]["js-fixture"]["status"] == "applicable"
 
 
 def test_snapshot_drift_does_not_replace_prepared_work(source):

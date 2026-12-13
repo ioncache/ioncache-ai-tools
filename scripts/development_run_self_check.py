@@ -491,7 +491,6 @@ class DevelopmentRunTests(unittest.TestCase):
                 standards = json.loads(job["prompt"].split("\nWriting standards: ", 1)[1].split("\n", 1)[0])
                 for key, entry in standards["standards"].items():
                     self.assertEqual(entry["sources"][0]["content"], phase["registry"][key]["sources"][0]["content"])
-                self.assertNotIn("jsdoc", standards["standards"])
                 self.assertNotIn("PROTOCOL.md", job["prompt"])
         result = subprocess.run(["node", str(SCRIPTS / "development_workflow_self_check.js"), "--writer-prompts"],
                                 input=json.dumps(jobs), capture_output=True, text=True, env=self.env)
@@ -7630,7 +7629,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(records[-1]["role"], "review-owner")
         self.assertTrue(all(item["event"] == "reported" for item in records))
         self.assertEqual({item["category"] for item in records if item["role"] == "reviewer"},
-                         monitoring.category_names() - {"jsdoc"})
+                         monitoring.category_names())
         observations, unavailable = models.observations(saved, "first")
         self.assertFalse(unavailable)
         self.assertEqual(len(observations), len(roles))

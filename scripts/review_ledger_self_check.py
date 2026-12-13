@@ -25,7 +25,7 @@ import review_assignments
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import pytest
-from self_check_support import run_main, uses_process
+from self_check_support import language_gated_catalog, run_main, uses_process
 
 
 HELPER = Path(__file__).with_name("review_ledger.py")
@@ -909,10 +909,13 @@ class ReviewLedgerTests(unittest.TestCase):
     def test_focused_development_requires_new_language_and_file_coverage(self):
         import development_review
 
+        gated = language_gated_catalog(review_assignments)
+        gated.start()
+        self.addCleanup(gated.stop)
         self.init("--completion-policy", "focused", "--max-loops", "1")
         store = self.folder / "development"
         data, baseline, _, passes = self.development_phase("full", store)
-        self.assertNotIn("jsdoc", baseline["required"])
+        self.assertNotIn("js-fixture", baseline["required"])
         self.send("start_review")
         self.send("review_done", passes=passes, checks=CHECKS)
         self.finding()
@@ -928,7 +931,7 @@ class ReviewLedgerTests(unittest.TestCase):
                 "client.js": {"languages": ["javascript"], "evidence": "JavaScript source fixture"},
             },
         })
-        self.assertIn("jsdoc", phase["required"])
+        self.assertIn("js-fixture", phase["required"])
         self.send("fixes_reviewed", passes=passes)
         self.decide(disposition="fixed")
         self.send("advance")
@@ -938,9 +941,9 @@ class ReviewLedgerTests(unittest.TestCase):
         report = self.cli(["status", self.ledger])
         checked = development_review.coverage(state, assignment, report, data)
         self.assertEqual(checked["files"], ["app.txt", "client.js"])
-        handoff["active"].pop("jsdoc")
+        handoff["active"].pop("js-fixture")
         Path(focused["handoff"]).write_text(json.dumps(handoff))
-        with self.assertRaisesRegex(ValueError, "jsdoc"):
+        with self.assertRaisesRegex(ValueError, "js-fixture"):
             development_review.coverage(state, assignment, report, data)
 
     @pytest.mark.state_logic
@@ -1004,6 +1007,9 @@ class ReviewLedgerTests(unittest.TestCase):
 
     @pytest.mark.state_logic
     def test_full_and_focused_phase_plans_resume_without_private_prompt_files(self):
+        gated = language_gated_catalog(review_assignments)
+        gated.start()
+        self.addCleanup(gated.stop)
         self.init()
         full = self.phase_plan("full")
         self.send("start_review", reason=json.dumps({"phase_plan": full}))
@@ -1039,9 +1045,9 @@ class ReviewLedgerTests(unittest.TestCase):
         self.send("resume")
         restored = json.loads(self.cli(["status", self.ledger])["history"][-2]["reason"])
         self.assertEqual(restored, stopped)
-        self.assertEqual(restored["phase_plan"]["technical_applicability"]["jsdoc"]["status"],
+        self.assertEqual(restored["phase_plan"]["technical_applicability"]["js-fixture"]["status"],
                          "not_applicable")
-        self.assertNotIn("jsdoc", restored["phase_plan"]["required"])
+        self.assertNotIn("js-fixture", restored["phase_plan"]["required"])
         self.assertEqual(self.state["phase"], "reviewing_fixes")
         self.assertEqual(len(self.state["loops"][0]["cycles"]), 1)
         self.assertFalse(Path(focused["request"]["scratch_directory"]).exists())

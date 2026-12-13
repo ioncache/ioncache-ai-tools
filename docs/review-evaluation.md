@@ -9,7 +9,7 @@ All Q01-Q10 cases have been exposed. They are regression/calibration material,
 not held out. The additional per-category positive and negative controls are
 also exposed calibration material.
 `stack_applicability_controls` adds native Python/Node tests, mixed-language
-JSDoc, Python identifier handling and Go API documentation pairs. These are
+documentation, Python identifier handling and Go API documentation pairs. These are
 prospective exposed controls, separate from the frozen comparison below.
 The offline mutation check validates that the Python/Node assertion controls
 distinguish broken production behavior; it does not score model responses.
@@ -60,10 +60,11 @@ hidden context is an observability limitation, not evidence of pristine context.
 Include technical applicability and native-stack controls, not just applicable
 positive/negative cases:
 
-- JavaScript-free Python and TypeScript targets launch no JSDoc worker while
-  retaining general documentation, contracts and unit-test quality.
-- Mixed targets, including embedded scripts, apply JSDoc rules only to actual
-  JavaScript. Unknown language facts defer that worker without completing the
+- Targets without a language-gated category's language launch no worker for it
+  while retaining general documentation, contracts and unit-test quality; no
+  shipped category is gated, so use a fixture category.
+- Mixed targets, including embedded scripts, apply a language-gated category
+  only to actual source in its language. Unknown language facts defer that worker without completing the
   review or stopping other categories; later evidence resolves the same phase.
 - Unit-test review finds meaningful assertion, mocking and isolation defects in
   Python unittest and Node's built-in tests. Valid native naming and lifecycle
@@ -80,8 +81,8 @@ trial records; do not rewrite them into passes under the corrected contract.
 
 Run two predeclared repetitions of each required composite and tiny-file case,
 and a bounded full/focused/interrupted-resumed/final-full sequence on each
-supported host. Exercise all 12 categories on applicable inputs, plus
-JavaScript-free cases that omit JSDoc by evidence. Include same-purpose scoped project
+supported host. Exercise all 11 categories on applicable inputs, plus
+cases that omit a language-gated category by evidence. Include same-purpose scoped project
 overrides, an additional project category, user-only exclusion provenance,
 writing-skill opt-outs and independent category settings.
 Concurrency restrictions must queue the roster rather than pool purposes.

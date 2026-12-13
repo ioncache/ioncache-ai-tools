@@ -202,6 +202,19 @@ def test_unreadable_progress_and_state_are_not_completion(state, monkeypatch):
                        "no completion can be inferred"}]
 
 
+def test_progress_recorded_for_a_retired_category_stays_readable_but_new_ones_are_rejected(state):
+    folder = Path(state["store"]) / "progress" / state["active"]["id"]
+    folder.mkdir(parents=True)
+    record = {"assignment": state["active"]["id"], "dispatch": 1, "role": "reviewer", "event": "started"}
+    (folder / "000001.json").write_text(json.dumps({**record, "category": "jsdoc"}))
+    records, error = monitoring.records(state, state["active"])
+    assert error is None
+    assert [item["category"] for item in records] == ["jsdoc"]
+    assert not monitoring.known_category("jsdoc")
+    (folder / "000001.json").write_text(json.dumps({**record, "category": "never-shipped"}))
+    assert monitoring.records(state, state["active"])[1] is not None
+
+
 def test_quiet_opt_out_keeps_detailed_monitoring_and_summary_available(state, monkeypatch, tmp_path):
     config = plugin_config.paths(state["root"])["copilot"][1]
     config.parent.mkdir(parents=True)

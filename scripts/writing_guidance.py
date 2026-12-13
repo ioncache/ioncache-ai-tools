@@ -18,7 +18,7 @@ FEATURE = "writer-quality-guidance"
 ROOT = Path(__file__).resolve().parents[1]
 WRITING_SKILLS = {
     "security": "security", "code-complexity": "code-complexity",
-    "comments": "comments", "jsdoc": "jsdoc", "unit-tests": "unit-tests",
+    "comments": "comments", "unit-tests": "unit-tests",
     "documentation": "documentation-writing", "design-coherence": "engineering-judgment",
 }
 
