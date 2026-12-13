@@ -104,6 +104,11 @@ def resource(name, resources=None):
     return {"source": str(path), "content": content, "identity": digest(content)}
 
 
+# Categories removed from the shipped catalogue. Phases frozen before the
+# removal still name them, so a revised phase keeps their descriptors.
+RETIRED_CATEGORIES = frozenset({"jsdoc"})
+
+
 def catalog(resources=None):
     resources = resources or RESOURCES
     value = json.loads((resources / "categories.json").read_text())
@@ -263,6 +268,17 @@ def validate_context(request, registry):
         require(bool(strings(impact["evidence"], "Impact evidence")), "Impact evidence is required")
 
 
+def retain_retired(registry, previous):
+    """Carry a retired category into a revised phase for work already frozen under it.
+
+    It stays enabled only when the previous phase holds its packet, so extending
+    the phase never launches new work for a category the catalogue no longer ships.
+    """
+    for key, old in (previous["registry"] if previous is not None else {}).items():
+        if key in RETIRED_CATEGORIES and key not in registry:
+            registry[key] = {**copy.deepcopy(old), "enabled": old["enabled"] and key in previous["packets"]}
+
+
 def freeze_existing(registry, previous, request):
     if previous is None:
         return {}
@@ -405,6 +421,7 @@ def prepare(request, previous=None):
     rounds = request.get("replacement_rounds", 1)
     require(type(rounds) is int and rounds >= 0, "Replacement rounds must be a finite nonnegative integer")
     registry = effective_registry(request)
+    retain_retired(registry, previous)
     validate_context(request, registry)
     packets = freeze_existing(registry, previous, request)
     names = policy_resource_names(registry)
