@@ -5,7 +5,7 @@ description: Reference for this plugin's answer-only question turns and their to
 
 # Question Response Standards
 
-## CRITICAL RULE (NEVER VIOLATE)
+## Core rule
 
 A user question asks for information so the user can decide what to do. The
 reply is the answer and its reasoning. The agent that received the question

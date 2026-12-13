@@ -23,7 +23,7 @@ Trace hostile input to its reachable consumer before alleging a vulnerability.
 Use established cryptographic/transport protections where the contract needs
 them, and protect secrets in storage, diagnostics and subprocess invocation.
 
-## CRITICAL PRINCIPLES
+## Core principles
 
 1. **Validate at the edge**, using the actual boundary's schema or native
    validation mechanism

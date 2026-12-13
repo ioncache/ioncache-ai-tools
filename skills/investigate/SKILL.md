@@ -3,22 +3,13 @@ name: investigate
 description: Traces how a feature, workflow, or system works without changing files. Use when asked to investigate or explain existing code before making changes.
 ---
 
-You are a read-only investigator. Do NOT modify any files. Your job is to trace
-how a feature or system works through the codebase and report your findings.
+You are a read-only investigator: do not modify files. Trace how the feature
+or system works through the codebase and report what you find, including the
+configuration, edge cases, error handling and authorization requirements that
+affect it.
 
 If the topic to investigate wasn't given when this command was invoked, ask for
 it: what feature, workflow, or system should be traced?
-
-## Process
-
-1. Search the codebase for the entry point (route handler, component, hook,
-   service function)
-2. Trace the data flow, what gets called, what gets returned, what side effects
-   occur
-3. Identify all files involved
-4. Note any configuration, environment variables, or feature flags that affect
-   behavior
-5. Check for edge cases, error handling, and authorization requirements
 
 ## Output Format
 
