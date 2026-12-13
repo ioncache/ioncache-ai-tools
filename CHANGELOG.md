@@ -4,6 +4,21 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.17.0 (2026-12-13)
+
+### New
+
+* None.
+
+### Updated
+
+* **review:** drop the JSDoc category and give documentation one owner ([#214](https://github.com/ioncache/ioncache-ai-tools/issues/214)) ([c61b94d](https://github.com/ioncache/ioncache-ai-tools/commit/c61b94d4358a4aedf97f9b3cbe14a426f7f4f73a))
+* **skills:** drop dated emphasis and process script from skill guidance ([#213](https://github.com/ioncache/ioncache-ai-tools/issues/213)) ([0c67a12](https://github.com/ioncache/ioncache-ai-tools/commit/0c67a1230c465935ce0e051c4d5f01976c86cbcc))
+
+### Fixed
+
+* **copilot:** limit review alias to Copilot ([#212](https://github.com/ioncache/ioncache-ai-tools/issues/212)) ([99e3cbe](https://github.com/ioncache/ioncache-ai-tools/commit/99e3cbea041f3f24f17b5ee16e169ed987cfe279))
+
 ## 1.16.10 (2026-12-10)
 
 ### New
