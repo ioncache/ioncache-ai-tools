@@ -268,8 +268,8 @@ through the current worktree, including committed changes and non-ignored
 untracked files. Recompute it after fixes.
 Do not use only changes made since the review began. Prepare a schema-4 phase
 plan with `review_assignments.py`.
-Every enabled general category gets its own whole-scope worker; dispatch JSDoc
-only for evidenced JavaScript, not TypeScript. Unknown language facts leave the
+Every enabled general category gets its own whole-scope worker; dispatch a
+language-gated category only for source evidenced in its language. Unknown language facts leave the
 affected coverage unresolved, not a fence on other categories. Writing-skill
 opt-outs do not remove review categories. Small changes do not permit combining
 purposes. `sweep-first` changes order only, without sharing its conclusions.

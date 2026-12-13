@@ -11,9 +11,9 @@ check their own file-level applicability and record a reason if nothing applies.
 ## Technical applicability
 
 Before dispatch, record objective source-language evidence under PACKETS.md's
-`language_inventory`. JSDoc has a JavaScript prerequisite: do not launch it for
-TypeScript-only or other JavaScript-free scope. Embedded JavaScript counts;
-another language or a repository-wide label does not make every path JavaScript.
+`language_inventory`. A category with a language prerequisite is not launched
+for scope without that language. Embedded source counts; another language or a
+repository-wide label does not make every path that language.
 Keep the full candidate inventory in each dispatched packet.
 
 Only complete, evidenced classification can establish that a language is absent.

@@ -135,8 +135,7 @@ before allocating passes. Apply the actionability policy to recommendations
 as well as presentation.
 
 Every enabled general category and additional project purpose runs by default.
-Resolve explicit language prerequisites from source evidence before dispatch;
-JSDoc runs only for JavaScript scope, not TypeScript or other languages.
+Resolve explicit language prerequisites from source evidence before dispatch.
 Missing dedicated language/framework guidance does not remove general coverage.
 No automatic exclusions, suggested exclusions or category-selection question.
 Same-purpose project requirements enter the owning category's packet rather

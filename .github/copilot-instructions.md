@@ -177,8 +177,9 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   review the actual correction delta while preserving HEAD/index ownership.
 - `review_assignments.py` freezes source-language evidence and all policy
   resources in schema-4 phase plans with unique report namespaces, separately
-  from review switches and user exclusions. JSDoc requires
-  JavaScript; general categories adapt to the actual stack. Unknown language
+  from review switches and user exclusions. A category with a language
+  prerequisite requires matching source (none ships today); general categories
+  adapt to the actual stack. Unknown language
   facts leave coverage unresolved, not a permission fence. Retain old evidence
   and consumed work when a corrected contract requires a new phase.
   `review_progress.py` checks per-report assessment readiness and the final merge,

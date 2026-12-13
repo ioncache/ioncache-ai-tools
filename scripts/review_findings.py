@@ -10,6 +10,8 @@ import re
 import review_assignments as records
 
 
+# "jsdoc" is a retired category; its prefix stays so finding IDs recorded by
+# earlier reviews still validate when their ledgers are read.
 PREFIXES = {
     "correctness": "COR", "security": "SEC", "integration": "INT",
     "code-complexity": "CPL", "comments": "CMT", "jsdoc": "JSD",

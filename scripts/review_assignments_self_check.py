@@ -26,7 +26,7 @@ import review_assembly
 import review_comments
 import report_json
 import writing_guidance
-from self_check_support import run_main
+from self_check_support import language_gated_catalog, run_main
 
 
 HELPER = Path(__file__).with_name("review_assignments.py")
@@ -41,6 +41,9 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.root.mkdir()
         self.scratch = self.home / "private"
         self.scratch.mkdir()
+        self.gated = language_gated_catalog(assignments)
+        self.gated.start()
+        self.addCleanup(self.gated.stop)
         features = {row["feature"]: True for row in assignments.catalog()["categories"]}
         self.request = {
             "objective": "Exercise bounded review records", "kind": "full",
@@ -356,7 +359,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         inputs = {"root": str(self.root), "phase": phase}
         with patch.object(assignments, "resource", side_effect=AssertionError("Must use frozen sources")):
             bundle = writing_guidance.prepare(inputs, settings)
-        self.assertNotIn("jsdoc", bundle["standards"])
+        self.assertNotIn("js-fixture", bundle["standards"])
         self.assertEqual(bundle["standards"]["unit-tests"]["project_sources"],
                          phase["packets"]["unit-tests"]["instruction_set"]["project_sources"])
         for key, standard in bundle["standards"].items():
@@ -365,9 +368,9 @@ class ReviewAssignmentTests(unittest.TestCase):
             "view.component": {"languages": ["html", "javascript"], "evidence": "Inspected embedded script"},
         }}
         expanded = writing_guidance.prepare({**inputs, "context": context}, settings)
-        self.assertEqual(expanded["standards"]["jsdoc"]["sources"], phase["registry"]["jsdoc"]["sources"])
+        self.assertEqual(expanded["standards"]["js-fixture"]["sources"], phase["registry"]["js-fixture"]["sources"])
         context["language_inventory"]["view.component"]["languages"] = ["typescript"]
-        self.assertNotIn("jsdoc", writing_guidance.prepare({**inputs, "context": context}, settings)["standards"])
+        self.assertNotIn("js-fixture", writing_guidance.prepare({**inputs, "context": context}, settings)["standards"])
         settings["disabled_skills"] = ["skill:comments"]
         opted_out = writing_guidance.prepare(inputs, settings)
         self.assertNotIn("comments", opted_out["standards"])
@@ -534,12 +537,12 @@ class ReviewAssignmentTests(unittest.TestCase):
             assignments.prepare(self.request)
         self.request["exclusions"] = []
         self.request.pop("language_inventory")
-        self.request["review_options"]["configuration"]["review_features"]["review-jsdoc"] = False
+        self.request["review_options"]["configuration"]["review_features"]["review-js-fixture"] = False
         plan = assignments.prepare(self.request)
-        self.assertNotIn("jsdoc", plan["packets"])
+        self.assertNotIn("js-fixture", plan["packets"])
         self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
 
-    def test_non_javascript_scopes_keep_general_review_without_a_jsdoc_worker(self):
+    def test_non_javascript_scopes_keep_general_review_without_a_js_fixture_worker(self):
         for name, languages in (("app.py", ["python"]), ("app.ts", ["typescript"]),
                                 ("View.vue", ["html", "typescript"])):
             with self.subTest(name=name):
@@ -549,9 +552,9 @@ class ReviewAssignmentTests(unittest.TestCase):
                     name: {"languages": languages, "evidence": "Inspected fixture source language"},
                 }
                 plan = assignments.prepare(request)
-                self.assertNotIn("jsdoc", plan["required"])
-                self.assertNotIn("jsdoc", plan["packets"])
-                self.assertEqual(plan["technical_applicability"]["jsdoc"]["status"], "not_applicable")
+                self.assertNotIn("js-fixture", plan["required"])
+                self.assertNotIn("js-fixture", plan["packets"])
+                self.assertEqual(plan["technical_applicability"]["js-fixture"]["status"], "not_applicable")
                 self.assertTrue({"unit-tests", "documentation", "integration", "test-coverage",
                                  "security", "comments"} <= set(plan["required"]))
                 self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
@@ -562,11 +565,11 @@ class ReviewAssignmentTests(unittest.TestCase):
             "languages": ["html", "javascript"], "evidence": "Inspected JavaScript script block",
         }
         plan = assignments.prepare(self.request)
-        decision = plan["technical_applicability"]["jsdoc"]
+        decision = plan["technical_applicability"]["js-fixture"]
         self.assertEqual(decision["status"], "applicable")
         self.assertEqual(decision["matching_files"], ["View.vue"])
         self.assertEqual(decision["unclassified_files"], ["types.ts"])
-        packet = plan["packets"]["jsdoc"]
+        packet = plan["packets"]["js-fixture"]
         self.assertEqual(packet["candidate_files"], self.request["files"])
         self.assertEqual(packet["scope_files"], self.request["files"])
         self.assertEqual(packet["technical_applicability"], decision)
@@ -589,23 +592,23 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertTrue(result["structurally_complete"], result)
         self.assertEqual(result["replacement_rounds_used"]["security"], 1)
         request = copy.deepcopy(self.request)
-        request["review_options"]["configuration"]["review_features"]["review-jsdoc"] = False
+        request["review_options"]["configuration"]["review_features"]["review-js-fixture"] = False
         revised = assignments.prepare(request, plan)
-        handoff["active"].pop("jsdoc")
+        handoff["active"].pop("js-fixture")
         result = assignments.check(revised, handoff)
         self.assertTrue(result["structurally_complete"], result)
         self.assertEqual(result["replacement_rounds_used"]["security"], 1)
-        self.assertEqual(revised["packets"]["jsdoc"], plan["packets"]["jsdoc"])
+        self.assertEqual(revised["packets"]["js-fixture"], plan["packets"]["js-fixture"])
 
     def test_unknown_language_defers_only_specific_worker_and_recovers_without_replay(self):
         self.request["language_inventory"].pop("consumer.py")
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
         original = copy.deepcopy(handoff)
-        self.assertNotIn("jsdoc", plan["packets"])
+        self.assertNotIn("js-fixture", plan["packets"])
         pending = assignments.check(plan, handoff)
         self.assertFalse(pending["structurally_complete"])
-        self.assertEqual(pending["unresolved_applicability"], ["jsdoc"])
+        self.assertEqual(pending["unresolved_applicability"], ["js-fixture"])
         self.assertEqual(pending["missing_categories"], [])
         self.assertIn("other authorized work", " ".join(pending["errors"]))
         for languages in (["python"], ["javascript"]):
@@ -619,9 +622,9 @@ class ReviewAssignmentTests(unittest.TestCase):
                 for key, packet in plan["packets"].items():
                     self.assertEqual(revised["packets"][key], packet)
                 if languages == ["javascript"]:
-                    added = self.attempt(revised["packets"]["jsdoc"])
+                    added = self.attempt(revised["packets"]["js-fixture"])
                     recovered["attempts"].append(added)
-                    recovered["active"]["jsdoc"] = [added["id"]]
+                    recovered["active"]["js-fixture"] = [added["id"]]
                 result = assignments.check(revised, recovered)
                 self.assertTrue(result["structurally_complete"], result)
                 self.assertEqual(result["unresolved_applicability"], [])
@@ -634,7 +637,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         request = copy.deepcopy(self.request)
         request.pop("language_inventory")
         plan = assignments.prepare(request)
-        self.assertEqual(plan["technical_applicability"]["jsdoc"]["status"], "unknown")
+        self.assertEqual(plan["technical_applicability"]["js-fixture"]["status"], "unknown")
         request = copy.deepcopy(self.request)
         request["language_inventory"]["producer.py"]["evidence"] = ""
         with self.assertRaisesRegex(ValueError, "evidence"):
@@ -659,7 +662,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new phase"):
             assignments.prepare(changed, plan)
         tampered = copy.deepcopy(plan)
-        tampered["technical_applicability"]["jsdoc"]["status"] = "applicable"
+        tampered["technical_applicability"]["js-fixture"]["status"] = "applicable"
         tampered.pop("identity")
         with self.assertRaisesRegex(ValueError, "applicability"):
             assignments.check(assignments.seal(tampered), self.handoff(plan))
@@ -1346,7 +1349,7 @@ class ReviewAssignmentTests(unittest.TestCase):
         original = {str(resources / name): (resources / name).read_text() for name in names}
         with patch.object(assignments, "RESOURCES", resources):
             plan = assignments.prepare(self.request)
-            self.assertNotIn("jsdoc", plan["packets"])
+            self.assertNotIn("js-fixture", plan["packets"])
             self.assertNotIn("unit-tests", plan["packets"])
             for name in names:
                 path = resources / name
@@ -1358,7 +1361,7 @@ class ReviewAssignmentTests(unittest.TestCase):
             request["review_options"]["configuration"]["review_features"]["review-unit-tests"] = True
             revised = assignments.prepare(request, json.loads(json.dumps(plan)))
             fresh = assignments.prepare(request)
-        for category in ("jsdoc", "unit-tests"):
+        for category in ("js-fixture", "unit-tests"):
             for source in revised["packets"][category]["instruction_set"]["sources"]:
                 if source["source"] in original:
                     self.assertEqual(source["content"], original[source["source"]], source["source"])
@@ -1449,6 +1452,7 @@ class ReviewAssignmentTests(unittest.TestCase):
                                      f"{path} loads a composer or another category")
 
     def test_assessment_consumers_resolve_policy_modules_and_controls_cover_the_registry(self):
+        self.gated.stop()  # this test checks the shipped catalog, not the language-gated fixture
         root = assignments.RESOURCES.parent.parent
         consumers = ["review-code/CONTRACTS.md", "review-validate-fix-loop/WORKFLOW.md",
                      "review-triage-loop/WORKFLOW.md", "verify-unresolved-pr-comments/SKILL.md"]

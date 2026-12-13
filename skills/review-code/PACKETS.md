@@ -102,8 +102,8 @@ Neither `unknown` nor `not_applicable` launches a language-specific worker;
 
 Inspect actual source languages, including embedded scripts, rather than assuming
 all files share the repository's main language or treating a file extension as
-complete evidence for mixed-language content. JSDoc requires JavaScript, not
-TypeScript. A missing language/framework guide is not evidence of language absence.
+complete evidence for mixed-language content. A language prerequisite is met
+only by that language, not a related one. A missing language/framework guide is not evidence of language absence.
 The caller records source facts, not a predicted usefulness judgment.
 
 The current phase-plan schema is 4; the catalog and ledger event schemas are

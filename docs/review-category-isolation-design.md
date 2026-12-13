@@ -24,7 +24,7 @@ Repository and explicit path/file reviews also include unchanged files within
 their requested scope. Every worker receives the whole candidate-file inventory,
 checks its own applicability, and reads necessary callers and implementations.
 An explicit language prerequisite is resolved from source evidence before
-dispatch; JSDoc is JavaScript-only. Remaining file-level applicability is a
+dispatch. Remaining file-level applicability is a
 worker outcome, not a predicted-value shortcut. Missing a dedicated language
 guide does not remove general review responsibilities.
 
@@ -67,8 +67,7 @@ loading the review workflow, read-only protocol, or reporting machinery.
 | --- | --- |
 | `security` | Stack-neutral trust boundaries, authorization, untrusted input, injection, secrets, unsafe disclosure, and relevant cryptographic/transport contracts. Framework examples are conditional, not the applicability test for the category. |
 | `code-complexity` | Responsibility, parameters, nesting, and structural complexity, with concrete maintenance consequences rather than metric-only fix demands. |
-| `comments` | Necessary implementation rationale and accurate native API documentation, with distinct rules for their different purposes. |
-| `jsdoc` | JavaScript-only documented parameter/return/error contracts and JSDoc conventions; not TypeScript. |
+| `comments` | Necessary inline implementation rationale, accurate about present code. Caller-facing API documentation belongs to `documentation`. |
 | `unit-tests` | Framework-adaptive assertion quality, isolation, mocking and cleanup; Vitest conventions apply only to actual Vitest suites. |
 | `documentation` | Consequential accuracy of usage/operational documentation and existing writing conventions. |
 | `design-coherence` | Objective fit, responsibility ownership, justified abstractions, and coherent compatibility decisions. |
@@ -168,7 +167,7 @@ pull in other categories, directly or through a generic composer.
 
 | Static source role | Current skills |
 | --- | --- |
-| Category-specific | `security`, `code-complexity`, `comments`, `jsdoc`, `unit-tests` |
+| Category-specific | `security`, `code-complexity`, `comments`, `unit-tests` |
 | Composable generic guidance | `engineering-judgment`, `documentation-writing` |
 | Workflow/interaction | `answer-questions`, `create-worktree`, `investigate`, `post-pr-review-comments`, `prompt-output`, `review-code`, `review-dependabot-pr`, `review-triage-loop`, `review-validate-fix-loop`, `triage-errors`, `verify-unresolved-pr-comments`, `write-pr-descriptions` |
 
@@ -227,7 +226,7 @@ Move each current correctness obligation deliberately, preserving its substance:
 | Existing obligation in `CRITERIA.md` | Discovery owner |
 | --- | --- |
 | Objective fit, duplication, abstractions, responsibility ownership | `design-coherence` |
-| Actual argument/return/error/side-effect contracts at callers | `integration`; `jsdoc` independently checks what is documented |
+| Actual argument/return/error/side-effect contracts at callers | `integration`; `documentation` independently checks what is documented |
 | Swallowed errors, stale state/races, cleanup, mode/flag interactions | `correctness` |
 | Enumeration/pagination, partial results, batch completion, retry results | `correctness` |
 | Module boundaries, moved/shared consumers, events and readiness prerequisites | `integration` |
@@ -255,7 +254,7 @@ secret-handling boundaries instead of treating Fastify examples as universal.
 - `assessment/COMMON.md`: validity, consequence, confidence, severity,
   uncertainty, duplicates, and `Act`/`Decide`/`Investigate`/`None`.
 - `assessment/DOCUMENTATION.md`: existing consequential-accuracy/materiality
-  policy, used by documentation/JSDoc/comments and by adjudication.
+  policy, used by documentation/comments and by adjudication.
 - `assessment/TESTS.md`: existing meaningful-coverage/test-gap assessment,
   used by test passes and adjudication.
 - `ASSESSMENT.md`: an index for roles assessing supplied claims; it composes
@@ -339,10 +338,11 @@ The specialist owns semantic trace completeness; set arithmetic cannot prove it.
 An indivisible file/trace beyond allowed capacity remains incomplete.
 Concurrency alone is handled by queuing, not sharding or bundling.
 
-With all 12 categories enabled and JavaScript evidenced, a phase needs at least
-13 workers in flat mode (12 specialists plus adjudicator), or 14 in nested mode
-(also a coordinator), before extra project categories, validators, retries or
-capacity shards. Verified JavaScript-free scope uses one fewer worker per phase.
+With all 11 categories enabled, a phase needs at least 12 workers in flat mode
+(11 specialists plus adjudicator), or 13 in nested mode (also a coordinator),
+before extra project categories, validators, retries or capacity shards. A
+language-gated category, none of which ships today, would add one worker only
+where its language is evidenced.
 Full/focused/full confirmation applies each phase's own language evidence rather
 than assuming a fixed total.
 This is a stated consequence of isolation, not a target count or hidden budget.
@@ -492,7 +492,7 @@ No models run in self-checks. Tests below establish structure or bookkeeping:
 | Case | Discriminating assertion |
 | --- | --- |
 | Catalog, scopes, and tiny input | Expected general and evidenced language-specific IDs, with the whole candidate inventory in every dispatched packet. |
-| Technical applicability and recovery | Python/TS-only scopes omit JSDoc without losing generic coverage; mixed/embedded JavaScript dispatches it. Unknown facts remain incomplete, then resolve by extending the same phase without replay or refunded attempts. Changed frozen facts and old plan schemas require a counted new phase. |
+| Technical applicability and recovery | A category with a language prerequisite is omitted for scopes without that language and dispatched for mixed/embedded source, without losing generic coverage. Unknown facts remain incomplete, then resolve by extending the same phase without replay or refunded attempts. Changed frozen facts and old plan schemas require a counted new phase. |
 | Old skill opt-outs versus new review switches | Old disabled writing skills leave coverage enabled; each explicit review switch removes only its category. |
 | Same-category project rules | One packet/worker obligation with recorded project precedence, not conflicting duplicate defaults. |
 | Additional project categories | A request-local descriptor survives Prepare/Check and ledger-plan round trips without a shipped feature key. Explicit language prerequisites use source evidence; general purposes remain required unless explicitly excluded. No selection prompt or generated exclusion. |
@@ -565,7 +565,6 @@ Strip oracle fields and labels from reviewer inputs.
 | Security | Python authorization or untrusted-path failure / enforced boundary |
 | Complexity | Structure with a concrete maintenance hazard / cohesive code exceeding a numeric preference |
 | Comments | Misleading current operational rationale / inconsequential historical note |
-| JSDoc | Documented type misleading a real caller / accurate nonpreferred type formatting |
 | Unit-test quality | Assertions or mocks hiding a supported failure in the actual framework / meaningful native assertions without imported Vitest conventions |
 | Documentation | Consequential wrong operational command / harmless historical wording |
 | Design coherence | Duplicated ownership producing incompatible rules / justified abstraction |

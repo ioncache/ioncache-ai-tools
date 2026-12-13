@@ -16,8 +16,7 @@ The supplied standards contain the same category source contents used by review
 packets, without discovery protocols or assessment assignments. Apply each
 standard only to the kinds of changes it describes. General standards adapt to
 the actual language and framework. Vitest conventions apply only to Vitest
-suites. JSDoc applies only to JavaScript, including evidenced embedded JavaScript,
-never to TypeScript or other languages.
+suites.
 
 Before writing, resolve actual language and project evidence with the supplied
 helper command. Replace its context path with your own private JSON file outside
