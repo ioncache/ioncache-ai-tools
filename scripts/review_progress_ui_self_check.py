@@ -51,24 +51,25 @@ def test_preparation_transitions_to_observed_workers_without_writing_records(sou
     review_setup.finish(started["setup_file"], decisions_for(started))
     snapshot = display.read(manifest)
     assert snapshot["enabled"] and not snapshot["done"]
-    assert "0 active, 0/2 terminal, 2 queued" in snapshot["message"]
+    assert snapshot["view"]["queued"] == 2 and snapshot["view"]["running"] == []
 
 
 def test_projection_matches_runner_and_tracks_native_status_changes(review):
     first = display.read(Path(review.path))
     before = Path(review.manifest["run_log"]).read_bytes()
-    assert review.started["scope"]["root"] in first["message"]
-    assert "(fixture): Native CLI workers:" in first["message"]
-    assert first["message"].endswith("0 active, 0/2 terminal, 2 queued")
+    assert review.started["scope"]["root"] in first["view"]["title"]
+    assert first["view"]["title"].endswith("(fixture)")
+    assert first["view"]["queued"] == 2 and first["view"]["running"] == [] and first["view"]["failed"] == []
+    assert [(row["label"], row["done"], row["total"]) for row in first["view"]["groups"]] == [("reviewers", 0, 2)]
     assert Path(review.manifest["run_log"]).read_bytes() == before
     review.register("security-initial")
     active = display.read(Path(review.path))
-    assert "1 active" in active["message"] and "security (registered)" in active["message"]
-    assert active["signature"] != first["signature"]
+    assert [row["name"] for row in active["view"]["running"]] == ["security"]
+    assert isinstance(active["view"]["running"][0]["seconds"], int) and active["view"]["queued"] == 1
     review.terminal("security-initial", status="failed", failure="runtime")
     failed = display.read(Path(review.path))
-    assert "failed/cancelled: security-initial" in failed["message"]
-    assert failed["signature"] != active["signature"]
+    assert [row["name"] for row in failed["view"]["failed"]] == ["security"]
+    assert isinstance(failed["view"]["failed"][0]["seconds"], int) and failed["view"]["running"] == []
     assert not failed["done"]
 
 
@@ -104,8 +105,11 @@ def test_finished_runner_displays_closure_without_relaunching_workers(source, na
     capsys.readouterr()
     before = list(launches)
     snapshot = display.read(Path(review.path))
-    assert snapshot["done"] and "review ended: complete" in snapshot["message"]
-    assert "0 active, 5/5 terminal, 0 queued" in snapshot["message"]
+    view = snapshot["view"]
+    assert snapshot["done"] and view["ended"] == "complete"
+    assert view["queued"] == 0 and view["running"] == [] and view["failed"] == []
+    assert sum(row["total"] for row in view["groups"]) == 5
+    assert all(row["done"] == row["total"] for row in view["groups"])
     text = (review.private / "runner/report.md").read_text()
     assert snapshot["report"]["text"] == text
     assert ("### Agents" in text) is details
@@ -303,7 +307,7 @@ export function register(on) {
         assert receipt["report"] == str(review.private / "runner/report.md")
         assert "### Agents" not in completion_text
     else:
-        assert any("0 active, 0/2 terminal, 2 queued" in text for text in messages), result.stdout
-        assert any("1 active, 0/2 terminal, 1 queued" in text for text in messages), result.stdout
-        assert any("without a retained final report or closed review lifecycle" in text for text in messages), result.stdout
-    assert "[API REQUEST]" not in debug.read_text()
+        assert len(messages) == 1 and "without a retained final report or closed review lifecycle" in messages[0], messages
+    log = debug.read_text()
+    assert "failed to load" not in log and "hook skipped" not in log, log
+    assert "[API REQUEST]" not in log

@@ -153,16 +153,20 @@ closing an incomplete canonical report. Continue that recovery without asking
 for permission already supplied by the review request; preserve originals,
 never guess missing evidence, and resume the same manifest without rediscovery.
 
-The runner emits native worker counts and active purposes to stderr when their
-state changes, with a heartbeat every 30 seconds. These are separate CLI
+The runner emits a multi-line progress block to stderr when worker state changes,
+with a heartbeat every 30 seconds: the start time and total elapsed time, completed
+counts per role, the queued count, each running worker with its own running time,
+and any failed workers with how long they ran, and incomplete workers. These are separate CLI
 processes, not agents in the caller's task-tool list. Terminal process counts do
 not establish complete review coverage; incomplete results and native failures
 remain visible. `inspect` returns observed worker identities, statuses, results
 and elapsed run time without launching or changing work.
-Claude Code 2.1.332+ also shows these updates directly in its transcript through
-the plugin's native mod, including while the launch command runs in the background.
-The display reads the existing lifecycle records every five seconds and shows
-state changes without repeating unchanged heartbeats. It starts no model turns, changes no
+Claude Code 2.1.332+ also shows the same progress as a coloured band above the
+prompt through the plugin's native mod, including while the launch command runs
+in the background. The display reads the existing lifecycle records every five
+seconds and redraws the band in place, so running times keep counting. When the
+review ends it removes the band and leaves one permanent summary row with the final
+counts, total time and failures, ahead of any report. It starts no model turns, changes no
 status-line settings, and does not alter the command or its result. It observes
 only root-session review commands, not a child's work or another session's runs.
 Automatic progress stops when disabled. The observer stays until any enabled

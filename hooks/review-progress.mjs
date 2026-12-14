@@ -16,10 +16,83 @@ async function helper($, cwd, args, stdin) {
   return JSON.parse(result.stdout);
 }
 
-function stop(watch) {
+function clearBand($, watch) {
+  if (watch.session.bands.delete(watch.manifest)) $.ui.invalidate('ui.render');
+}
+
+function stop($, watch) {
   watch.active = false;
+  clearBand($, watch);
   try { watch.timer?.cancel(); } catch {}
   if (watch.session.watches.get(watch.manifest) === watch) watch.session.watches.delete(watch.manifest);
+}
+
+const LABEL_WIDTH = 12;
+const GROUP_COLORS = { reviewers: 'green', adjudicators: 'yellow' };
+
+function clean(value) {
+  return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
+}
+
+function duration(seconds) {
+  const s = String(seconds % 60).padStart(2, '0');
+  return seconds >= 3600
+    ? `${Math.floor(seconds / 3600)}h ${String(Math.floor(seconds % 3600 / 60)).padStart(2, '0')}m ${s}s`
+    : `${Math.floor(seconds / 60)}m ${s}s`;
+}
+
+function validView(view) {
+  const text = value => typeof value === 'string';
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  const names = value => Array.isArray(value) && value.every(text);
+  return view && text(view.title) && text(view.started) && count(view.elapsed) && count(view.queued)
+    && Array.isArray(view.groups) && view.groups.every(group => text(group.label) && count(group.done)
+      && count(group.total) && count(group.filled) && count(group.width) && group.filled <= group.width)
+    && Array.isArray(view.running)
+    && view.running.every(item => text(item.name) && (item.seconds === null || count(item.seconds)))
+    && Array.isArray(view.failed)
+    && view.failed.every(item => text(item.name) && (item.seconds === null || count(item.seconds)))
+    && names(view.incomplete) && (view.ended === null || text(view.ended));
+}
+
+function bandRow($, label, children) {
+  const { Box, Text } = $.ui.resolve({ surface: 'terminal', plugin: 'ioncache-ai-tools', component: 'reviewprogress' });
+  return Box({ flexDirection: 'row', children: [
+    Text({ dimColor: true, children: [`  ${clean(label).padEnd(LABEL_WIDTH)}  `] }), ...children,
+  ] });
+}
+
+function bandView($, view) {
+  const { Box, Text } = $.ui.resolve({ surface: 'terminal', plugin: 'ioncache-ai-tools', component: 'reviewprogress' });
+  const rows = [Box({ flexDirection: 'row', children: [
+    Text({ bold: true, children: [`review${view.title ? ` · ${clean(view.title)}` : ''}`] }),
+    Text({ dimColor: true, children: [`    started ${clean(view.started)} · elapsed `] }),
+    Text({ bold: true, children: [duration(view.elapsed)] }),
+  ] }), Text({ children: [' '] })];
+  for (const group of view.groups) {
+    const color = GROUP_COLORS[group.label] ?? 'cyan';
+    rows.push(bandRow($, group.label, [
+      Text({ color, children: ['█'.repeat(group.filled)] }),
+      Text({ color: 'gray', children: ['░'.repeat(group.width - group.filled)] }),
+      Text({ children: [` ${group.done}/${group.total}`] }),
+    ]));
+  }
+  if (view.queued) rows.push(bandRow($, 'queued', [Text({ dimColor: true, children: [String(view.queued)] })]));
+  const width = Math.max(0, ...view.running.map(item => clean(item.name).length));
+  view.running.forEach((item, index) => rows.push(bandRow($, index ? '' : 'running', [
+    Text({ color: 'yellow', children: [clean(item.name).padEnd(width)] }),
+    Text({ dimColor: true, children: [`  ${item.seconds === null ? 'starting' : duration(item.seconds)}`] }),
+  ])));
+  const failedWidth = Math.max(0, ...view.failed.map(item => clean(item.name).length));
+  view.failed.forEach((item, index) => rows.push(bandRow($, index ? '' : 'failed', [
+    Text({ color: 'red', children: [clean(item.name).padEnd(failedWidth)] }),
+    ...(item.seconds === null ? [] : [Text({ dimColor: true, children: [`  ran ${duration(item.seconds)}`] })]),
+  ])));
+  view.incomplete.forEach((name, index) => rows.push(bandRow($, index ? '' : 'incomplete', [
+    Text({ color: 'red', children: [clean(name)] }),
+  ])));
+  if (view.ended !== null) rows.push(bandRow($, 'ended', [Text({ children: [clean(view.ended)] })]));
+  return Box({ flexDirection: 'column', children: rows });
 }
 
 function reportChunks(text) {
@@ -68,17 +141,32 @@ async function showReport($, watch, report) {
   }
 }
 
+async function showSummary($, watch, snapshot) {
+  const { summaries } = watch.session;
+  if (summaries.has(watch.manifest) || snapshot.view.ended === null || typeof snapshot.message !== 'string') return;
+  summaries.add(watch.manifest);
+  try {
+    await $.session.append({ message: {
+      type: 'system', name: 'ioncache-ai-tools.reviewprogress',
+      content: [{ type: 'text', text: snapshot.message }], data: { view: snapshot.view },
+    } });
+  } catch {}
+}
+
 async function showProgress($, watch, snapshot) {
-  if (!snapshot.enabled) return;
-  const signature = snapshot.pending === true ? 'pending' : snapshot.signature;
-  const message = snapshot.pending === true
-    ? 'Preparing review; native worker records are not available yet.' : snapshot.message;
-  if (typeof signature !== 'string' || typeof message !== 'string') throw new Error(UNAVAILABLE);
   if (!watch.active) return;
-  if (watch.failed || signature !== watch.signature) {
-    notice($, message);
-    watch.signature = signature;
+  if (!snapshot.enabled) {
+    clearBand($, watch);
+    return;
   }
+  if (snapshot.pending !== true && !validView(snapshot.view)) throw new Error(UNAVAILABLE);
+  if (snapshot.pending !== true) await showSummary($, watch, snapshot);
+  if (snapshot.pending !== true && snapshot.view.ended !== null) {
+    clearBand($, watch);
+    return;
+  }
+  watch.session.bands.set(watch.manifest, snapshot.pending === true ? null : snapshot.view);
+  $.ui.invalidate('ui.render');
 }
 
 async function refresh($, watch) {
@@ -87,7 +175,7 @@ async function refresh($, watch) {
     const snapshot = await helper($, watch.cwd, ['read', watch.manifest]);
     if (!watch.active) return;
     if (snapshot.enabled === false && snapshot.report_enabled !== true) {
-      stop(watch);
+      stop($, watch);
       return;
     }
     if (typeof snapshot.enabled !== 'boolean'
@@ -99,11 +187,11 @@ async function refresh($, watch) {
       if (snapshot.report) await showReport($, watch, snapshot.report);
     }
     watch.failed = false;
-    if (snapshot.done) stop(watch);
+    if (snapshot.done) stop($, watch);
   } catch {
     if (watch.active && watch.reportRefusals >= MAX_REPORT_REFUSALS) {
       notice($, `Review report display stopped after ${MAX_REPORT_REFUSALS} consecutive append refusals; use the command output or replay the saved report. Native work is unchanged.`);
-      stop(watch);
+      stop($, watch);
     } else if (watch.active && !watch.failed) notice($, UNAVAILABLE);
     watch.failed = true;
   }
@@ -146,7 +234,7 @@ async function finish($, watches) {
     if (watch.active && !watch.failed) {
       notice($, 'Review command ended without a retained final report or closed review lifecycle; consult its output for recovery.');
     }
-    stop(watch);
+    stop($, watch);
   }));
 }
 
@@ -237,12 +325,25 @@ export function register(on) {
       Text({ children: [`Review report (${event.props.data.part}/${event.props.data.parts})`] }), body,
     ] }) : body;
   });
+  on('ui.render', { plugin: 'ioncache-ai-tools', component: 'reviewprogress' }, ($, event) => {
+    if (validView(event.props.data?.view)) return bandView($, event.props.data.view);
+    const { Text } = $.ui.resolve(event);
+    return Text({ children: [clean(event.props.text ?? '')] });
+  });
+  on('ui.render', { component: 'AbovePrompt' }, ($, event, next) => {
+    const views = [...sessions.values()].flatMap(session => [...session.bands.values()]);
+    if (event.props.hasSurvey || !views.length) return next(event);
+    const { Box, Text } = $.ui.resolve(event);
+    return Box({ flexDirection: 'column', children: views.map(view => view === null
+      ? Text({ dimColor: true, children: ['review: preparing; native worker records are not available yet.'] })
+      : bandView($, view)) });
+  });
   on('tool.run', { tool: 'Bash', command: /review_(?:entry|runner|report)\.py/ }, async ($, event, next) => {
     if (event.agentId !== undefined) return next(event);
     let session;
     try {
       const id = await $.session.id();
-      session = sessions.get(id) ?? { active: true, watches: new Map() };
+      session = sessions.get(id) ?? { active: true, watches: new Map(), bands: new Map(), summaries: new Set() };
       sessions.set(id, session);
     } catch {
       notice($, UNAVAILABLE);
@@ -298,7 +399,7 @@ export function register(on) {
     const session = sessions.get(event.sessionId);
     if (session) {
       session.active = false;
-      for (const watch of session.watches.values()) stop(watch);
+      for (const watch of session.watches.values()) stop($, watch);
       sessions.delete(event.sessionId);
     }
     return next(event);
