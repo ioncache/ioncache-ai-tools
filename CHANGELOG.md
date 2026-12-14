@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.17.1 (2026-12-14)
+
+### New
+
+* None.
+
+### Updated
+
+* **review:** remove JSDoc compatibility code and leftover references ([#215](https://github.com/ioncache/ioncache-ai-tools/issues/215)) ([85950d5](https://github.com/ioncache/ioncache-ai-tools/commit/85950d57a6a747a1ad26577b67bf8e72d7fbd469))
+
+### Fixed
+
+* None.
+
 ## 1.17.0 (2026-12-13)
 
 ### New
