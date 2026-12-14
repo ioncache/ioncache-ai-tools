@@ -593,9 +593,6 @@ test('the band lists each running worker with its time, the run totals and any f
   }
   expect(drawn).not.toContain('\\u001b');
   expect(drawn).not.toContain('ended');
-  state.snapshot = viewOf({ ended: 'complete', running: [] });
-  await state.clock.advance(5000);
-  expect(await band($)).toContain('complete');
 });
 
 test('a finished review leaves one permanent summary row before its report', async ($, on) => {
@@ -637,6 +634,50 @@ test('a refused summary row never blocks the report or adds a notice', async ($,
   await state.clock.advance(5000);
   expect(state.reports.length).toBe(1);
   expect(state.notices).toEqual([]);
+});
+
+test('rediscovering a finished review for report replay adds no second summary', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.snapshot = {
+    enabled: true, report_enabled: true, done: true, message: 'review ended',
+    view: { ...VIEW, running: [], queued: 0, ended: 'complete' },
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Final report\n' },
+  };
+  await state.clock.advance(5000);
+  await run($, { tool_use_id: 'replay-1' });
+  await state.clock.advance(5000);
+  const summaries = state.rows.filter(row => row.message.name === 'ioncache-ai-tools.reviewprogress');
+  expect(summaries.length).toBe(1);
+  expect(state.reports.length).toBeGreaterThan(1);
+});
+
+test('disabling live progress mid-review removes the band while report display keeps observing', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  expect(await band($)).toContain('security');
+  state.snapshot = { enabled: false, report_enabled: true, done: false };
+  await state.clock.advance(5000);
+  expect(await band($)).not.toContain('security');
+  const reads = state.reads.length;
+  await state.clock.advance(10000);
+  expect(state.reads.length).toBeGreaterThan(reads);
+});
+
+test('a closed lifecycle replaces the band with the summary while the report is still pending', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  state.snapshot = {
+    enabled: true, report_enabled: true, done: false, message: 'review ended',
+    view: { ...VIEW, running: [], queued: 0, ended: 'complete' }, report: null,
+  };
+  await state.clock.advance(5000);
+  expect(await band($)).not.toContain('security');
+  expect(state.rows.filter(row => row.message.name === 'ioncache-ai-tools.reviewprogress').length).toBe(1);
+  const reads = state.reads.length;
+  await state.clock.advance(10000);
+  expect(state.reads.length).toBeGreaterThan(reads);
+  expect(state.rows.filter(row => row.message.name === 'ioncache-ai-tools.reviewprogress').length).toBe(1);
 });
 
 test('a native refusal is preserved and does not leave a background display running', async ($, on) => {

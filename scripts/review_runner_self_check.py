@@ -269,6 +269,9 @@ def test_reconstructed_registration_does_not_claim_near_zero_execution_time(
     document = review_run.timing_document(review_run.load(review.manifest["run_log"]))
     assert document["agents"]
     assert all(row["started"] is None for row in document["agents"])
+    snapshot = review_runner.Runner(review.path).progress_snapshot()
+    assert snapshot["workers"] and all(row["since"] is None for row in snapshot["workers"])
+    assert "ran " not in review_runner.progress_message(snapshot)
 
 
 def test_runner_progress_tracks_native_work_without_changing_canonical_output(

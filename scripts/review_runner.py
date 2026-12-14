@@ -113,7 +113,7 @@ class Runner:
              "worker": row["worker"],
              "coverage_for": row.get("coverage_recovery", {}).get("attempt"),
              "status": "launching" if row["status"] == "reserved" and key in jobs else row["status"],
-             "since": (row["work_started"] or row["registration"] or {}).get("at"),
+             "since": (row["work_started"] or (None if row.get("reconstructed") else row["registration"]) or {}).get("at"),
              "ended": row["terminal"]["observed"]["at"] if row["terminal"] else None,
              "result": row["result"]["outcome"] if row["result"] else None}
             for key, row in state["assignments"].items()]

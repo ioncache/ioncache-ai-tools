@@ -16,9 +16,13 @@ async function helper($, cwd, args, stdin) {
   return JSON.parse(result.stdout);
 }
 
+function clearBand($, watch) {
+  if (watch.session.bands.delete(watch.manifest)) $.ui.invalidate('ui.render');
+}
+
 function stop($, watch) {
   watch.active = false;
-  if (watch.session.bands.delete(watch.manifest)) $.ui.invalidate('ui.render');
+  clearBand($, watch);
   try { watch.timer?.cancel(); } catch {}
   if (watch.session.watches.get(watch.manifest) === watch) watch.session.watches.delete(watch.manifest);
 }
@@ -138,8 +142,9 @@ async function showReport($, watch, report) {
 }
 
 async function showSummary($, watch, snapshot) {
-  if (watch.summarized || snapshot.view.ended === null || typeof snapshot.message !== 'string') return;
-  watch.summarized = true;
+  const { summaries } = watch.session;
+  if (summaries.has(watch.manifest) || snapshot.view.ended === null || typeof snapshot.message !== 'string') return;
+  summaries.add(watch.manifest);
   try {
     await $.session.append({ message: {
       type: 'system', name: 'ioncache-ai-tools.reviewprogress',
@@ -149,10 +154,17 @@ async function showSummary($, watch, snapshot) {
 }
 
 async function showProgress($, watch, snapshot) {
-  if (!snapshot.enabled) return;
   if (!watch.active) return;
+  if (!snapshot.enabled) {
+    clearBand($, watch);
+    return;
+  }
   if (snapshot.pending !== true && !validView(snapshot.view)) throw new Error(UNAVAILABLE);
   if (snapshot.pending !== true) await showSummary($, watch, snapshot);
+  if (snapshot.pending !== true && snapshot.view.ended !== null) {
+    clearBand($, watch);
+    return;
+  }
   watch.session.bands.set(watch.manifest, snapshot.pending === true ? null : snapshot.view);
   $.ui.invalidate('ui.render');
 }
@@ -331,7 +343,7 @@ export function register(on) {
     let session;
     try {
       const id = await $.session.id();
-      session = sessions.get(id) ?? { active: true, watches: new Map(), bands: new Map() };
+      session = sessions.get(id) ?? { active: true, watches: new Map(), bands: new Map(), summaries: new Set() };
       sessions.set(id, session);
     } catch {
       notice($, UNAVAILABLE);
