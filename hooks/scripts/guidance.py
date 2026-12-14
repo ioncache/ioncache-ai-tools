@@ -77,6 +77,11 @@ def evaluate(event, data):
     bootstrap = {**BOOTSTRAP, 'answer-questions': CHILD_BOOTSTRAP} if child else BOOTSTRAP
     if not child and data.get('_ioncache_prompt_origin') != 'user':
         bootstrap = {**BOOTSTRAP, 'answer-questions': UNVERIFIED_BOOTSTRAP}
+    # Claude re-runs SessionStart after resume and compaction, so its prompts only carry
+    # guidance that varies by prompt; other hosts keep the full text on every prompt.
+    once = event == 'UserPromptSubmit' and data.get('_ioncache_harness', 'claude') == 'claude'
+    if once:
+        bootstrap = {name: text for name, text in bootstrap.items() if name == 'answer-questions'}
     messages = [text for name, text in bootstrap.items() if name not in disabled]
     skills = sorted(name.removeprefix('skill:') for name in disabled if name.startswith('skill:'))
     if skills:
@@ -88,7 +93,7 @@ def evaluate(event, data):
             'unspecified review roles; explicit user model choices still follow host restrictions.'
         )
     policy = output.get('hookSpecificOutput', {}).get('additionalContext')
-    if policy:
+    if policy and not once:
         messages.append(policy)
     if event == 'UserPromptSubmit' and 'answer-questions' not in disabled:
         if child and isinstance(data.get('prompt'), str) and has_question(data['prompt']):
