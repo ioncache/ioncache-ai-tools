@@ -38,9 +38,11 @@ read the report, then ask the assistant to post the comments. Name findings to
 leave out, for example `post the comments except COR2`. The report shows the
 exact `review_runner.py post` command. A post builds the comments from the
 finished review, has a fresh agent inspect that exact payload for disclosure,
-and publishes it once as a `COMMENT` review. It skips with a reason if the PR
-head moved, the repository's visibility changed or the review was already
-posted. This costs a little extra adjudicator work on every PR review, because
+and publishes it once as a `COMMENT` review. It skips with a reason if the
+checked-out commit is no longer the reviewed one, the repository's visibility
+changed, posting was disabled or cancelled, or the review was already posted.
+If the PR has moved on since the review, the comments stay on the reviewed
+commit and the summary says the head has moved. This costs a little extra adjudicator work on every PR review, because
 the anchors and suggestions are prepared up front.
 
 `--run-details` adds per-agent timings, a timeline and recorded waits to the

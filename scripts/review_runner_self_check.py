@@ -564,8 +564,53 @@ def test_disabled_posting_feature_stages_nothing_for_a_pull_request(
     capsys.readouterr()
     assert not (fixture.private / "runner/posting-context.json").exists()
     assert review_runner.main(["post", fixture.path]) == 1
-    assert "did not stage posting" in json.loads(capsys.readouterr().out)["reason"]
+    assert "review-post-comments" in json.loads(capsys.readouterr().out)["reason"]
     assert not inspections(launches) and not fake.state["posted"]
+
+
+def test_later_post_honours_a_posting_opt_out_set_after_the_review(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-post-comments": False})
+    assert review_runner.main(["post", fixture.path]) == 1
+    assert "review-post-comments" in json.loads(capsys.readouterr().out)["reason"]
+    assert not inspections(launches) and not fake.state["posted"]
+    monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert len(fake.state["reviews"]) == 1
+
+
+def test_cancel_marks_an_active_deferred_attempt_and_its_inspector(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    runner = review_runner.Runner(fixture.path)
+    attempt = runner.attempt_directory([])
+    inspector = attempt / "inspector"
+    inspector.mkdir(parents=True)
+    review_setup.retain(inspector / "job.json", {"assignment": "inspection"})
+    runner.stop()
+    assert (attempt / "cancel.json").exists()
+    assert review_process.paths(inspector)["cancel"].exists()
+
+
+def test_cancel_during_inspection_blocks_publication_and_a_retry_posts(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    inspect = review_runner.Runner.inspect_publication
+
+    def cancelled(runner, *args):
+        inspect(runner, *args)
+        runner.stop()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_runner.Runner, "inspect_publication", cancelled)
+        assert review_runner.main(["post", fixture.path]) == 1
+    assert "cancelled" in json.loads(capsys.readouterr().out)["reason"].lower()
+    assert not fake.state["posted"]
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert len(fake.state["reviews"]) == 1 and len(inspections(launches)) == 2
 
 
 def test_later_post_without_a_staged_pull_request_reports_why_and_posts_nothing(

@@ -200,6 +200,12 @@ class Runner:
         for directory in self.jobs():
             if not review_process.paths(directory)["receipt"].exists():
                 review_setup.retain(review_process.paths(directory)["cancel"], {"requested": True})
+        for attempt in sorted(self.directory.glob("post-*")):
+            if attempt.is_dir() and not (attempt / "publication-receipt.json").exists():
+                review_setup.retain(attempt / "cancel.json", {"requested": True})
+                inspector = review_process.paths(attempt / "inspector")
+                if inspector["job"].exists() and not inspector["receipt"].exists():
+                    review_setup.retain(inspector["cancel"], {"requested": True})
 
     def retained_posting(self):
         path = self.directory / "posting-outcome.json"
@@ -347,6 +353,8 @@ class Runner:
         state = review_run.load(self.runtime.log)
         records.require(state["closed"] is not None and (self.directory / "publication.json").exists(),
                         "The review has not finished; resume it before posting")
+        if not self.runtime.config.get("post_comments_enabled", False):
+            return {"outcome": "skipped", "reason": "Posting is disabled by the review-post-comments setting"}
         earlier = self.posted()
         if earlier is not None:
             return {**earlier, "already": True}
@@ -373,6 +381,7 @@ class Runner:
             return receipt
         try:
             self.inspect_publication(directory, publication["job"], configuration)
+            records.require(not (directory / "cancel.json").exists(), "Publication cancelled before posting")
             review_publication.judgment(publication)
             return review_publication.publish(self.runtime, directory, publication, facts)
         except (OSError, ValueError, KeyError, TypeError) as error:

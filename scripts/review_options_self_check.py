@@ -405,16 +405,18 @@ class ReviewOptionsTests(unittest.TestCase):
         options = json.loads(self.run_options("review-code").stdout)
         self.assertEqual((options["post_comments"], options["post_sensitive"]), (False, "private"))
         self.assertFalse(options["effective_post_comments"])
+        self.assertFalse(options["stage_posting"])
         self.assertEqual(options["option_sources"]["post_comments"], "default")
         result = self.run_options("review-code", "--post-comments", "--post-sensitive", "none")
         self.assertEqual(result.returncode, 0, result.stderr)
         options = json.loads(result.stdout)
         self.assertTrue(options["effective_post_comments"])
+        self.assertTrue(options["stage_posting"])
         self.assertEqual(options["post_sensitive"], "none")
         self.assertEqual(options["option_sources"]["post_sensitive"], "invocation")
         self.assertEqual(options["specified"], ["post_comments", "post_sensitive"])
         loop = json.loads(self.run_options("review-validate-fix-loop").stdout)
-        for name in ("post_comments", "post_sensitive", "effective_post_comments"):
+        for name in ("post_comments", "post_sensitive", "effective_post_comments", "stage_posting"):
             self.assertNotIn(name, loop)
             self.assertNotIn(name, loop["option_sources"])
 

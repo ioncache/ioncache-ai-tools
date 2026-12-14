@@ -92,8 +92,11 @@ python3 -B "/absolute/plugin/scripts/review_runner.py" post "/private/launches.j
 
 It builds the payload with the exclusions, launches one fresh disclosure
 inspector for exactly that payload, and publishes only on approval. An unknown
-ID, a refused inspection, or a moved head, changed visibility or earlier
-publication skips with a reason and posts nothing. A repeated command after a
+ID, a refused inspection, a cancellation, the disabled `review-post-comments`
+setting, or a changed local commit, changed visibility or earlier publication
+skips with a reason and posts nothing. A PR head that moved past the reviewed
+commit does not skip: the comments stay on the reviewed commit and the summary
+names the new head. A repeated command after a
 skip repeats the inspection; after a posted or mismatched review it only reports
 that outcome. Excluding findings changes the payload, so it is always inspected
 again. Without the runner, run steps 3 to 6 yourself, passing `--exclude` to

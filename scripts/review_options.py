@@ -307,6 +307,7 @@ def configured_options(options, configuration):
     )
     if "post_comments" in options:
         options["effective_post_comments"] = options["post_comments"] and configuration["post_comments_enabled"]
+        options["stage_posting"] = options["effective_post_comments"]
         if options["post_comments"] and not configuration["post_comments_enabled"]:
             options["option_limitations"] = options["option_limitations"] + [
                 f"Posting was requested but {POSTING_FEATURE} is disabled; the review runs without posting."
