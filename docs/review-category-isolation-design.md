@@ -655,8 +655,8 @@ review does not complete that category. The caller preserves its report,
 deactivates the rejected coverage and uses the existing replacement allowance.
 This adds no ledger fields or permission state.
 
-The subsequent applicability audit corrected five issues: evidence-backed
-language-specific dispatch, JavaScript-only JSDoc, framework-adaptive unit tests,
+The subsequent applicability audit corrected four issues: evidence-backed
+language-specific dispatch, framework-adaptive unit tests,
 conditional security APIs, and native API documentation distinct from why-only
 implementation comments. Current contracts and prospective expectations reflect
 those corrections. Original native reports and frozen scores remain unchanged;

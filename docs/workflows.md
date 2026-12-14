@@ -65,7 +65,7 @@ Writing and implementation guidance lives in [../skills/](../skills/):
 `documentation-writing`, `prompt-output`, `unit-tests`, and `security`.
 Unit-test guidance adapts to the actual language and runner; Vitest conventions
 apply only to Vitest suites. Documentation guidance covers function and API
-documentation in any language, including JSDoc, Python docstrings, Javadoc and
+documentation in any language, including Python docstrings, Javadoc and
 other native formats; the comments guidance covers inline implementation
 comments only. Review focuses on consequential errors or omissions in
 caller-facing contracts.

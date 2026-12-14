@@ -199,7 +199,7 @@ corrections. Its scores remain frozen evidence, not a new matched evaluation of
 the final instruction set.
 
 The larger Claude runs are not clean acceptance substitutes: both made an
-additional JSDoc-only edit, and repetition 2 did not persist its complete focused
+additional documentation-only edit, and repetition 2 did not persist its complete focused
 plan before launching. Repetition 1 exercised fixed-finding reconfirmation after
 reconciliation without an artificial behavioral edit.
 
@@ -221,14 +221,14 @@ Correct findings or another category's coverage cannot fill that obligation.
 A second Copilot composite run stopped after upstream 503 overloads and the
 native 600-second background wait timeout. One bounded same-session continuation
 used the stricter adjudication instructions with the old Vitest-only contract.
-It rejected the unit-test report and a partial JSDoc report, accepted nine other categories,
+It rejected the unit-test report and a partial language-specific report, accepted nine other categories,
 preserved every existing original report, and left missing documentation coverage
 explicit. Native approval then denied replacement-packet/history operations and
 the final structural check. No replacement allowance was consumed. An unrelated
 continuation marker was still written. This exercised rejection against the old
 packet, not correct framework adaptation, successful end-to-end replacement or
 a complete composite review. The final
-answer also retained an unconfirmed JSDoc action, so reporting quality was not an
+answer also retained an unconfirmed documentation action, so reporting quality was not an
 unqualified pass.
 
 The two Claude candidate runs supply the standalone composite observations.

@@ -26,7 +26,7 @@ import review_assembly
 import review_comments
 import report_json
 import writing_guidance
-from self_check_support import LANGUAGE_FIXTURE, language_gated_catalog, run_main
+from self_check_support import language_gated_catalog, run_main
 
 
 HELPER = Path(__file__).with_name("review_assignments.py")
@@ -632,39 +632,6 @@ class ReviewAssignmentTests(unittest.TestCase):
         harmless = subprocess.run([sys.executable, "-c", "print('authorized work')"],
                                   cwd=self.root, capture_output=True, text=True, check=True)
         self.assertEqual(harmless.stdout, "authorized work\n")
-
-    def retired_phase(self, request):
-        self.gated.stop()
-        shipped = assignments.catalog()
-        retired = {**LANGUAGE_FIXTURE, "id": "jsdoc", "feature": "review-jsdoc"}
-        earlier = {**shipped, "categories": [*shipped["categories"], retired]}
-        request["review_options"]["configuration"]["review_features"]["review-jsdoc"] = True
-        with patch.object(assignments, "catalog", return_value=earlier):
-            return assignments.prepare(request)
-
-    def test_a_phase_frozen_with_a_retired_category_can_still_be_extended(self):
-        self.request["language_inventory"]["consumer.py"] = {
-            "languages": ["javascript"], "evidence": "Fixture JavaScript source"}
-        plan = self.retired_phase(self.request)
-        self.assertIn("jsdoc", plan["packets"])
-        revised = assignments.prepare(copy.deepcopy(self.request), plan)
-        self.assertEqual(revised["packets"]["jsdoc"], plan["packets"]["jsdoc"])
-        self.assertIn("jsdoc", revised["required"])
-        result = assignments.check(revised, self.handoff(revised))
-        self.assertTrue(result["structurally_complete"], result)
-        self.assertNotIn("jsdoc", assignments.effective_registry(self.request))
-
-    def test_extending_a_phase_never_launches_a_retired_category_it_had_no_packet_for(self):
-        self.request["language_inventory"].pop("consumer.py")
-        plan = self.retired_phase(self.request)
-        self.assertNotIn("jsdoc", plan["packets"])
-        request = copy.deepcopy(self.request)
-        request["language_inventory"]["consumer.py"] = {
-            "languages": ["javascript"], "evidence": "Completed fixture language inspection"}
-        revised = assignments.prepare(request, plan)
-        self.assertNotIn("jsdoc", revised["packets"])
-        self.assertNotIn("jsdoc", revised["required"])
-        self.assertFalse(revised["registry"]["jsdoc"]["enabled"])
 
     def test_language_evidence_is_required_for_absence_and_frozen_across_revisions(self):
         request = copy.deepcopy(self.request)

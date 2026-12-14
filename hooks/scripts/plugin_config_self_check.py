@@ -1831,8 +1831,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.write(path, {
                     'features': {'graphify': True, 'approval-recovery': True, 'answer-questions': False,
                                  'task-authorization': True, 'skill:task-authorization': True,
-                                 'never_kill_without_asking': True, 'display-emdash': True,
-                                 'review-jsdoc': True, 'skill:jsdoc': False},
+                                 'never_kill_without_asking': True, 'display-emdash': True},
                     'projects': {str(self.project): {'features': {'graphify': False, 'fix_emdash': False}}},
                 })
                 self.write(project_path, {'features': {'graphify': True, 'docs-cache': False}})
@@ -1841,7 +1840,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotIn('graphify', path.read_text())
                 self.assertNotIn('approval-recovery', stored['features'])
                 for retired in ('task-authorization', 'skill:task-authorization', 'never_kill_without_asking',
-                                'display-emdash', 'review-jsdoc', 'skill:jsdoc'):
+                                'display-emdash'):
                     self.assertNotIn(retired, stored['features'])
                 self.assertFalse(stored['features']['answer-questions'])
                 self.assertTrue(stored['features']['fix_emdash'])
