@@ -613,6 +613,18 @@ def test_cancel_during_inspection_blocks_publication_and_a_retry_posts(
     assert len(fake.state["reviews"]) == 1 and len(inspections(launches)) == 2
 
 
+def test_later_post_names_a_moved_head_but_keeps_the_reviewed_commit(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    moved = "c" * 40
+    fake.state["head"] = moved
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "posted"
+    sent = fake.state["posted"][0]
+    assert sent["commit_id"] == head
+    assert f"The pull request head has since moved to `{moved}`" in sent["body"]
+
+
 def test_later_post_without_a_staged_pull_request_reports_why_and_posts_nothing(
         source, native, monkeypatch, capsys):
     review = Fixture(source)

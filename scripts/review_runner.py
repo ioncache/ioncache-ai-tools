@@ -370,8 +370,13 @@ class Runner:
         path = directory / "publication.json"
         if not path.exists():
             try:
-                prepared = review_publication.prepare(self.runtime, directory, final, facts, exclude)
-            except (OSError, ValueError, KeyError, TypeError) as error:
+                # Only the observed head is refreshed, so the summary can say the PR moved on.
+                # The judged commit and posting context stay as reviewed.
+                observed = review_publication.posting_facts(self.runtime, facts["url"])["head"]
+                prepared = review_publication.prepare(
+                    self.runtime, directory, final, {**facts, "head": observed}, exclude)
+            except (OSError, ValueError, KeyError, TypeError, review_publication.comments.ApiError,
+                    subprocess.TimeoutExpired) as error:
                 prepared = {"skip": f"Publication preparation unavailable: {error}"}
             review_setup.retain(path, {"final": final, **prepared})
         publication = review_setup.read(path)
