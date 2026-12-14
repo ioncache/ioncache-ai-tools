@@ -767,10 +767,11 @@ class ConfigurationTests(unittest.TestCase):
         })['hookSpecificOutput'])
 
     def test_bounded_review_guidance_is_stateless(self):
-        for event in ('SessionStart', 'SubagentStart', 'UserPromptSubmit'):
+        for event, harness in (('SessionStart', 'claude'), ('SubagentStart', 'claude'),
+                               ('UserPromptSubmit', 'copilot')):
             for identity in ('root', 'reviewer'):
                 data = {**self.data, 'session_id': identity, 'agent_id': identity,
-                        'prompt': 'Review only the assigned category'}
+                        '_ioncache_harness': harness, 'prompt': 'Review only the assigned category'}
                 output = guidance.run_hook(event, data)
                 message = output['hookSpecificOutput']['additionalContext']
                 self.assertIn('Assigned review workers and validators', message)
@@ -785,6 +786,21 @@ class ConfigurationTests(unittest.TestCase):
         output = guidance.run_hook('SubagentStart', self.data)
         self.assertNotIn('Assigned review workers and validators', str(output))
         self.assertIn('documentation-backed', str(output))
+
+
+    def test_claude_prompts_omit_guidance_that_session_start_already_supplies(self):
+        data = {**self.data, 'prompt': 'Implement the fix', '_ioncache_prompt_origin': 'user'}
+        session = str(guidance.run_hook('SessionStart', data))
+        prompt = str(guidance.run_hook('UserPromptSubmit', data))
+        self.assertIn('documentation-backed', session)
+        self.assertIn('Assigned review workers and validators', session)
+        for text in ('documentation-backed', 'Assigned review workers and validators',
+                     'Honor explicit limits', 'Current-state claims'):
+            self.assertNotIn(text, prompt)
+        self.assertIn('A user question asks for information', prompt)
+        copilot = str(guidance.run_hook('UserPromptSubmit', {**data, '_ioncache_harness': 'copilot'}))
+        self.assertIn('documentation-backed', copilot)
+        self.assertIn('Assigned review workers and validators', copilot)
 
     def test_failed_guidance_cannot_recreate_a_verified_question_marker(self):
         data = {**self.data, 'prompt': 'Why did this change?'}
@@ -1818,7 +1834,7 @@ class ConfigurationTests(unittest.TestCase):
         self.write(config.paths(self.project)['claude'][0], {
             'features': {'documentation-first': False},
         })
-        output = guidance.run_hook('UserPromptSubmit', {**self.data, 'prompt': 'Explain the code'})
+        output = guidance.run_hook('SessionStart', {**self.data, 'prompt': 'Explain the code'})
         self.assertNotIn('documentation-backed', str(output))
         self.assertIn('Scope includes', str(output))
         self.assertIsNone(guidance.run_hook('PreToolUse', {

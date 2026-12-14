@@ -261,23 +261,6 @@ def cached_reason(request, facts):
     return reason
 
 
-def record_cache_delivery(request, facts, reason):
-    data = request.get('hook_input', {})
-    if not data.get('cwd'):
-        return
-    if request['harness'] == 'copilot':
-        data = {
-            'session_id': f'copilot-{data["sessionId"]}', 'cwd': data['cwd'],
-            'agent_id': data.get('agentId'), '_ioncache_harness': 'copilot',
-            'tool_name': 'web_fetch', 'tool_input': request['args'],
-        }
-    try:
-        from turn_guard import record_cache
-        record_cache(data, facts, reason)
-    except (OSError, ValueError, RuntimeError) as error:
-        print(f'docs-cache: evidence recording failed: {error}', file=sys.stderr)
-
-
 def reference_facts(url, question=None):
     """Returns recent URL-level facts usable for a request.
 
@@ -651,8 +634,8 @@ def distiller_command(harness, message):
     """
     prompt = f'{DISTILL_SYSTEM_PROMPT}\n\n{message}'
     if harness == 'claude':
-        return ['claude', '-p', '--safe-mode', '--model', 'haiku', '--tools', '',
-                '--no-session-persistence', '--max-turns', '1',
+        return ['claude', '-p', '--safe-mode', '--model', 'haiku', '--effort', 'low',
+                '--tools', '', '--no-session-persistence', '--max-turns', '1',
                 '--system-prompt', DISTILL_SYSTEM_PROMPT], message
     if harness == 'copilot':
         # Copilot ignores stdin when -p is given, so the page goes in the prompt.

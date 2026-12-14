@@ -604,6 +604,7 @@ class DocsCacheTests(unittest.TestCase):
     def test_distiller_uses_the_harness_cli_and_small_model(self):
         argv, stdin = docs_cache.distiller_command('claude', 'MSG')
         self.assertEqual((argv[0], argv[argv.index('--model') + 1], stdin), ('claude', 'haiku', 'MSG'))
+        self.assertEqual(argv[argv.index('--effort') + 1], 'low')
         argv, stdin = docs_cache.distiller_command('copilot', 'MSG')
         self.assertEqual((argv[0], argv[argv.index('--model') + 1], stdin), ('copilot', 'gpt-6-luna', None))
         self.assertIn('MSG', argv[argv.index('-p') + 1])
