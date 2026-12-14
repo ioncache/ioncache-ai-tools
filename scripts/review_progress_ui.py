@@ -67,6 +67,7 @@ def read(manifest):
     if not any(settings.values()):
         return settings
     snapshot = runner.progress_snapshot()
+    label = f"{runner.runtime.setup['project']} ({runner.runtime.setup['target']})"
     report = None
     if settings["report_enabled"] and snapshot["closed"] is not None:
         saved = review_report.retained(runner.runtime, allow_pending=True)
@@ -75,9 +76,8 @@ def read(manifest):
     return {
         **settings,
         "done": snapshot["closed"] is not None and (not settings["report_enabled"] or report is not None),
-        "signature": review_runner.records.digest({"workers": snapshot["workers"], "closed": snapshot["closed"]}),
-        "message": review_runner.progress_message(
-            snapshot, f"{runner.runtime.setup['project']} ({runner.runtime.setup['target']})"),
+        "message": review_runner.progress_message(snapshot, label),
+        "view": review_runner.progress_view(snapshot, label),
         "report": report,
     }
 

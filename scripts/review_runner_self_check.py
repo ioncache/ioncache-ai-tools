@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import time
 
 import pytest
 
@@ -276,12 +277,12 @@ def test_runner_progress_tracks_native_work_without_changing_canonical_output(
     install_launch(monkeypatch, review)
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     output = capsys.readouterr()
-    assert "Native CLI workers: 2 active" in output.err
-    assert "category-reviewer:security (launching)" in output.err
-    assert "5/5 terminal" in output.err
-    assert "[review " not in output.out
+    assert "running       security" in output.err and "starting" in output.err
+    assert "review (started " in output.err and "elapsed" in output.err
+    assert "adjudicators  [##########] 2/2" in output.err
+    assert "review: " not in output.out
     report = (review.private / "runner/report.md").read_text()
-    assert "[review " not in report and report in output.out
+    assert "review: " not in report and report in output.out
     assert review_runner.main(["inspect", review.path]) == 0
     snapshot = json.loads(capsys.readouterr().out)
     assert len(snapshot["workers"]) == 5
@@ -297,19 +298,19 @@ def test_runner_heartbeats_and_reports_failure_without_claiming_coverage(
     clock = [0]
     monkeypatch.setattr(review_runner.time, "monotonic", lambda: clock[0])
     runner.emit_progress()
-    assert "2 queued" in capsys.readouterr().err
+    assert "queued        2" in capsys.readouterr().err
     clock[0] = 29
     runner.emit_progress()
     assert not capsys.readouterr().err
     clock[0] = 30
     runner.emit_progress()
-    assert "2 queued" in capsys.readouterr().err
+    assert "queued        2" in capsys.readouterr().err
     review.register("security-initial")
     runner.emit_progress()
-    assert "security (registered)" in capsys.readouterr().err
+    assert "running       security" in capsys.readouterr().err
     review.terminal("security-initial", status="failed", failure="runtime", started=True)
     runner.emit_progress()
-    assert "failed/cancelled: security-initial" in capsys.readouterr().err
+    assert "failed        security" in capsys.readouterr().err
     snapshot = runner.progress_snapshot()
     assert snapshot["closed"] is None
     assert next(row for row in snapshot["workers"] if row["category"] == "security")["result"] == "failed"
@@ -1316,3 +1317,43 @@ def test_arrival_and_duplicate_delivery_preserve_classifications_and_report_shap
                       ("correctness-claim", "invalid", "Low", "None"),
                       ("security-claim", "valid", "High", "Act")]
     assert len(launches) == len(set(launches)) == 5
+
+
+def test_progress_text_lists_each_running_worker_with_its_time_and_the_run_totals(monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        check_progress_text()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def check_progress_text():
+    worker = lambda role, category, status, since=None, result=None, ended=None: {
+        "assignment": category, "role": role, "category": category, "status": status,
+        "coverage_for": None, "since": since, "ended": ended, "result": result}
+    snapshot = {
+        "started_at": "2026-12-14T13:38:00+00:00", "observed_at": "2026-12-14T14:51:12+00:00",
+        "elapsed_seconds": 4392, "closed": None,
+        "workers": [worker("category-reviewer", "security", "completed", result="complete"),
+                    worker("category-reviewer", "design", "failed", "2026-12-14T13:40:00+00:00",
+                           ended="2026-12-14T13:43:02+00:00"),
+                    worker("category-reviewer", "perf", "cancelled", "2026-12-14T13:40:00+00:00"),
+                    worker("report-adjudicator", "unit-tests", "registered", "2026-12-14T14:49:02+00:00"),
+                    worker("report-adjudicator", "privacy", "registered", "2026-12-14T14:50:27+00:00"),
+                    worker("report-adjudicator", "comments", "launching"),
+                    worker("report-adjudicator", "docs", "reserved")]}
+    assert review_runner.progress_message(snapshot, "platform (pr:1)") == "\n".join([
+        "review: platform (pr:1) (started 13:38, elapsed 1h 13m 12s)",
+        "",
+        "  reviewers     [###-------] 1/3",
+        "  adjudicators  [----------] 0/4",
+        "  queued        1",
+        "  running       unit-tests  2m 10s",
+        "                privacy     0m 45s",
+        "                comments    starting",
+        "  failed        design  ran 3m 02s",
+        "                perf"])
+    snapshot["closed"] = {"outcome": "complete"}
+    assert review_runner.progress_message(snapshot).endswith("\n  ended         complete")

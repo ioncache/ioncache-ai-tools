@@ -2,15 +2,17 @@ import { expect, mock, test } from 'claude-code/testing';
 
 const COMMAND = 'python3 -B "/plugin/scripts/review_entry.py" run "/private/setup.json"';
 const MANIFEST = '/private/reports/launches.json';
-const RUNNING = {
-  enabled: true, done: false, signature: 'running',
-  message: '[review 00:05] Native CLI workers: 1 active, 0/2 terminal, 1 queued',
+const VIEW = {
+  title: 'project (target)', started: '13:38', elapsed: 5, queued: 1, failed: [], incomplete: [], ended: null,
+  groups: [{ label: 'reviewers', done: 0, total: 2, filled: 0, width: 10 }],
+  running: [{ name: 'security', seconds: 3 }],
 };
+const RUNNING = { enabled: true, done: false, view: VIEW };
 
 function backend(on) {
   const clock = mock.clock(on);
   const state = {
-    clock, notices: [], reports: [], rows: [], appendCalls: [], reads: [], calls: [], delay: 0,
+    clock, notices: [], invalidations: 0, reports: [], rows: [], appendCalls: [], reads: [], calls: [], delay: 0,
     refuseReport: false, refuseLink: false, linkReadFailure: false,
     reportLimit: Infinity, namedReports: true,
     snapshot: { ...RUNNING }, snapshots: {}, failed: false, readDelay: 0, malformed: false, truncated: false,
@@ -29,6 +31,10 @@ function backend(on) {
           : state.snapshots[e.argv.at(-1)] ?? state.snapshot),
       stderr: '', isStdoutTruncated: state.truncated, isStderrTruncated: false,
     } };
+  });
+  on('ui.invalidate', () => {
+    state.invalidations++;
+    return { value: undefined };
   });
   on('ui.log', ($, e) => {
     state.notices.push(e);
@@ -66,6 +72,16 @@ function backend(on) {
   on('model.complete', () => { throw new Error('Progress must not call a model'); });
   return state;
 }
+
+async function band($) {
+  const tree = await $.ui.render({
+    surface: 'terminal', plugin: 'ioncache-ai-tools', component: 'AbovePrompt',
+    requestId: 'band', props: { hasSurvey: false },
+  });
+  return JSON.stringify(tree ?? null);
+}
+
+const viewOf = (extra) => ({ ...RUNNING, view: { ...VIEW, ...extra } });
 
 function run($, extra = {}) {
   return $.tool.run({ tool: 'Bash', tool_use_id: 'launch-1', command: COMMAND, ...extra });
@@ -372,7 +388,8 @@ test('the canonical-output opt-out leaves live progress running without displayi
   };
   await run($);
   await state.clock.advance(30000);
-  expect(state.notices.length).toBe(1);
+  expect(await band($)).toContain('security');
+  expect(state.notices).toEqual([]);
   expect(state.reports).toEqual([]);
   expect(state.rows).toEqual([]);
 });
@@ -381,15 +398,15 @@ test('background review updates reach the transcript without another model turn 
   const state = backend(on);
   expect(await run($)).toEqual(state.result);
   await state.clock.advance(5000);
-  expect(state.notices.some(row => row.text === RUNNING.message && row.to === 'transcript')).toBe(true);
+  const drawn = await band($);
+  expect(drawn).toContain('security');
+  expect(drawn).toContain('0m 05s');
+  expect(state.notices).toEqual([]);
   expect(state.calls.length).toBe(1);
 
-  state.snapshot = {
-    enabled: true, done: true, signature: 'closed',
-    message: '[review 00:10] Review ended: complete; 2/2 native workers terminal',
-  };
+  state.snapshot = { enabled: true, done: true, view: { ...VIEW, running: [], ended: 'complete' } };
   await state.clock.advance(5000);
-  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
+  expect(await band($)).not.toContain('security');
   const reads = state.reads.length;
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
@@ -402,16 +419,17 @@ test('foreground work shows changed progress without repeating unchanged heartbe
   let returned = false;
   const running = run($).then(result => { returned = true; return result; });
   await state.clock.settle();
-  expect(state.notices.length).toBe(1);
+  expect(await band($)).toContain('0m 05s');
   await state.clock.advance(25000);
-  expect(state.notices.length).toBe(1);
-  state.snapshot = { ...RUNNING, message: RUNNING.message.replace('00:05', '00:30') };
+  expect(await band($)).toContain('0m 05s');
+  state.snapshot = viewOf({ elapsed: 30 });
   await state.clock.advance(5000);
-  expect(state.notices.length).toBe(1);
+  expect(await band($)).toContain('0m 30s');
   expect(returned).toBe(false);
-  state.snapshot = { ...RUNNING, signature: 'assessing', message: 'Independent assessment: 1 active' };
+  state.snapshot = viewOf({ running: [{ name: 'assessment', seconds: 1 }] });
   await state.clock.advance(5000);
-  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
+  expect(await band($)).toContain('assessment');
+  expect(state.notices).toEqual([]);
   await state.clock.advance(5000);
   expect(await running).toEqual(state.result);
   const reads = state.reads.length;
@@ -454,6 +472,7 @@ test('a running review can disable automatic messages without interrupting its w
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
   expect(state.notices.length).toBe(notices);
+  expect(await band($)).not.toContain('security');
   expect(state.calls.length).toBe(1);
 });
 
@@ -462,11 +481,12 @@ test('snapshot failures are visible once, do not block work, and recover on the 
   await run($);
   state.failed = true;
   await state.clock.advance(15000);
-  expect(state.notices.length).toBe(2);
+  expect(state.notices.length).toBe(1);
   expect(state.notices.at(-1).text).toMatch('unavailable');
   state.failed = false;
   await state.clock.advance(5000);
-  expect(state.notices.at(-1).text).toBe(RUNNING.message);
+  expect(state.notices.length).toBe(1);
+  expect(await band($)).toContain('security');
   expect(state.calls.length).toBe(1);
 });
 
@@ -488,11 +508,11 @@ test('concurrent calls for the same manifest do not duplicate or stop an existin
   await run($);
   state.result = { result: { stdout: '', stderr: 'Controller already running', interrupted: false }, isError: true };
   expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
-  expect(state.notices.length).toBe(1);
-  state.snapshot = { ...RUNNING, signature: 'assessing', message: 'Independent assessment: 1 active' };
+  expect(await band($)).toContain('security');
+  state.snapshot = viewOf({ running: [{ name: 'assessment', seconds: 1 }] });
   await state.clock.advance(30000);
-  expect(state.notices.length).toBe(2);
-  expect(state.notices.at(-1).text).toBe(state.snapshot.message);
+  expect(await band($)).toContain('assessment');
+  expect(state.notices).toEqual([]);
 });
 
 test('terminal background task output stops observation even when the review log remains open', async ($, on) => {
@@ -541,17 +561,82 @@ test('ending a session cancels timers, discards a late snapshot and allows a new
   };
   await state.clock.advance(5000);
   await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } });
-  const notices = state.notices.length;
   const reads = state.reads.length;
   await state.clock.advance(60000);
-  expect(state.notices.length).toBe(notices);
+  expect(state.notices).toEqual([]);
+  expect(await band($)).not.toContain('security');
   expect(state.reads.length).toBe(reads);
   expect(state.reports).toEqual([]);
   state.sessionId = 'session-2';
   state.readDelay = 0;
   state.snapshot = { ...RUNNING };
   await run($);
-  expect(state.notices.length).toBe(notices + 1);
+  expect(await band($)).toContain('security');
+});
+
+test('the band lists each running worker with its time, the run totals and any failure', async ($, on) => {
+  const state = backend(on);
+  state.snapshot = viewOf({
+    title: 'proj\u001b[31m (pr:1)', elapsed: 4392, queued: 2,
+    groups: [
+      { label: 'reviewers', done: 11, total: 12, filled: 9, width: 10 },
+      { label: 'adjudicators', done: 0, total: 4, filled: 0, width: 10 },
+    ],
+    running: [{ name: 'unit-tests', seconds: 130 }, { name: 'privacy', seconds: 45 }, { name: 'comments', seconds: null }],
+    failed: [{ name: 'security', seconds: 182 }, { name: 'design', seconds: null }], ended: null,
+  });
+  await run($);
+  const drawn = await band($);
+  for (const text of ['started 13:38', '1h 13m 12s', 'reviewers', '█████████', '░', ' 11/12', 'adjudicators',
+    'queued', 'unit-tests', '2m 10s', 'privacy', '0m 45s', 'comments', 'starting', 'failed', 'security', 'ran 3m 02s', 'design']) {
+    expect(drawn).toContain(text);
+  }
+  expect(drawn).not.toContain('\\u001b');
+  expect(drawn).not.toContain('ended');
+  state.snapshot = viewOf({ ended: 'complete', running: [] });
+  await state.clock.advance(5000);
+  expect(await band($)).toContain('complete');
+});
+
+test('a finished review leaves one permanent summary row before its report', async ($, on) => {
+  const state = backend(on);
+  await run($);
+  const text = '# Final report\n';
+  state.snapshot = {
+    enabled: true, report_enabled: true, done: true, message: 'review (started 13:38, elapsed 0m 09s)\n\n  ended         complete',
+    view: { ...VIEW, elapsed: 9, running: [], queued: 0, ended: 'complete' },
+    report: { identity: 'report-identity', path: '/private/report.md', text },
+  };
+  await state.clock.advance(5000);
+  const names = state.rows.map(row => row.message.name);
+  expect(names.filter(name => name === 'ioncache-ai-tools.reviewprogress').length).toBe(1);
+  expect(names.indexOf('ioncache-ai-tools.reviewprogress')).toBeLessThan(names.indexOf('ioncache-ai-tools.reviewreport'));
+  const row = state.rows.find(item => item.message.name === 'ioncache-ai-tools.reviewprogress').message;
+  expect(row.content[0].text).toBe(state.snapshot.message);
+  expect(row.data.view.ended).toBe('complete');
+  const tree = await $.ui.render({
+    surface: 'terminal', plugin: 'ioncache-ai-tools', component: 'reviewprogress',
+    requestId: 'row:summary', props: { text: row.content[0].text, data: row.data },
+  });
+  expect(JSON.stringify(tree)).toContain('complete');
+  expect(JSON.stringify(tree)).toContain('0m 09s');
+  expect(await band($)).not.toContain('security');
+  await state.clock.advance(60000);
+  expect(state.rows.filter(item => item.message.name === 'ioncache-ai-tools.reviewprogress').length).toBe(1);
+});
+
+test('a refused summary row never blocks the report or adds a notice', async ($, on) => {
+  const state = backend(on);
+  state.refuseLink = true;
+  await run($);
+  state.snapshot = {
+    enabled: true, report_enabled: true, done: true, message: 'review ended',
+    view: { ...VIEW, running: [], queued: 0, ended: 'complete' },
+    report: { identity: 'report-identity', path: '/private/report.md', text: '# Final report\n' },
+  };
+  await state.clock.advance(5000);
+  expect(state.reports.length).toBe(1);
+  expect(state.notices).toEqual([]);
 });
 
 test('a native refusal is preserved and does not leave a background display running', async ($, on) => {

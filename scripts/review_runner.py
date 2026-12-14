@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import subprocess
 import sys
@@ -21,28 +22,77 @@ import review_run
 import review_setup
 
 
-def progress_message(snapshot, label=None):
+ROLE_GROUPS = (
+    ("category-reviewer", "reviewers"), ("report-adjudicator", "adjudicators"),
+    ("finding-validator", "validators"), ("merge-adjudicator", "merge"),
+    ("publication-inspector", "inspectors"), ("coordinator", "coordinators"))
+ACTIVE = ("registered", "launching")
+BAR_WIDTH = 10
+
+
+def duration(seconds):
+    return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m {seconds % 60:02d}s" if seconds >= 3600 else \
+        f"{seconds // 60}m {seconds % 60:02d}s"
+
+
+def run_seconds(row):
+    if row["since"] is None or row["ended"] is None:
+        return None
+    return max(0, int(review_run.instant(row["ended"]) - review_run.instant(row["since"])))
+
+
+def worker_name(row):
+    name = row["category"] or row["assignment"]
+    return f"{name} (supplement for {row['coverage_for']})" if row["coverage_for"] else name
+
+
+def progress_view(snapshot, label=None):
+    """Structured progress that Claude's UI and the plain-text stderr renderer both draw."""
     workers = snapshot["workers"]
-    active = [row for row in workers if row["status"] in ("registered", "launching")]
-    finished = sum(row["status"] in review_run.TERMINAL for row in workers)
-    failed = [row["assignment"] for row in workers if row["status"] in ("failed", "cancelled")]
-    incomplete = [row["assignment"] for row in workers if row["result"] == "incomplete"]
-    elapsed = snapshot["elapsed_seconds"]
-    heading = f"[review {elapsed // 60:02d}:{elapsed % 60:02d}] "
-    message = (heading + (f"{label}: " if label else "") + "Native CLI workers: "
-               f"{len(active)} active, {finished}/{len(workers)} terminal, "
-               f"{sum(row['status'] == 'reserved' for row in workers)} queued")
-    if active:
-        message += "; " + ", ".join(
-            f"{row['role']}:{row['category'] or row['assignment']} ({row['status']})" +
-            (f" supplement for {row['coverage_for']}" if row["coverage_for"] else "") for row in active)
-    if failed:
-        message += "; failed/cancelled: " + ", ".join(failed)
-    if incomplete:
-        message += "; incomplete results: " + ", ".join(incomplete)
-    if snapshot["closed"] is not None:
-        message += "; review ended: " + snapshot["closed"]["outcome"]
-    return message
+    observed = review_run.instant(snapshot["observed_at"])
+    groups = []
+    for role, name in ROLE_GROUPS:
+        rows = [row for row in workers if row["role"] == role]
+        if rows:
+            done = sum(row["status"] == "completed" for row in rows)
+            groups.append({"label": name, "done": done, "total": len(rows),
+                           "filled": done * BAR_WIDTH // len(rows), "width": BAR_WIDTH})
+    started = datetime.fromisoformat(snapshot["started_at"]).astimezone()
+    return {
+        "title": label or "", "started": started.strftime("%H:%M"), "elapsed": snapshot["elapsed_seconds"],
+        "groups": groups,
+        "queued": sum(row["status"] == "reserved" for row in workers),
+        "running": [{"name": worker_name(row),
+                     "seconds": None if row["since"] is None else max(0, int(observed - review_run.instant(row["since"])))}
+                    for row in workers if row["status"] in ACTIVE],
+        "failed": [{"name": worker_name(row), "seconds": run_seconds(row)}
+                   for row in workers if row["status"] in ("failed", "cancelled")],
+        "incomplete": [worker_name(row) for row in workers if row["result"] == "incomplete"],
+        "ended": None if snapshot["closed"] is None else snapshot["closed"]["outcome"],
+    }
+
+
+def progress_message(snapshot, label=None):
+    """Plain multi-line text for hosts that show only command output."""
+    view = progress_view(snapshot, label)
+    rows = [(group["label"], f"[{'#' * group['filled']}{'-' * (group['width'] - group['filled'])}] "
+             f"{group['done']}/{group['total']}") for group in view["groups"]]
+    if view["queued"]:
+        rows.append(("queued", str(view["queued"])))
+    width = max([len(item["name"]) for item in view["running"]], default=0)
+    for index, item in enumerate(view["running"]):
+        seconds = "starting" if item["seconds"] is None else duration(item["seconds"])
+        rows.append(("running" if index == 0 else "", f"{item['name'].ljust(width)}  {seconds}"))
+    failed_width = max([len(item["name"]) for item in view["failed"]], default=0)
+    for index, item in enumerate(view["failed"]):
+        ran = "" if item["seconds"] is None else f"  ran {duration(item['seconds'])}"
+        rows.append(("failed" if index == 0 else "", item["name"].ljust(failed_width) + ran))
+    rows += [("incomplete" if index == 0 else "", name) for index, name in enumerate(view["incomplete"])]
+    if view["ended"] is not None:
+        rows.append(("ended", view["ended"]))
+    heading = (f"review: {view['title']} " if view["title"] else "review ") + \
+        f"(started {view['started']}, elapsed {duration(view['elapsed'])})"
+    return "\n".join([heading, ""] + [f"  {name.ljust(12)}  {value}".rstrip() for name, value in rows])
 
 
 class Runner:
@@ -63,11 +113,14 @@ class Runner:
              "worker": row["worker"],
              "coverage_for": row.get("coverage_recovery", {}).get("attempt"),
              "status": "launching" if row["status"] == "reserved" and key in jobs else row["status"],
+             "since": (row["work_started"] or row["registration"] or {}).get("at"),
+             "ended": row["terminal"]["observed"]["at"] if row["terminal"] else None,
              "result": row["result"]["outcome"] if row["result"] else None}
             for key, row in state["assignments"].items()]
         end = state["closed"]["at"] if state["closed"] is not None else review_run.now()
         elapsed = review_run.instant(end) - review_run.instant(state["started"]["at"])
-        return {"elapsed_seconds": max(0, int(elapsed)), "workers": workers,
+        return {"started_at": state["started"]["at"], "observed_at": end,
+                "elapsed_seconds": max(0, int(elapsed)), "workers": workers,
                 "closed": state["closed"],
                 "evidence_limit": "Native lifecycle observations, not proof of complete review coverage."}
 
@@ -88,7 +141,7 @@ class Runner:
             if signature == self.last_progress and self.last_progress_at is not None and (
                     now - self.last_progress_at < 30):
                 return
-            print(progress_message(snapshot), file=sys.stderr, flush=True)
+            print(progress_message(snapshot) + "\n", file=sys.stderr, flush=True)
             self.last_progress, self.last_progress_at = signature, now
         except (OSError, ValueError, KeyError, TypeError) as error:
             if self.last_progress != "unavailable":
