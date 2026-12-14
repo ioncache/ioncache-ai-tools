@@ -11,8 +11,13 @@
     {"id": "integration", "source": "categories/integration.md", "feature": "review-integration", "applicability": "Producer/consumer contracts and runtime handoffs", "assessment": []},
     {"id": "privacy", "source": "categories/privacy.md", "feature": "review-privacy", "applicability": "Personal-data processing against established purposes and obligations", "assessment": []},
     {"id": "performance", "source": "categories/performance.md", "feature": "review-performance", "applicability": "Resource use under supported workloads", "assessment": []},
-    {"id": "test-coverage", "source": "categories/test-coverage.md", "feature": "review-test-coverage", "applicability": "Meaningful behavior assertions and acceptance controls in any framework", "assessment": ["assessment/TESTS.md"]}
+    {"id": "test-coverage", "source": "categories/test-coverage.md", "feature": "review-test-coverage", "applicability": "Meaningful behavior assertions and acceptance controls in any framework", "assessment": ["assessment/TESTS.md"]},
+    {"id": "solo", "source": "categories/solo.md", "feature": "review-solo", "applicability": "One bounded pass over correctness, security and integration of the change", "assessment": [], "depth": "solo"}
   ],
+  "profiles": {
+    "core": {"categories": ["correctness", "integration", "security", "test-coverage"], "project_categories": false},
+    "solo": {"categories": ["solo"], "project_categories": false}
+  },
   "skill_roles": {
     "category": ["security", "code-complexity", "comments", "unit-tests"],
     "generic": ["engineering-judgment", "documentation-writing"],

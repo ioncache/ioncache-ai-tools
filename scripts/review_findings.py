@@ -14,7 +14,7 @@ PREFIXES = {
     "correctness": "COR", "security": "SEC", "integration": "INT",
     "code-complexity": "CPL", "comments": "CMT",
     "unit-tests": "UNT", "test-coverage": "TST", "documentation": "DOC",
-    "design-coherence": "DSG", "privacy": "PRV", "performance": "PERF",
+    "design-coherence": "DSG", "privacy": "PRV", "performance": "PERF", "solo": "REV",
 }
 
 

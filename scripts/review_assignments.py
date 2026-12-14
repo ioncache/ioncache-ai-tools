@@ -125,7 +125,10 @@ def effective_registry(request, resources=None):
     features = request["review_options"]["configuration"]["review_features"]
     require(isinstance(features, dict), "Normalize current review configuration first")
     registry = {}
+    depth = request["review_options"].get("depth", "full")
     for item in catalog(resources)["categories"]:
+        if item.get("depth", depth) != depth:
+            continue  # A category tied to one depth is not part of any other depth's registry.
         require(type(features.get(item["feature"])) is bool,
                 f"Missing current configuration for {item['feature']}")
         registry[item["id"]] = {
@@ -159,6 +162,25 @@ def exclusions(request, registry):
         require(item["category"] not in seen, "Duplicate exclusion")
         seen.add(item["category"])
     return seen
+
+
+def depth_exclusions(options, project_ids, user_exclusions=(), resources=None):
+    """Exclusions implied by a reduced `--depth`: shipped categories outside its profile and,
+    unless the profile keeps them, project categories. The user chose the depth explicitly."""
+    depth = options.get("depth", "full")
+    if depth == "full":
+        return []
+    profile = catalog(resources)["profiles"][depth]
+    kept = set(profile["categories"])
+    ids = [item["id"] for item in catalog(resources)["categories"] if item.get("depth", depth) == depth]
+    ids += [] if profile.get("project_categories") else list(project_ids)
+    taken = {item["category"] for item in user_exclusions}
+    source = options.get("option_sources", {}).get("depth", "invocation")
+    return [{"category": key, "authority": "user", "instruction": f"--depth {depth}",
+             "source": f"{source}: depth {depth} runs only {', '.join(profile['categories'])}"
+                       + ("" if profile.get("project_categories") else " and no project categories"),
+             "depth": depth}
+            for key in ids if key not in kept and key not in taken]
 
 
 def language_inventory(request):

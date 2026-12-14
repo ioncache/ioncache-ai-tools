@@ -502,6 +502,74 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["option_limitations"])
 
+    def role_efforts(self, options):
+        return {role: (choice["effort"], options["effort_sources"][role], choice["fallback"])
+                for role, choice in options["roles"].items()}
+
+    def test_full_depth_keeps_the_host_default_and_core_defaults_to_medium(self):
+        full = review_options.parse_options("review-code", [])
+        self.assertEqual((full["depth"], full["effort"]), ("full", None))
+        self.assertEqual(set(self.role_efforts(full).values()), {(None, None, "configured")})
+        core = review_options.parse_options("review-code", ["--depth", "core"])
+        self.assertEqual(core["depth"], "core")
+        self.assertEqual(set(self.role_efforts(core).values()), {("medium", "depth-default", "configured")})
+        self.assertEqual(core["option_sources"]["depth"], "invocation")
+        self.assertEqual(review_options.parse_options("review-code", ["--depth", "full"])["depth"], "full")
+        solo = review_options.parse_options("review-code", ["--depth", "solo", "--reviewer-effort", "high"])
+        self.assertEqual(self.role_efforts(solo), {
+            "lead": ("medium", "depth-default", "configured"), "reviewer": ("high", "role", "fail"),
+            "validator": ("medium", "depth-default", "configured")})
+
+    def test_effort_precedence_and_fallback_follow_how_the_value_was_chosen(self):
+        explicit = review_options.parse_options("review-code", ["--effort", "max"])
+        self.assertEqual(set(self.role_efforts(explicit).values()), {("max", "effort", "fail")})
+        override = review_options.parse_options("review-code", [
+            "--depth", "core", "--effort", "high", "--reviewer-effort", "low"])
+        self.assertEqual(self.role_efforts(override), {
+            "lead": ("high", "effort", "fail"), "reviewer": ("low", "role", "fail"),
+            "validator": ("high", "effort", "fail")})
+        role_only = review_options.parse_options("review-code", ["--depth", "core", "--validator-effort", "high"])
+        self.assertEqual(self.role_efforts(role_only), {
+            "lead": ("medium", "depth-default", "configured"),
+            "reviewer": ("medium", "depth-default", "configured"),
+            "validator": ("high", "role", "fail")})
+        forced = review_options.parse_options("review-code", ["--depth", "core", "--fallback", "fail"])
+        self.assertEqual({row[2] for row in self.role_efforts(forced).values()}, {"fail"})
+
+    def test_saving_options_never_turns_a_depth_default_into_an_explicit_effort(self):
+        core = review_options.parse_options("review-code", ["--depth", "core"])
+        saved = review_options.review_values(core)
+        self.assertEqual((saved["depth"], saved["effort"], saved["reviewer_effort"]), ("core", None, None))
+        again = review_options.parse_options("review-code", review_options.option_arguments(saved))
+        self.assertEqual(self.role_efforts(again), self.role_efforts(core))
+        explicit = review_options.parse_options("review-code", ["--depth", "core", "--effort", "low"])
+        self.assertEqual(review_options.review_values(explicit)["effort"], "low")
+
+    def test_loop_resume_keeps_effort_and_accepts_options_saved_before_depth_existed(self):
+        saved = review_options.parse_options("review-validate-fix-loop", ["--reviewer-effort", "high"])
+        for key in ("depth", "effort"):
+            saved.pop(key)
+        saved.pop("effort_sources")
+        resumed = review_options.merge_context(
+            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger"]), {"saved": saved})
+        self.assertEqual(resumed["depth"], "full")
+        self.assertEqual(resumed["effort_sources"]["reviewer"], "role")
+        self.assertIsNone(resumed["roles"]["lead"]["effort"])
+        override = review_options.merge_context(
+            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger", "--effort", "low"]),
+            {"saved": saved})
+        self.assertEqual(override["roles"]["lead"]["effort"], "low")
+        self.assertEqual(override["roles"]["reviewer"]["effort"], "high")
+
+    def test_reduced_depth_is_review_code_only_and_unknown_depths_are_rejected(self):
+        for skill, depth in (("review-validate-fix-loop", "core"), ("review-validate-fix-loop", "solo"),
+                             ("review-code", "light")):
+            with self.subTest(skill=skill, depth=depth), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    review_options.parse_options(skill, ["--depth", depth])
+        loop = review_options.parse_options("review-validate-fix-loop", ["--effort", "high"])
+        self.assertEqual(loop["roles"]["reviewer"]["effort"], "high")
+
 
 if __name__ == "__main__":
     unittest.main()

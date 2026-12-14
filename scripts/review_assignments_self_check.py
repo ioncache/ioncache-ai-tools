@@ -542,6 +542,58 @@ class ReviewAssignmentTests(unittest.TestCase):
         self.assertNotIn("js-fixture", plan["packets"])
         self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
 
+    def test_core_depth_keeps_its_categories_and_drops_the_rest_with_user_provenance(self):
+        core = ["correctness", "integration", "security", "test-coverage"]
+        self.request["project_categories"] = [{
+            "id": "project:mongo", "title": "Mongo", "source": "/guide.md", "source_identity": "guide-1",
+            "content": "Use the repository's query helpers.", "applicability": "Mongo access",
+            "exceptions": []}]
+        options = {"depth": "core", "option_sources": {"depth": "invocation"}}
+        self.assertEqual(assignments.depth_exclusions({"depth": "full"}, ["project:mongo"]), [])
+        implied = assignments.depth_exclusions(options, ["project:mongo"])
+        self.assertTrue(all(item["authority"] == "user" and item["depth"] == "core" for item in implied))
+        self.assertEqual({item["category"] for item in implied},
+                         {row["id"] for row in assignments.catalog()["categories"]} - set(core) - {"solo"}
+                         | {"project:mongo"})
+        self.request["exclusions"] = implied
+        plan = assignments.prepare(self.request)
+        self.assertEqual(set(plan["packets"]), set(core))
+        self.assertNotIn("project:mongo", plan["packets"])
+        self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
+
+    def test_solo_depth_runs_one_combined_reviewer_and_no_other_depth_runs_it(self):
+        self.request["project_categories"] = [{
+            "id": "project:mongo", "title": "Mongo", "source": "/guide.md", "source_identity": "guide-1",
+            "content": "Use the repository's query helpers.", "applicability": "Mongo access",
+            "exceptions": []}]
+        self.assertNotIn("solo", assignments.prepare(self.request)["packets"])
+        self.request["review_options"].update(depth="core", option_sources={"depth": "invocation"})
+        self.request["exclusions"] = assignments.depth_exclusions(self.request["review_options"], ["project:mongo"])
+        self.assertNotIn("solo", {item["category"] for item in self.request["exclusions"]})
+        self.assertNotIn("solo", assignments.prepare(self.request)["packets"])
+        self.request["review_options"]["depth"] = "solo"
+        implied = assignments.depth_exclusions(self.request["review_options"], ["project:mongo"])
+        self.assertNotIn("solo", {item["category"] for item in implied})
+        self.assertIn("project:mongo", {item["category"] for item in implied})
+        self.request["exclusions"] = implied
+        plan = assignments.prepare(self.request)
+        self.assertEqual(set(plan["packets"]), {"solo"})
+        sources = [source["source"] for source in plan["packets"]["solo"]["instruction_set"]["sources"]]
+        self.assertEqual(sum(name.endswith("categories/solo.md") for name in sources), 1)
+        self.assertFalse(any(name.endswith(f"categories/{other}.md") for name in sources
+                             for other in ("correctness", "security", "integration")))
+        self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
+
+    def test_core_depth_does_not_duplicate_or_override_a_users_own_exclusion(self):
+        own = [{"category": "security", "authority": "user", "instruction": "No security",
+                "source": "User turn 1"}]
+        implied = assignments.depth_exclusions({"depth": "core"}, [], own)
+        self.assertNotIn("security", {item["category"] for item in implied})
+        self.assertNotIn("correctness", {item["category"] for item in implied})
+        self.request["exclusions"] = own + implied
+        plan = assignments.prepare(self.request)
+        self.assertEqual(set(plan["packets"]), {"correctness", "integration", "test-coverage"})
+
     def test_non_javascript_scopes_keep_general_review_without_a_js_fixture_worker(self):
         for name, languages in (("app.py", ["python"]), ("app.ts", ["typescript"]),
                                 ("View.vue", ["html", "typescript"])):

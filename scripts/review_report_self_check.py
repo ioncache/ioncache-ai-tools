@@ -198,3 +198,15 @@ def test_legacy_runner_report_is_delivered_without_reformatting(source, capsys):
     assert review_report.main(["report", review.path, "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out) == value
     assert path.read_bytes() == before
+
+
+def test_reduced_depth_is_named_in_the_startup_and_final_report(source, capsys):
+    review = finalized(source, ["--depth", "core"], False)
+    runtime = review_dispatch.Dispatch(review.path)
+    assert "| Depth | core |" in review_report.startup(runtime)
+    assert review_report.main(["report", review.path]) == 0
+    report = capsys.readouterr().out
+    assert "Depth: core. Not reviewed at this depth:" in report
+    for kept in ("correctness", "integration", "security", "test-coverage"):
+        assert kept not in report.split("Not reviewed at this depth:")[1].splitlines()[0]
+    assert "requested effort medium" in report

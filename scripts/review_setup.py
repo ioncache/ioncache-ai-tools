@@ -2,6 +2,7 @@
 """Prepare a standalone review from resolved scope and structured caller decisions."""
 
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -313,6 +314,7 @@ def verify_sources(state):
 
 
 def request_for(state, decisions):
+    decisions = resolve_efforts(decisions, state["review_options"])
     validate_decisions(decisions, state["review_options"])
     scope = state["scope"]
     files, inventory, material_constraints = scope_materials(state, source_inventory(state, decisions))
@@ -324,7 +326,9 @@ def request_for(state, decisions):
         "constraints": decisions["constraints"] + material_constraints,
         "scratch_directory": state["records"]["scratch_directory"],
         "review_options": state["review_options"],
-        "exclusions": decisions["exclusions"],
+        "exclusions": decisions["exclusions"] + assignments.depth_exclusions(
+            state["review_options"], [row["id"] for row in decisions["project_categories"]],
+            decisions["exclusions"]),
         "project_sources": [source_record(row) for row in decisions["project_sources"]],
         "project_categories": [source_record(row) for row in decisions["project_categories"]],
     }
@@ -390,8 +394,22 @@ def prepare_run(state, plan, launches):
     return str(log)
 
 
+def resolve_efforts(decisions, options):
+    """Carry each role's resolved effort, including a depth default, into the frozen selection.
+
+    Code does this so the launched worker and the report use the value the options resolved,
+    whoever wrote the decisions. A caller's own non-null choice is left for validation to check."""
+    value = copy.deepcopy(decisions)
+    for role, choice in options["roles"].items():
+        selected = value["selection"]["roles"].get(role)
+        if selected is not None and selected.get("effort") is None and choice["effort"] is not None:
+            selected["effort"] = choice["effort"]
+    return value
+
+
 def finish(setup, decisions):
     state = load(setup)
+    decisions = resolve_efforts(decisions, state["review_options"])
     directory = Path(setup).parent
     with review_records.locked(directory):
         require(storage.fingerprint(None, Path(state["scope"]["root"]))["snapshot"] == state["scope"]["snapshot"],

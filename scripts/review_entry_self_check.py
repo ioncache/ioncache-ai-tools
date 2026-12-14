@@ -9,13 +9,19 @@ import sys
 
 import pytest
 
+import review_assignments
 import review_entry as entry
+import review_options
 import review_dispatch
 import review_run
 import review_setup as setup
 from review_dispatch_self_check import Fixture
 from review_runner_self_check import install_launch, native
 from review_setup_self_check import decisions_for, source
+
+
+def review_options_defaults():
+    return review_options.plugin_config.defaults
 
 
 def start(source, **kwargs):
@@ -382,3 +388,62 @@ def test_native_readiness_rejects_mentions_and_flags_declared_for_another_comman
     with pytest.raises(ValueError, match="lacks required flags: --json"):
         entry.native_profile("codex")
         assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())
+
+
+@pytest.fixture
+def every_category(source, monkeypatch):
+    """Enable every shipped category; the shared `source` fixture keeps only two to stay small."""
+    base = review_options_defaults()
+
+    def defaults():
+        catalog = base()
+        for row in review_assignments.catalog()["categories"]:
+            catalog[row["feature"]] = True
+        return catalog
+
+    monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
+    return source
+
+
+def test_core_depth_freezes_its_roster_provenance_and_medium_effort(every_category):
+    source = every_category
+    started = entry.start(source, "HEAD", "fixture", ["--depth", "core"], host="claude",
+                          intent="Review the fixture at core depth")
+    manifest = entry.prepare(started["setup_file"], decisions_for(started))
+    request = setup.read(manifest["plan"])["request"]
+    plan = setup.read(manifest["plan"])
+    assert request["review_options"]["depth"] == "core"
+    assert set(plan["required"]) == {"correctness", "integration", "security", "test-coverage"}
+    skipped = [item for item in request["exclusions"] if item.get("depth") == "core"]
+    assert skipped and all(item["authority"] == "user" and item["instruction"] == "--depth core"
+                           for item in skipped)
+    assert {item["category"] for item in skipped}.isdisjoint(plan["required"])
+    roles = manifest["selection"]["roles"]
+    assert {choice["effort"] for choice in roles.values()} == {"medium"}
+
+
+def test_full_depth_and_explicit_effort_are_carried_into_the_frozen_selection(every_category):
+    source = every_category
+    plain = entry.start(source, "HEAD", "fixture", [], host="claude", intent="Review the fixture")
+    plain_manifest = entry.prepare(plain["setup_file"], decisions_for(plain))
+    assert {choice["effort"] for choice in plain_manifest["selection"]["roles"].values()} == {None}
+    assert "solo" not in setup.read(plain_manifest["plan"])["required"]
+    assert not [item for item in setup.read(plain_manifest["plan"])["request"]["exclusions"] if item.get("depth")]
+    explicit = entry.start(source, "HEAD", "fixture", ["--effort", "high"], host="claude",
+                           intent="Review the fixture with high effort")
+    manifest = entry.prepare(explicit["setup_file"], decisions_for(explicit))
+    assert {choice["effort"] for choice in manifest["selection"]["roles"].values()} == {"high"}
+
+
+def test_solo_depth_freezes_one_reviewer_with_medium_effort_and_names_what_it_skipped(every_category):
+    source = every_category
+    started = entry.start(source, "HEAD", "fixture", ["--depth", "solo"], host="claude",
+                          intent="Review the fixture at solo depth")
+    manifest = entry.prepare(started["setup_file"], decisions_for(started))
+    plan = setup.read(manifest["plan"])
+    assert plan["required"] == ["solo"]
+    assert {choice["effort"] for choice in manifest["selection"]["roles"].values()} == {"medium"}
+    skipped = {item["category"] for item in plan["request"]["exclusions"] if item.get("depth") == "solo"}
+    assert {"correctness", "security", "integration", "documentation"} <= skipped
+    assert "solo" not in skipped
+    assert [launch["category"] for launch in manifest["launches"]] == ["solo"]
