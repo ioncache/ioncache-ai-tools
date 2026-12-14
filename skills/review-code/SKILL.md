@@ -20,9 +20,11 @@ assigned record and finishes; native completion is the notification. No agent
 messages, sibling broadcasts or shared chat files. The run cache shares
 retrieved source evidence only, never another reviewer's findings.
 
-The one exception to not posting is `--post-comments`. After the review
-completes, the top-level caller alone publishes reportable findings by
-following [POSTING.md](POSTING.md). Review workers never post.
+The one exception to not posting is publishing findings. With `--post-comments`
+the top-level caller does so right after the review completes. Without it, a
+review of a PR stages posting and publishes nothing; when the user later asks to
+post that review's comments, optionally leaving out finding IDs, the caller posts
+them by following [POSTING.md](POSTING.md). Review workers never post.
 
 Reviewing defaults to `--checks source`: inspect source and documentation without
 executing tests or probes. This generally takes less time and model usage.

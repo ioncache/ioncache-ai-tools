@@ -493,7 +493,7 @@ class Dispatch:
                 require(posting_context == {key: posting[key] for key in
                                            ("base", "reviewed_commit", "merge_base", "prior_threads")},
                         "Frozen posting context changed; retain the prepared merge")
-        elif self.plan["request"]["review_options"].get("effective_post_comments") and posting is None and (
+        elif self.plan["request"]["review_options"].get("stage_posting") and posting is None and (
                 progress["coverage_complete"]):
             self.actions.append({"action": "posting-context", "reason": "Supply POSTING.md's eligible context "
                                  "or an explicit ineligible/skipped decision before merge preparation."})

@@ -417,7 +417,7 @@ def prepare(request, previous=None):
     partial_consolidation_enabled(request)
     if assembly_enabled(request):
         names.add("ASSEMBLY.md")
-    if request["review_options"].get("effective_post_comments"):
+    if request["review_options"].get("stage_posting"):
         names.add("POSTING.md")
     resources = (copy.deepcopy(previous["policy_resources"]) if previous is not None else
                  {name: resource(name) for name in sorted(names)})

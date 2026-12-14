@@ -22,7 +22,7 @@ def posting_facts(runtime, url):
 
 
 def context(runtime, directory):
-    if not runtime.plan["request"]["review_options"].get("effective_post_comments"):
+    if not runtime.plan["request"]["review_options"].get("stage_posting"):
         return None
     path = directory / "posting-context.json"
     if path.exists():
@@ -48,7 +48,17 @@ def context(runtime, directory):
     return value
 
 
-def prepare(runtime, directory, final, facts):
+def requested(runtime):
+    return bool(runtime.plan["request"]["review_options"].get("effective_post_comments"))
+
+
+def later_hint(runtime):
+    runner = Path(__file__).with_name("review_runner.py").resolve()
+    return ("Posting was not requested. To publish this review's comments later, optionally leaving out "
+            f'findings with repeated --exclude ID, run: python3 -B "{runner}" post "{runtime.manifest_path}"')
+
+
+def prepare(runtime, directory, final, facts, exclude=()):
     if final["outcome"] != "complete" or facts is None or "skip" in facts:
         return {"skip": (facts or {}).get("skip", "Publication not requested or review incomplete.")}
     handback = review_setup.read(final["handback"])
@@ -59,7 +69,7 @@ def prepare(runtime, directory, final, facts):
     bundle = comments.build(
         document, facts, diff,
         lambda path: comments.git(root, "show", f"{document['reviewed_commit']}:{path}").split("\n"),
-        comments.private_markers(root, directory))
+        comments.private_markers(root, directory), exclude)
     bundle_path = directory / "publication-bundle.json"
     review_setup.retain(bundle_path, bundle)
     if "rejections" in bundle:

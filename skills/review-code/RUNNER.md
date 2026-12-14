@@ -9,6 +9,7 @@ and, when requested, publication inspection. Code owns the rest.
 python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json" --host claude
 python3 -B "/absolute/plugin/scripts/review_runner.py" inspect "/private/launches.json"
 python3 -B "/absolute/plugin/scripts/review_runner.py" cancel "/private/launches.json"
+python3 -B "/absolute/plugin/scripts/review_runner.py" post "/private/launches.json" --exclude COR2
 python3 -B "/absolute/plugin/scripts/review_runner.py" run "/private/launches.json"
 ```
 
@@ -213,7 +214,13 @@ No process-name killing, other-session cancellation or assumed terminal success.
 
 With `--post-comments`, code checks eligibility before dispatch, builds the existing
 POSTING.md payload, launches one fresh disclosure inspector, then publishes only
-approved unchanged bytes through `review_comments.py`. Refusal or unavailable
+approved unchanged bytes through `review_comments.py`. A PR review without the flag
+still checks eligibility and stages the posting context, but builds, inspects and
+publishes nothing; its report prints the `post` command. `review_runner.py post
+MANIFEST [--exclude ID]...` later runs that build, inspection and publication
+outside the closed run log, keeping its evidence in `post-*` directories beside the
+runner state. It reuses the run's retained native host and permissions, and never
+launches review workers. Refusal or unavailable
 publication leaves the local review intact and records the reason.
 After a crash, a retained posting outcome is checked against its publication
 receipt and reused for logging and closure. Later cancellation cannot turn an

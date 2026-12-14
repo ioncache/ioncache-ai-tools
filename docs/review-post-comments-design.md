@@ -28,6 +28,17 @@ These were decided by the repository owner and are not open:
    unmerged and its code is already public in the diff, so hiding it mainly
    risks the author merging it. A pre-existing one is live in merged code.
 
+Addendum, posting later: a review of a PR run without `--post-comments` still
+stages posting (`stage_posting`): eligibility context before dispatch and the
+adjudicator's anchors and suggestions, so ordinary PR reviews carry that extra
+adjudicator work. Nothing is built, inspected or published. The user can then ask
+to post, optionally excluding finding IDs, with `review_runner.py post MANIFEST
+[--exclude ID]...`. That command builds the payload, runs a fresh disclosure
+inspection of those exact bytes and publishes once, outside the closed run log.
+Decision 1 is unchanged for `--post-comments`; there is no new flag. A skipped or
+failed attempt can be retried and starts a new inspection, while a posted or
+mismatched review is never posted again.
+
 Decisions made in this design, with reasons:
 
 - Posting never touches an existing pending review. If the authenticated user
