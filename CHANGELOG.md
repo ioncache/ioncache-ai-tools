@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.17.2 (2026-12-14)
+
+### New
+
+* **review:** post a finished PR review's comments later, optionally excluding findings ([#216](https://github.com/ioncache/ioncache-ai-tools/issues/216)) ([47af67c](https://github.com/ioncache/ioncache-ai-tools/commit/47af67c568694fd7aac562ed161d6d6cbd035b82))
+
+### Updated
+
+* small prompt changes ([b3e18b9](https://github.com/ioncache/ioncache-ai-tools/commit/b3e18b9bd20f5f287d5ffa064ad1668686ada28e))
+
+### Fixed
+
+* **hooks:** stop repeating static guidance on Claude prompts ([#217](https://github.com/ioncache/ioncache-ai-tools/issues/217)) ([dc058f0](https://github.com/ioncache/ioncache-ai-tools/commit/dc058f09b8fef4c62f998a7126d1f439e399a3df))
+
 ## 1.17.1 (2026-12-14)
 
 ### New
