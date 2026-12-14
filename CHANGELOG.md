@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.17.3 (2026-12-14)
+
+### New
+
+* **review:** show readable multi-line review progress with run times ([#218](https://github.com/ioncache/ioncache-ai-tools/issues/218)) ([78892bd](https://github.com/ioncache/ioncache-ai-tools/commit/78892bd17ad7f8999286da46e10fbfa9f53b1125))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* None.
+
 ## 1.17.2 (2026-12-14)
 
 ### New
