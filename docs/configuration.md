@@ -251,7 +251,7 @@ remain after synchronization finishes.
 | `review-claim-sources` | Require source accounting for candidates and rejected hypotheses before reviewer completion; disabling it removes the structured accounting requirement, not necessary supporting reads or independent assessment |
 | `review-worker-isolation` | Deny agent messaging/control tools for workers bound to an explicit native review launch; binding errors report unavailability without restricting unrelated agents |
 | `review-research-cache` | Reuse exact native documentation-fetch results within a private review run and coordinate concurrent misses, independently of the global docs cache |
-| `review-post-comments` | Publishing review-code findings to the PR with `--post-comments`; when disabled the review still runs and reports that posting was off |
+| `review-post-comments` | Publishing review-code findings to the PR, with `--post-comments` or later on request, and the posting preparation of PR reviews; when disabled the review still runs and reports that posting was off |
 | `review-pr-feedback` | Collect complete PR feedback and render assessments for `verify-unresolved-pr-comments`; disabling retains read-only GraphQL triage and never enables posting |
 | `review-scoped-comment-operations` | Preview, apply and verify explicitly authorized human-driven PR comment operations; disabling retains the skill's documented GitHub procedures without enabling submission |
 | `review-publication-recovery` | Retry uncertain or transient publication once, checking the run marker before posting again and preserving disclosure approval, prior-thread matching and pinned source |

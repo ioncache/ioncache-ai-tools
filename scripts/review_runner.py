@@ -171,7 +171,9 @@ class Runner:
         return None
 
     def launch(self, action, configuration):
-        directory = self.job_directory(action["assignment"])
+        self.launch_in(self.job_directory(action["assignment"]), action, configuration)
+
+    def launch_in(self, directory, action, configuration):
         files = review_process.paths(directory)
         if files["job"].exists():
             return
@@ -198,6 +200,12 @@ class Runner:
         for directory in self.jobs():
             if not review_process.paths(directory)["receipt"].exists():
                 review_setup.retain(review_process.paths(directory)["cancel"], {"requested": True})
+        for attempt in sorted(self.directory.glob("post-*")):
+            if attempt.is_dir() and not (attempt / "publication-receipt.json").exists():
+                review_setup.retain(attempt / "cancel.json", {"requested": True})
+                inspector = review_process.paths(attempt / "inspector")
+                if inspector["job"].exists() and not inspector["receipt"].exists():
+                    review_setup.retain(inspector["cancel"], {"requested": True})
 
     def retained_posting(self):
         path = self.directory / "posting-outcome.json"
@@ -216,18 +224,22 @@ class Runner:
         return receipt
 
     def publication(self, result, configuration, facts):
+        requested = review_publication.requested(self.runtime)
         path = self.directory / "publication.json"
         if not path.exists():
             final = next((row for row in result["actions"] if row["action"] == "finalize"), None)
             if final is None:
                 return False
-            if facts is not None:
+            if requested:
                 review_run.record(self.runtime.log, {
                     "id": "runner-posting-start", "type": "stage", "data": {
                         "id": "runner-publication", "name": "posting", "action": "start",
                         "source": "Native runner publication entry"}})
             try:
-                prepared = review_publication.prepare(self.runtime, self.directory, final, facts)
+                if facts is not None and "skip" not in facts and not requested:
+                    prepared = {"skip": review_publication.later_hint(self.runtime)}
+                else:
+                    prepared = review_publication.prepare(self.runtime, self.directory, final, facts)
             except (OSError, ValueError, KeyError, TypeError) as error:
                 prepared = {"skip": f"Publication preparation unavailable: {error}"}
             review_setup.retain(path, {"final": final, **prepared})
@@ -298,12 +310,89 @@ class Runner:
                 "outcome": "complete" if receipt["outcome"] == "posted" else (
                     "skipped" if receipt["outcome"] == "skipped" else "failed"),
                 "receipt_file": str(receipt_path), "source": json.dumps(receipt, sort_keys=True)}})
-        if facts is not None:
+        if requested:
             review_run.record(self.runtime.log, {
                 "id": "runner-posting-finish", "type": "stage", "data": {
                     "id": "runner-publication", "name": "posting", "action": "finish",
                     "source": "Publication terminal outcome retained"}})
         return False
+
+    def posted(self):
+        """Return the retained outcome that forbids another publication, if any."""
+        paths = [self.directory / "publication-receipt.json",
+                 *sorted(self.directory.glob("post-*/publication-receipt.json"))]
+        for path in paths:
+            if path.exists() and review_setup.read(path)["outcome"] in ("posted", "mismatch"):
+                return review_setup.read(path)
+        return None
+
+    def attempt_directory(self, exclude):
+        key = records.digest(sorted(exclude))
+        number = 0
+        while (self.directory / f"post-{key}-{number}" / "publication-receipt.json").exists():
+            number += 1
+        return storage.safe_path(self.directory, f"post-{key}-{number}")
+
+    def inspect_publication(self, directory, job, configuration):
+        """Run the disclosure inspector outside the sealed review log and wait for its terminal receipt."""
+        work = storage.safe_path(directory, "inspector")
+        files = review_process.paths(work)
+        self.launch_in(work, job, configuration)
+        try:
+            while not files["receipt"].exists():
+                records.require(not self.orphaned(work), "Publication inspector stopped without a result")
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            review_setup.retain(files["cancel"], {"requested": True})
+            raise
+        receipt, _ = review_process.terminal_receipt(work)
+        records.require(receipt["status"] == "completed", "Publication inspection failed or was cancelled")
+
+    def post(self, exclude, configuration):
+        """Publish a finished review's staged comments after a fresh inspection of the exact payload."""
+        state = review_run.load(self.runtime.log)
+        records.require(state["closed"] is not None and (self.directory / "publication.json").exists(),
+                        "The review has not finished; resume it before posting")
+        if not self.runtime.config.get("post_comments_enabled", False):
+            return {"outcome": "skipped", "reason": "Posting is disabled by the review-post-comments setting"}
+        earlier = self.posted()
+        if earlier is not None:
+            return {**earlier, "already": True}
+        facts_path = self.directory / "posting-context.json"
+        facts = review_setup.read(facts_path) if facts_path.exists() else None
+        if facts is None or "skip" in facts:
+            return {"outcome": "skipped", "reason": (facts or {}).get(
+                "skip", "This review did not stage posting; it was not a pull request review or posting is disabled")}
+        final = review_setup.read(self.directory / "publication.json")["final"]
+        directory = self.attempt_directory(exclude)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        receipt_path = directory / "publication-receipt.json"
+        path = directory / "publication.json"
+        if not path.exists():
+            try:
+                # Only the observed head is refreshed, so the summary can say the PR moved on.
+                # The judged commit and posting context stay as reviewed.
+                observed = review_publication.posting_facts(self.runtime, facts["url"])["head"]
+                prepared = review_publication.prepare(
+                    self.runtime, directory, final, {**facts, "head": observed}, exclude)
+            except (OSError, ValueError, KeyError, TypeError, review_publication.comments.ApiError,
+                    subprocess.TimeoutExpired) as error:
+                prepared = {"skip": f"Publication preparation unavailable: {error}"}
+            review_setup.retain(path, {"final": final, **prepared})
+        publication = review_setup.read(path)
+        if "job" not in publication:
+            receipt = {"outcome": "skipped", "reason": publication["skip"]}
+            review_setup.retain(receipt_path, receipt)
+            return receipt
+        try:
+            self.inspect_publication(directory, publication["job"], configuration)
+            records.require(not (directory / "cancel.json").exists(), "Publication cancelled before posting")
+            review_publication.judgment(publication)
+            return review_publication.publish(self.runtime, directory, publication, facts)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            receipt = {"outcome": "skipped", "reason": str(error)}
+            review_setup.retain(receipt_path, receipt)
+            return receipt
 
     def finish(self, result, *, cancelled=False):
         runtime = review_dispatch.Dispatch(self.runtime.manifest_path)
@@ -463,14 +552,28 @@ class Runner:
             time.sleep(0.1)
 
 
+def post_command(runner, args):
+    records.require(runner.config_path.exists(),
+                    "Posting needs the native runner configuration of the original run; use POSTING.md directly")
+    runner.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(review_run.regular_fd(runner.directory / "controller.lock", os.O_CREAT | os.O_RDWR), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        configuration = runner.configuration(args.host, args.allow_tool, args.concurrency, args.plugin_dir)
+        receipt = runner.post(args.exclude, configuration)
+    print(json.dumps(receipt, indent=2))
+    return 0 if receipt["outcome"] == "posted" else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("command", choices=("run", "inspect", "cancel"))
+    parser.add_argument("command", choices=("run", "inspect", "cancel", "post"))
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--host", choices=review_process.HOSTS)
     parser.add_argument("--allow-tool", action="append", default=[])
     parser.add_argument("--concurrency", type=int)
     parser.add_argument("--plugin-dir", type=Path)
+    parser.add_argument("--exclude", action="append", default=[], metavar="ID",
+                        help="with post: finding ID to leave out of the published review")
     args = parser.parse_args(argv)
     try:
         runner = Runner(args.manifest)
@@ -482,6 +585,9 @@ def main(argv=None):
             runner.stop()
             print(json.dumps({"cancellation_requested": True, "terminal_confirmed": False}))
             return 0
+        records.require(args.command == "post" or not args.exclude, "--exclude applies only to post")
+        if args.command == "post":
+            return post_command(runner, args)
         runtime = runner.runtime
         records.require(runtime.state is not None, "Runner needs existing lifecycle logging; use the direct protocol")
         finalized = runtime.state["closed"] is not None

@@ -2,8 +2,9 @@
 
 Review files, branches, repositories or pull requests without applying fixes.
 Independent category reviewers discover issues; separate adjudicators assess
-their evidence and reconcile the findings. Posting is optional and requires
-`--post-comments`.
+their evidence and reconcile the findings. Posting is optional: `--post-comments`
+publishes the findings when the review finishes, and a PR review run without it
+can publish them later on request.
 
 By default, PR reviews use pinned Git objects in private storage, without checking
 out or switching branches in any existing worktree. Bounded recovery continues
@@ -31,6 +32,18 @@ base or snapshot takes precedence.
 /ioncache-ai-tools:review-code this PR --checks targeted --run-details
 $ioncache-ai-tools:review-code --help
 ```
+
+To review first and post afterwards, run the review without `--post-comments`,
+read the report, then ask the assistant to post the comments. Name findings to
+leave out, for example `post the comments except COR2`. The report shows the
+exact `review_runner.py post` command. A post builds the comments from the
+finished review, has a fresh agent inspect that exact payload for disclosure,
+and publishes it once as a `COMMENT` review. It skips with a reason if the
+checked-out commit is no longer the reviewed one, the repository's visibility
+changed, posting was disabled or cancelled, or the review was already posted.
+If the PR has moved on since the review, the comments stay on the reviewed
+commit and the summary says the head has moved. This costs a little extra adjudicator work on every PR review, because
+the anchors and suggestions are prepared up front.
 
 `--run-details` adds per-agent timings, a timeline and recorded waits to the
 compact runtime summary. It does not launch additional review work.

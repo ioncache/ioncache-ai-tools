@@ -21,7 +21,7 @@ The posting options are review-code only; the loop rejects them.
 | `--strategy auto\|sweep-first\|specialists` | `auto`: deterministically use `specialists`. `sweep-first` runs correctness first without changing the remaining required single-purpose assignments. |
 | `--checks source\|targeted` | Default `source`: source and documentation inspection, no tests/probes; generally faster and lower cost. Explicit `targeted`: bounded claim-directed checks in isolated copies with suitable existing dependencies, never routine suites or automatic installs. Neither grants external access or overrides narrower caller limits. |
 | `--run-details` | Off. Add per-agent durations, a timeline and recorded waits to the final report. The compact runtime summary is always shown; observations are retained in either display mode. |
-| `--post-comments` | Review-code only. Off by default. After the review, publish reportable findings as one `COMMENT` review on the reviewed PR under [POSTING.md](POSTING.md). |
+| `--post-comments` | Review-code only. Off by default. After the review, publish reportable findings as one `COMMENT` review on the reviewed PR under [POSTING.md](POSTING.md). Without it, a review of a PR target still stages what posting needs (`stage_posting: true`) and publishes nothing; the user can post later. |
 | `--post-sensitive none\|private\|all` | Review-code only, with posting. Applies to findings the adjudicator marks sensitive (exploitable weaknesses or personal-data exposure). Default `private`: post them on private or internal repositories; on public ones, post only those the change introduces and withhold pre-existing ones. `none` never posts them; `all` always does. |
 | `--help` | Show help only. |
 
@@ -143,7 +143,10 @@ independent `review-<category>` controls used by packet preparation. Writing
 `skill:*` controls do not disable those categories.
 `configuration.post_comments_enabled` reflects the separate `review-post-comments`
 setting. When it is false, requested posting is recorded as a limitation,
-`effective_post_comments` is false, and the review still runs.
+`effective_post_comments` and `stage_posting` are false, and the review still runs.
+`stage_posting` is true when posting is enabled and either `--post-comments` was
+given or the target is a PR. It only prepares posting context; `effective_post_comments`
+alone decides whether the review publishes after it finishes.
 `configuration.incremental_adjudication_enabled` reflects
 `review-incremental-adjudication` (default enabled). Disabling it retains one
 aggregate adjudicator after discovery, not weaker evidence or coverage.

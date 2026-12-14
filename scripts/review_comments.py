@@ -557,6 +557,8 @@ def build(document, facts, diff_text, read_lines, private, exclude=()):
     document = validate_input(document)
     require(document["reviewed_commit"] == facts["reviewed_commit"],
             "Post input and context describe different commits")
+    unknown = sorted(set(exclude) - {finding["id"] for finding in document["findings"]})
+    require(not unknown, "Unknown finding ID to exclude: " + ", ".join(unknown))
     files = parse_diff(diff_text)
     findings = document["findings"]
     withheld_ids = {f["id"] for f in findings
@@ -690,7 +692,7 @@ def summary_body(document, facts, comments, outside, withheld, raised, excluded)
             lines.append(f"{len(withheld)} sensitive findings in code that predates this pull request "
                          f"were withheld because {where}. They are listed in the local review report.")
     if excluded:
-        lines.append(f"{len(excluded)} findings were not posted because their text failed the disclosure check.")
+        lines.append(f"{len(excluded)} findings were not posted and appear only in the local review report.")
     if raised:
         lines.append("Already raised in open threads: " + ", ".join(
             f"[{item['id']}]({item['url']})" for item in raised) + ".")

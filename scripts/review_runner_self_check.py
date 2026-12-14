@@ -78,10 +78,9 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
                    coverage_gap=False, partial=False, prior_thread=None):
     launches = []
 
-    def launch(runner, action, configuration):
+    def launch(runner, directory, action, configuration):
         launches.append(action["assignment"])
         review.jobs[action["assignment"]] = action
-        directory = runner.job_directory(action["assignment"])
         job = review_process.prepare(directory, action, runner.runtime, configuration["profile"])
         if action["role"] == "category-reviewer":
             candidate = None if not claims else {
@@ -121,6 +120,7 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
                      "decisions": [{"record": row["ref"], "reason": "Judgment stands"} for row in merge["records"]]}
             if prior_thread:
                 assert merge["posting"]["prior_threads"][0]["id"] == prior_thread
+            if merge["posting"] is not None:
                 for row, choice in zip(merge["records"], value["decisions"]):
                     if row["assessment"]["report_action"] == "Act":
                         choice["changes"] = {
@@ -134,7 +134,7 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
             "work_started": None, "exit_code": 1 if failure else 0,
             "started": review_run.now(), "finished": review_run.now(), "error": failure})
 
-    monkeypatch.setattr(review_runner.Runner, "launch", launch)
+    monkeypatch.setattr(review_runner.Runner, "launch_in", launch)
     return launches
 
 
@@ -427,10 +427,9 @@ def test_publication_recovers_uncertain_delivery_after_inspection_without_duplic
     assert len(fake.state["reviews"]) == 1
 
 
-@pytest.mark.parametrize("entry", ["regular", "deleted", "symlink"])
-def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_caller(
-        source, tmp_path, native, monkeypatch, capsys, entry):
-    from review_comments_self_check import FakeGitHub, PR_URL, RUN, thread
+def pinned_pr(source, tmp_path, monkeypatch, argv, entry="regular", threads=None):
+    """Prepare a pinned private-PR review whose GitHub calls and remote clone are offline fakes."""
+    from review_comments_self_check import FakeGitHub, PR_URL
 
     comments = review_publication.comments
     remote = tmp_path / "remote"
@@ -443,7 +442,6 @@ def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_calle
     comments.git(remote, "add", "app.txt")
     comments.git(remote, "commit", "-qm", "Private PR fixture")
     head = comments.git(remote, "rev-parse", "HEAD").strip()
-    before = review_setup.storage.fingerprint(None, source)
     original = comments.command
     commands = []
 
@@ -456,12 +454,23 @@ def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_calle
                          for arg in argv], **kwargs)
 
     monkeypatch.setattr(comments, "command", command)
-    fake = FakeGitHub(base=base, head=head, threads=[[
-        thread("existing", f"Already reported\n<!-- review-code:v1 run={RUN} finding=SEC1 -->")]])
+    fake = FakeGitHub(base=base, head=head, **({} if threads is None else {"threads": threads}))
     monkeypatch.setattr(comments, "api", fake)
-    started = review_setup.start(source, None, PR_URL, ["--post-comments"])
+    started = review_setup.start(source, None, PR_URL, argv)
     manifest = review_setup.finish(started["setup_file"], review_dispatch_self_check.decisions_for(started))
-    fixture = Fixture(source, manifest=manifest)
+    return Fixture(source, manifest=manifest), fake, head, commands, started
+
+
+@pytest.mark.parametrize("entry", ["regular", "deleted", "symlink"])
+def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_caller(
+        source, tmp_path, native, monkeypatch, capsys, entry):
+    from review_comments_self_check import PR_URL, RUN, thread
+
+    comments = review_publication.comments
+    before = review_setup.storage.fingerprint(None, source)
+    threads = [[thread("existing", f"Already reported\n<!-- review-code:v1 run={RUN} finding=SEC1 -->")]]
+    fixture, fake, head, commands, started = pinned_pr(
+        source, tmp_path, monkeypatch, ["--post-comments"], entry, threads)
     launches = install_launch(monkeypatch, fixture, claims=True, prior_thread="existing")
     assert comments.main(["context", "--pr-url", PR_URL, "--setup", started["setup_file"]]) == 0
     assert json.loads(capsys.readouterr().out)["reviewed_commit"] == head
@@ -477,6 +486,155 @@ def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_calle
     assert len([name for name in launches if name.startswith("publication-inspection")]) == 1
     assert review_setup.storage.fingerprint(None, source) == before
     assert not any(set(argv) & {"checkout", "switch", "worktree"} for argv in commands)
+
+
+def finished_without_posting(source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, commands, _ = pinned_pr(source, tmp_path, monkeypatch, [])
+    launches = install_launch(monkeypatch, fixture, claims=True)
+    assert review_runner.main(["run", fixture.path, "--host", "claude"]) == 0
+    text = capsys.readouterr().out
+    return fixture, fake, head, launches, text
+
+
+def inspections(launches):
+    return [name for name in launches if name.startswith("publication-inspection")]
+
+
+def test_review_without_the_flag_stages_comments_and_posts_later_once(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, text = finished_without_posting(
+        source, tmp_path, native, monkeypatch, capsys)
+    runner = fixture.private / "runner"
+    assert not fake.state["posted"] and not inspections(launches)
+    assert "review_runner.py" in text and " post " in text
+    assert review_setup.read(runner / "posting-context.json")["reviewed_commit"] == head
+    assert review_run.load(fixture.manifest["run_log"])["closed"]["outcome"] == "complete"
+    sealed = (runner / "final-report.json").read_bytes()
+    assert review_runner.main(["post", fixture.path]) == 0
+    posted = json.loads(capsys.readouterr().out)
+    assert posted["outcome"] == "posted" and len(fake.state["reviews"]) == 1
+    assert fake.state["posted"][0]["commit_id"] == head
+    assert any("SEC1" in comment["body"] for comment in fake.state["posted"][0]["comments"])
+    assert len(inspections(launches)) == 1
+    assert (runner / "final-report.json").read_bytes() == sealed
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert json.loads(capsys.readouterr().out)["already"] is True
+    assert len(fake.state["reviews"]) == 1 and len(inspections(launches)) == 1
+
+
+def test_later_post_leaves_out_named_findings_and_reinspects_the_new_payload(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    runner = fixture.private / "runner"
+    assert review_runner.main(["post", fixture.path, "--exclude", "NOPE1"]) == 1
+    assert "Unknown finding ID to exclude: NOPE1" in json.loads(capsys.readouterr().out)["reason"]
+    assert not fake.state["posted"] and not inspections(launches)
+    assert review_runner.main(["post", fixture.path, "--exclude", "SEC1"]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "posted"
+    bundle = next(runner.glob("post-*/publication-bundle.json"))
+    assert review_setup.read(bundle)["not_posted"] == ["SEC1"]
+    sent = fake.state["posted"][0]
+    assert not sent["comments"] and "not posted and appear only in the local" in sent["body"]
+    assert len(inspections(launches)) == 1 and len(fake.state["reviews"]) == 1
+
+
+def test_later_post_refuses_a_moved_commit_then_recovers_without_new_review(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    current = review_publication.posting_facts
+    monkeypatch.setattr(review_publication, "posting_facts",
+                        lambda *args, **kwargs: {**current(*args, **kwargs), "reviewed_commit": "0" * 40})
+    assert review_runner.main(["post", fixture.path]) == 1
+    skipped = json.loads(capsys.readouterr().out)
+    assert skipped["outcome"] == "skipped" and not fake.state["posted"]
+    monkeypatch.setattr(review_publication, "posting_facts", current)
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "posted"
+    assert len(fake.state["reviews"]) == 1 and len(inspections(launches)) == 2
+
+
+def test_disabled_posting_feature_stages_nothing_for_a_pull_request(
+        source, tmp_path, native, monkeypatch, capsys):
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-post-comments": False})
+    fixture, fake, head, commands, _ = pinned_pr(source, tmp_path, monkeypatch, [])
+    launches = install_launch(monkeypatch, fixture, claims=True)
+    assert review_runner.main(["run", fixture.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    assert not (fixture.private / "runner/posting-context.json").exists()
+    assert review_runner.main(["post", fixture.path]) == 1
+    assert "review-post-comments" in json.loads(capsys.readouterr().out)["reason"]
+    assert not inspections(launches) and not fake.state["posted"]
+
+
+def test_later_post_honours_a_posting_opt_out_set_after_the_review(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    defaults = review_options.plugin_config.defaults
+    monkeypatch.setattr(review_options.plugin_config, "defaults",
+                        lambda: {**defaults(), "review-post-comments": False})
+    assert review_runner.main(["post", fixture.path]) == 1
+    assert "review-post-comments" in json.loads(capsys.readouterr().out)["reason"]
+    assert not inspections(launches) and not fake.state["posted"]
+    monkeypatch.setattr(review_options.plugin_config, "defaults", defaults)
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert len(fake.state["reviews"]) == 1
+
+
+def test_cancel_marks_an_active_deferred_attempt_and_its_inspector(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    runner = review_runner.Runner(fixture.path)
+    attempt = runner.attempt_directory([])
+    inspector = attempt / "inspector"
+    inspector.mkdir(parents=True)
+    review_setup.retain(inspector / "job.json", {"assignment": "inspection"})
+    runner.stop()
+    assert (attempt / "cancel.json").exists()
+    assert review_process.paths(inspector)["cancel"].exists()
+
+
+def test_cancel_during_inspection_blocks_publication_and_a_retry_posts(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    inspect = review_runner.Runner.inspect_publication
+
+    def cancelled(runner, *args):
+        inspect(runner, *args)
+        runner.stop()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_runner.Runner, "inspect_publication", cancelled)
+        assert review_runner.main(["post", fixture.path]) == 1
+    assert "cancelled" in json.loads(capsys.readouterr().out)["reason"].lower()
+    assert not fake.state["posted"]
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert len(fake.state["reviews"]) == 1 and len(inspections(launches)) == 2
+
+
+def test_later_post_names_a_moved_head_but_keeps_the_reviewed_commit(
+        source, tmp_path, native, monkeypatch, capsys):
+    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
+    moved = "c" * 40
+    fake.state["head"] = moved
+    assert review_runner.main(["post", fixture.path]) == 0
+    assert json.loads(capsys.readouterr().out)["outcome"] == "posted"
+    sent = fake.state["posted"][0]
+    assert sent["commit_id"] == head
+    assert f"The pull request head has since moved to `{moved}`" in sent["body"]
+
+
+def test_later_post_without_a_staged_pull_request_reports_why_and_posts_nothing(
+        source, native, monkeypatch, capsys):
+    review = Fixture(source)
+    launches = install_launch(monkeypatch, review)
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    capsys.readouterr()
+    assert not (review.private / "runner/posting-context.json").exists()
+    assert review_runner.main(["post", review.path]) == 1
+    assert "did not stage posting" in json.loads(capsys.readouterr().out)["reason"]
+    assert not inspections(launches)
 
 
 def test_partial_publication_run_keeps_posting_context_during_native_collection(

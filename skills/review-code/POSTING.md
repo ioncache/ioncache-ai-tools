@@ -1,6 +1,10 @@
 # Posting review findings
 
-Read this only when the normalized options have `effective_post_comments: true`.
+Read this only when the normalized options have `stage_posting: true`. Steps 1
+and 2 run for every such review. Steps 3 to 6 run right after the review when
+`effective_post_comments` is true (`--post-comments`), otherwise only when the
+user later asks to post that review's comments; see
+[Posting later](#posting-later).
 Only the top-level caller or its shipped runner posts. Category workers,
 adjudicators and validators never post. A fresh publication inspector receives
 this policy solely for the payload-inspection purpose, not permission to publish.
@@ -41,9 +45,11 @@ no PR. Reuse this URL for every later step. Then run:
 python3 -B "/absolute/plugin/scripts/review_comments.py" context --pr-url "<url>" --setup "/private/setup.json"
 ```
 
-If `eligible` is false, tell the user each reason in one line and run the
-review without posting. Do not change the worktree, discard a pending review or
-switch branches to become eligible.
+If `eligible` is false, run the review without posting. When
+`effective_post_comments` is true, first tell the user each reason in one line;
+for a staged-only review stay silent and give the reasons only if the user later
+asks to post. Do not change the worktree, discard a pending review or switch
+branches to become eligible.
 
 If eligible, keep the output as `context.json`. Add a `posting` field to the
 review request containing `base`, `reviewed_commit`, `merge_base` and
@@ -68,6 +74,34 @@ checkpoint is not a completed report or evidence that coverage passed.
 Record publication's terminal outcome in the private run log. Close that log
 and render timing only after publication and all remaining local work finish.
 Do not launch a timing agent during posting or validation.
+
+## Posting later
+
+A review run without `--post-comments` ends after step 2 with its local report
+and publishes nothing. The report names the command that posts it. When the user
+later asks to post those comments, with any finding IDs to leave out, run steps
+3 to 6 on the finished review's retained handback and the context saved in step
+1, using each finding ID the report printed. The finished review, its sealed
+report and its run log are never rewritten.
+
+With the shipped runner, run the command from the report:
+
+```sh
+python3 -B "/absolute/plugin/scripts/review_runner.py" post "/private/launches.json" --exclude COR2
+```
+
+It builds the payload with the exclusions, launches one fresh disclosure
+inspector for exactly that payload, and publishes only on approval. An unknown
+ID, a refused inspection, a cancellation, the disabled `review-post-comments`
+setting, or a changed local commit, changed visibility or earlier publication
+skips with a reason and posts nothing. A PR head that moved past the reviewed
+commit does not skip: the comments stay on the reviewed commit and the summary
+names the new head. A repeated command after a
+skip repeats the inspection; after a posted or mismatched review it only reports
+that outcome. Excluding findings changes the payload, so it is always inspected
+again. Without the runner, run steps 3 to 6 yourself, passing `--exclude` to
+`build`. Never infer a request to post from a question or from the review
+request itself; only an explicit instruction to post counts.
 
 ## 3. Write the post input
 

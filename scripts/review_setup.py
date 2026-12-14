@@ -139,6 +139,10 @@ def start(project, base, target, argv, *, files=None, all_files=False, head=None
     project = Path(project).resolve()
     options = options_for(project, argv, option_context)
     config = options["configuration"]
+    if "post_comments" in options:
+        # A PR review stages what a later post needs, so posting can follow the review without the flag.
+        options["stage_posting"] = bool(options["stage_posting"] or (
+            config["post_comments_enabled"] and review_pr_source.is_pr(target)))
     if not config["skill_enabled"] or not config["setup_enabled"]:
         return {"enabled": False, "skill_enabled": config["skill_enabled"],
                 "reason": "Setup disabled; use the existing packet protocol only if the skill is enabled."}
