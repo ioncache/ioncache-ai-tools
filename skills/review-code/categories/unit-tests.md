@@ -99,8 +99,8 @@ function getCurrentTime(date = new Date()) {
 ### BDD format requirements
 
 - Use `describe()` for context and unit under test
-- Use `it()` for test cases (NEVER use `test()`)
-- Titles MUST start with `should` + observable behavior
+- Use `it()` for test cases, not `test()`, matching the BDD `describe`/`it` format
+- Start each title with `should` followed by the observable behavior
 - One behavior per test when possible
 
 ```javascript

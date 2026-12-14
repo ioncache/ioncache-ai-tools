@@ -3,9 +3,9 @@ name: verify-unresolved-pr-comments
 description: Analyzes unresolved review comments and PR-level feedback on the requested or active PR without making changes. Use when asked to triage review feedback into severity, validity, and required actions; do not edit project files, resolve threads, post replies, or run tests.
 ---
 
-Follow these steps exactly and in order. Do not substitute your own approach,
-output format, or API calls. Do not produce any output until all data-gathering
-steps are complete.
+Run the helper commands below as written; they fix the data collection and the
+output format. Produce no output until all data-gathering is complete. The
+triage judgment that follows is yours.
 
 ## Operating mode
 
