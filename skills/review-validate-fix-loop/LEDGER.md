@@ -296,9 +296,9 @@ before coverage-change reconciliation; do not invent focused completion to
 retire an invalid open plan.
 Call `advance` before starting a further fix cycle. A failed attempt remains
 actionable unless separately disposed of with justification. `status` reports
-`failed_attempts`, a per-finding count of fix attempts that did not resolve the
-finding: each `failed` fix result, and each `fix_failed` decision on an applied
-fix. The next fixer receives the earlier attempts, and two failures on one
+`failed_attempts`, a per-finding count of fix cycles that did not resolve the
+finding: each `failed` fix result, and each applied fix that a later decision
+leaves `open` or marks `fix_failed`. A cycle counts once per finding. The next fixer receives the earlier attempts, and two failures on one
 finding return it to validation, as WORKFLOW.md describes.
 
 ## Evidence shapes

@@ -1939,6 +1939,23 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
 
     @pytest.mark.state_logic
+    def test_failed_attempt_counts_once_when_review_records_open_before_fix_failed(self):
+        """An intermediate `open` decision cannot hide the rejection or double count it."""
+        self.init()
+        self.review()
+        self.finding()
+        self.decide()
+        self.fix()
+        self.decide(disposition="open")
+        self.decide(disposition="fix_failed")
+        self.decide(disposition="fix_failed")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 1})
+        self.send("advance")
+        self.fix()
+        self.decide(disposition="open")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
+
+    @pytest.mark.state_logic
     def test_outer_limit_cannot_claim_final_confirmation(self):
         """A focused review alone cannot certify the entire scope after the last loop."""
         self.init("--max-loops", "1")

@@ -159,7 +159,9 @@ python3 -B "/absolute/plugin/scripts/writing_guidance.py" \
 Give the writer the returned contract and standards, plus only the validated
 fix batch, constraints and checks. For a finding whose `failed_attempts` count in
 `status` is above zero, also give the writer each earlier attempt's `results`
-entry, its evidence and its cycle `diff`. The writer states the assumption the
+entry, its evidence and its cycle `diff`. For an attempt judged unresolved after it
+was `applied`, also give the later focused-review decision's reason and evidence.
+The writer states the assumption the
 earlier attempt relied on and checks it before editing. The writer reconciles surrounding context
 and duplicate statements, resolves language applicability from inspected source,
 and self-checks its actual diff before reporting the standards and check evidence.
