@@ -495,17 +495,31 @@ class DocsCacheTests(unittest.TestCase):
                 mock.patch.object(subprocess, 'run', return_value=done):
             docs_cache.distill(job)
 
-    def test_distiller_enforces_word_limit_without_truncating_facts(self):
-        fact = ' '.join(['word'] * 150)
-        self.run_distill(stdout=fact)
-        self.run_distill(stdout=f'{fact} extra')
-        self.assertEqual([entry['fact'] for entry in docs_cache.fresh_facts(self.key)], [fact])
-        self.assertIn('150-word limit', self.notice())
+    def test_distiller_accepts_facts_above_the_target_up_to_the_hard_cap(self):
+        target = ' '.join(['word'] * docs_cache.TARGET_FACT_WORDS)
+        longer = ' '.join(['word'] * (docs_cache.TARGET_FACT_WORDS + 1))
+        capped = ' '.join(['word'] * docs_cache.MAX_FACT_WORDS)
+        for fact in (target, longer, capped):
+            self.run_distill(stdout=fact)
+        self.assertEqual({entry['fact'] for entry in docs_cache.fresh_facts(self.key)}, {target, longer, capped})
+        self.assertIsNone(self.notice())
+
+    def test_distiller_rejects_facts_over_the_hard_cap_without_truncating(self):
+        capped = ' '.join(['word'] * docs_cache.MAX_FACT_WORDS)
+        self.run_distill(stdout=capped)
+        self.run_distill(stdout=f'{capped} extra')
+        self.assertEqual([entry['fact'] for entry in docs_cache.fresh_facts(self.key)], [capped])
+        self.assertIn(f'{docs_cache.MAX_FACT_WORDS}-word limit', self.notice())
         log = (docs_cache.cache_dir() / 'events.jsonl').read_text().splitlines()
         self.assertEqual(json.loads(log[-1])['event'], 'distill-failed')
 
+    def test_distiller_prompt_asks_for_the_target_without_naming_the_cap(self):
+        prompt = docs_cache.DISTILL_SYSTEM_PROMPT
+        self.assertIn(f'about {docs_cache.TARGET_FACT_WORDS} words', prompt)
+        self.assertNotIn(str(docs_cache.MAX_FACT_WORDS), prompt)
+
     def test_overlong_existing_facts_are_not_served(self):
-        docs_cache.store_fact(self.key, URL, 'word ' * 151, 'copilot', length=20000)
+        docs_cache.store_fact(self.key, URL, 'word ' * (docs_cache.MAX_FACT_WORDS + 1), 'copilot', length=20000)
         self.assertIsNone(docs_cache.copilot_pre(fetch()))
 
     def notice(self, session='s1'):
