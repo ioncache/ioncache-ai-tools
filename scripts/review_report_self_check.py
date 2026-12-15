@@ -210,3 +210,63 @@ def test_reduced_depth_is_named_in_the_startup_and_final_report(source, capsys):
     for kept in ("correctness", "integration", "security", "test-coverage"):
         assert kept not in report.split("Not reviewed at this depth:")[1].splitlines()[0]
     assert "requested effort medium" in report
+
+
+def unmerged_files(tmp_path, *, drop_adjudication=False):
+    candidate = {"key": "a", "title": "Leaks token", "summary": "Token is logged", "severity": "High",
+                 "locations": [{"path": "x.py", "start_line": 3}], "next_step": "Stop logging it"}
+    reports = [{"attempt": "sec", "assessments": [
+        {**candidate, "validation": "valid", "evidence": ["Read x.py"], "confidence": "High"},
+        {"key": "b", "title": "Style", "validation": "invalid", "evidence": ["Refuted"]}]}]
+    handoff = {"history_complete": True, "other_workers": [],
+               "active": {"security": ["sec"], "correctness": ["cor"]},
+               "attempts": [
+                   {"id": "sec", "result": {"candidates": [candidate, {"key": "b", "title": "Style"}]}},
+                   {"id": "cor", "result": {"candidates": [
+                       {"key": "c", "title": "Off by one", "summary": "Loop skips the last row",
+                        "severity": "Medium", "locations": ["y.py"]}]}}]}
+    paths = {"handoff": tmp_path / "handoff.json", "adjudication": tmp_path / "adjudication.json"}
+    paths["handoff"].write_text(json.dumps(handoff))
+    if not drop_adjudication:
+        paths["adjudication"].write_text(json.dumps({"reports": reports, "merge": None}))
+    return {**{key: str(path) for key, path in paths.items()},
+            "progress": {"errors": ["integration: original coverage still incomplete"]}}
+
+
+def test_unmerged_report_lists_assessed_and_unassessed_findings_and_counts_dismissed(tmp_path):
+    import review_unmerged
+
+    text = review_unmerged.render(review_unmerged.project(unmerged_files(tmp_path)))
+    assert "shown unmerged" in text and "not a clean review" in text
+    assert "integration: original coverage still incomplete" in text
+    assert "### [security] Leaks token" in text and "Assessment: valid; severity High" in text
+    assert "x.py:3" in text and "Fix: Stop logging it" in text
+    assert "### [correctness] Off by one" in text and "Assessment: not assessed" in text
+    assert "Style" not in text and "invalid, duplicate or not material: 1" in text
+
+
+def test_unmerged_projection_failure_reports_itself_and_names_the_retained_records(tmp_path):
+    import review_unmerged
+
+    handback = unmerged_files(tmp_path, drop_adjudication=True)
+    value = review_unmerged.project(handback)
+    text = review_unmerged.render(value)
+    assert value["unavailable"] and "could not be projected" in text
+    assert handback["handoff"] in text and handback["adjudication"] in text
+    assert "no unmerged candidate findings were recorded" not in text
+    assert review_unmerged.render(review_unmerged.project({"error": "x"})).startswith("Recorded findings could not")
+
+
+def test_unmerged_report_with_no_candidates_never_claims_a_clean_review(tmp_path):
+    import review_unmerged
+
+    handback = unmerged_files(tmp_path)
+    for name in ("handoff", "adjudication"):
+        path = tmp_path / (name + ".json")
+        data = json.loads(path.read_text())
+        if name == "handoff":
+            for attempt in data["attempts"]:
+                attempt["result"]["candidates"] = []
+        path.write_text(json.dumps(data))
+    text = review_unmerged.render(review_unmerged.project(handback))
+    assert "no unmerged candidate findings were recorded" in text and "not a clean review" in text

@@ -1941,6 +1941,14 @@ class ReviewAssignmentTests(unittest.TestCase):
                                             for row in reports]
                 progress = review_progress.progress(plan, current, {"reports": reports, "merge": None})
                 self.assertEqual(progress["coverage_complete"], defect is None, progress)
+                if defect != "read_log":
+                    # A supplement failing its own read check is rejected by dispatch before progress sees it.
+                    # Insufficient combined evidence must stay a visible gap, never block the merge.
+                    self.assertEqual(progress["errors"], [], progress)
+                    self.assertTrue(progress["merge_ready"], progress)
+                    self.assertEqual(parent["id"] in progress["incomplete_attempts"], defect is not None, progress)
+                    self.assertEqual(any("still incomplete after continuation" in row
+                                         for row in progress["limitations"]), defect is not None, progress)
                 self.assertEqual(parent, original)
                 self.assertEqual(continuation["result"]["candidates"], [])
 

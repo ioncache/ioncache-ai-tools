@@ -155,7 +155,7 @@ def progress(plan, handoff, state):
     if plan.get("coverage_contract", 0) == 1:
         from review_coverage import resolved
 
-        resolutions = resolved(selected, checked_reports, errors)
+        resolutions = resolved(selected, checked_reports, errors, diagnostics)
         recovered = {row["attempt"] for row in resolutions}
         incomplete = [key for key in incomplete if key not in recovered]
         incomplete = sorted(set(incomplete) | {

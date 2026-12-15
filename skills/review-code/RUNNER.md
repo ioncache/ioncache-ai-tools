@@ -146,7 +146,11 @@ own coverage complete. Original partial outcomes and limitations remain in the
 consolidated report; only a bound, independently assessed continuation that
 satisfies the original reads can resolve those gaps and permit posting.
 An unrecoverable completion-evidence gap retains the rejected supplement and
-merges the original findings as incomplete. Rejected initial, supplemental and
+merges the original findings as incomplete, including a continuation whose combined reads
+still lack required whole-file reads: that is a recorded limitation, never a merge-blocking error.
+A run that recorded findings always reports them. When no merge ran or its output cannot be used,
+the canonical report lists the recorded category findings, labelled unmerged, with the reason;
+a failed projection names the retained records instead of reporting no findings. Rejected initial, supplemental and
 assessment output with no collected result keeps the run open for PACKETS.md
 recovery. The runner returns the exact `recover-report` actions instead of
 closing an incomplete canonical report. Continue that recovery without asking
