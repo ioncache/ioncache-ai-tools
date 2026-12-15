@@ -218,6 +218,18 @@ def technical_applicability(request, registry):
     return decisions
 
 
+def apply_depth(request):
+    """The request's exclusions plus those its reduced depth implies, so a direct request and
+    one built by setup enable the same roster. Malformed input is left to `exclusions`."""
+    values = request.get("exclusions", [])
+    descriptors = request.get("project_categories", [])
+    if not (isinstance(values, list) and isinstance(descriptors, list)
+            and all(isinstance(item, dict) for item in values + descriptors)):
+        return values
+    return values + depth_exclusions(
+        request["review_options"], [item.get("id") for item in descriptors], values)
+
+
 def enabled_categories(request, registry):
     excluded = exclusions(request, registry)
     return [key for key, entry in registry.items() if entry["enabled"] and key not in excluded]
@@ -398,6 +410,7 @@ def prepare(request, previous=None):
     optional = {"project_categories", "project_sources", "exclusions", "replacement_rounds",
                 "correction", "category_context", "language_inventory", "run_id", "premises", "source_paths"}
     require(required <= request.keys() <= required | optional, "Unknown or missing request fields")
+    request["exclusions"] = apply_depth(request)
     for key in ("objective", "target", "base", "snapshot", "root", "scratch_directory"):
         text(request[key], key)
     require(request["kind"] in ("full", "focused"), "Review kind must be full or focused")

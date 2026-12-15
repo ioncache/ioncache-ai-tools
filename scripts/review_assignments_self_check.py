@@ -584,6 +584,16 @@ class ReviewAssignmentTests(unittest.TestCase):
                              for other in ("correctness", "security", "integration")))
         self.assertTrue(assignments.check(plan, self.handoff(plan))["structurally_complete"])
 
+    def test_a_direct_request_gets_the_same_depth_roster_as_one_built_by_setup(self):
+        self.request["review_options"].update(depth="core", option_sources={"depth": "invocation"})
+        direct = assignments.prepare(self.request)
+        self.assertEqual(set(direct["packets"]), {"correctness", "integration", "security", "test-coverage"})
+        self.request["exclusions"] = assignments.depth_exclusions(self.request["review_options"], [])
+        self.assertEqual(set(assignments.prepare(self.request)["packets"]), set(direct["packets"]))
+        self.request["review_options"]["depth"] = "full"
+        self.request["exclusions"] = []
+        self.assertGreater(len(assignments.prepare(self.request)["packets"]), len(direct["packets"]))
+
     def test_core_depth_does_not_duplicate_or_override_a_users_own_exclusion(self):
         own = [{"category": "security", "authority": "user", "instruction": "No security",
                 "source": "User turn 1"}]

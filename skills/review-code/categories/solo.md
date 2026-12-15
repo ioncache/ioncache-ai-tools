@@ -6,10 +6,11 @@ integration for this run, and this pass is deliberately bounded.
 
 ## Reading
 
-- Read every changed file in the review scope whole, then the direct callers and
-  callees of what changed, one level out.
+- Read every file in `scope_files` whole, including unchanged files the review was
+  explicitly asked to cover, then the direct callers and callees of what changed,
+  one level out.
 - Go further only to confirm or reject a specific candidate. Do not survey
-  unchanged files, tests, documentation or style.
+  other unchanged files, tests, documentation or style.
 - Record what you read and what you did not reach; an unread caller is a stated
   limitation, not an assumption.
 
@@ -33,8 +34,10 @@ Check the same change through each of three lenses, in this order:
   can state from the code you read.
 - Do not report style, naming, comments, documentation, test structure,
   complexity, speculative performance, or a preference for another design.
-- A pre-existing problem is reportable only when it is a security risk, marked as
-  pre-existing and not attributed to the change.
+- In a change review, a pre-existing problem is reportable only when it is a security
+  risk, marked as pre-existing and not attributed to the change.
+- In a repository or file review, report an in-scope pre-existing problem and mark it
+  as pre-existing.
 - When unsure whether a candidate is real, check it against the source once. If
   it still is not supported, drop it.
 

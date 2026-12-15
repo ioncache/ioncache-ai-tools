@@ -177,8 +177,9 @@ def render(value):
              "Required categories: " + (", ".join(value["required_categories"]) or "none"),
              "Deferred categories: " + (", ".join(value["deferred_categories"]) or "none")]
     skipped = [item["category"] for item in request.get("exclusions", []) if item.get("depth")]
-    if skipped:
-        lines.append(f"Depth: {options['depth']}. Not reviewed at this depth: " + ", ".join(skipped))
+    if options.get("depth", "full") != "full":
+        lines.append(f"Depth: {options['depth']}."
+                     + (" Not reviewed at this depth: " + ", ".join(skipped) if skipped else ""))
     if value.get("input_definition"):
         lines.append("Input definition: " + value["input_definition"]["identity"])
     lines += ["", "## Findings", ""]
