@@ -315,13 +315,27 @@ advance the workflow. Record an incomplete `stop` instead.
 Check entries have this shape:
 
 ```json
-{"name":"python3 -m unittest tests.test_parser","result":"passed","evidence":"All 8 cases passed against the recorded snapshot"}
+{"name":"python3 -m unittest tests.test_parser","result":"passed","evidence":"Collected and ran 8 tests in tests/test_parser.py; all 8 passed against the recorded snapshot"}
 ```
 
 `checks` is a non-empty array. Results are `passed`, `failed`, `unavailable`,
 or `not_applicable`. The last requires an actual reason, for example a
 documentation-only change with no documentation test runner. Never relabel
 failed or unavailable verification as not applicable.
+
+`passed` evidence states how much relevant work ran, such as tests collected
+and executed or files linted. A check that ran nothing relevant to the change is
+`unavailable`, not `passed`, even with a zero exit status. Examples: a test
+filter that matched zero tests, or a lint run over an empty file set:
+
+```json
+{"name":"python3 -m unittest tests.test_parser -k parse_empty","result":"unavailable","evidence":"Filter matched 0 tests; exit status 0 but no test ran"}
+```
+
+Rerun with a corrected filter or file set so relevant work runs, then record the
+new result. Manifest `expected` checks in the autonomous-development
+[CONTRACT](../autonomous-development/CONTRACT.md) follow the same rule when
+their results are recorded.
 
 `results` maps every attempted finding ID to its applied/failed result:
 
