@@ -299,7 +299,9 @@ actionable unless separately disposed of with justification. `status` reports
 `failed_attempts`, a per-finding count of fix cycles that did not resolve the
 finding: each `failed` fix result, and each applied fix that a later decision
 leaves `open` or marks `fix_failed`. A cycle counts once per finding. The next fixer receives the earlier attempts, and two failures on one
-finding return it to validation, as WORKFLOW.md describes.
+finding return it to validation, as WORKFLOW.md describes. A `failed` result
+for a claim the fixer could not reproduce before editing returns the finding to
+validation after that one attempt.
 
 ## Evidence shapes
 
@@ -342,6 +344,16 @@ their results are recorded.
 
 ```json
 {"F001":{"result":"applied","evidence":"Preserved empty input while rejecting malformed delimiters"}}
+```
+
+For a correctness `Act` finding whose `done_when` names a cheap local check,
+the evidence prose also holds the check's failing-before and passing-after
+output. If the check did not fail for the stated reason, record `failed` with
+that output and no edit; the finding returns to validation. This adds no field:
+
+```json
+{"F002":{"result":"applied","evidence":"Before: test_parse_empty failed with IndexError on input ''. After: it passed; 9 of 9 tests in tests/test_parser.py passed"},
+ "F003":{"result":"failed","evidence":"Not reproduced: test_parse_trailing passed before any edit (exit 0, 1 test ran), so no change was made"}}
 ```
 
 Required failed checks prevent verified resolution or successful completion.
