@@ -125,7 +125,10 @@ def effective_registry(request, resources=None):
     features = request["review_options"]["configuration"]["review_features"]
     require(isinstance(features, dict), "Normalize current review configuration first")
     registry = {}
+    depth = request["review_options"].get("depth", "full")
     for item in catalog(resources)["categories"]:
+        if item.get("depth", depth) != depth:
+            continue  # A category tied to one depth is not part of any other depth's registry.
         require(type(features.get(item["feature"])) is bool,
                 f"Missing current configuration for {item['feature']}")
         registry[item["id"]] = {
@@ -161,6 +164,25 @@ def exclusions(request, registry):
     return seen
 
 
+def depth_exclusions(options, project_ids, user_exclusions=(), resources=None):
+    """Exclusions implied by a reduced `--depth`: shipped categories outside its profile and,
+    unless the profile keeps them, project categories. The user chose the depth explicitly."""
+    depth = options.get("depth", "full")
+    if depth == "full":
+        return []
+    profile = catalog(resources)["profiles"][depth]
+    kept = set(profile["categories"])
+    ids = [item["id"] for item in catalog(resources)["categories"] if item.get("depth", depth) == depth]
+    ids += [] if profile.get("project_categories") else list(project_ids)
+    taken = {item["category"] for item in user_exclusions}
+    source = options.get("option_sources", {}).get("depth", "invocation")
+    return [{"category": key, "authority": "user", "instruction": f"--depth {depth}",
+             "source": f"{source}: depth {depth} runs only {', '.join(profile['categories'])}"
+                       + ("" if profile.get("project_categories") else " and no project categories"),
+             "depth": depth}
+            for key in ids if key not in kept and key not in taken]
+
+
 def language_inventory(request):
     inventory = request.get("language_inventory", {})
     require(isinstance(inventory, dict) and inventory.keys() <= set(request["files"]),
@@ -194,6 +216,18 @@ def technical_applicability(request, registry):
         decisions[key] = {"status": status, "language": language,
                           "matching_files": matches, "unclassified_files": unknown}
     return decisions
+
+
+def apply_depth(request):
+    """The request's exclusions plus those its reduced depth implies, so a direct request and
+    one built by setup enable the same roster. Malformed input is left to `exclusions`."""
+    values = request.get("exclusions", [])
+    descriptors = request.get("project_categories", [])
+    if not (isinstance(values, list) and isinstance(descriptors, list)
+            and all(isinstance(item, dict) for item in values + descriptors)):
+        return values
+    return values + depth_exclusions(
+        request["review_options"], [item.get("id") for item in descriptors], values)
 
 
 def enabled_categories(request, registry):
@@ -376,6 +410,7 @@ def prepare(request, previous=None):
     optional = {"project_categories", "project_sources", "exclusions", "replacement_rounds",
                 "correction", "category_context", "language_inventory", "run_id", "premises", "source_paths"}
     require(required <= request.keys() <= required | optional, "Unknown or missing request fields")
+    request["exclusions"] = apply_depth(request)
     for key in ("objective", "target", "base", "snapshot", "root", "scratch_directory"):
         text(request[key], key)
     require(request["kind"] in ("full", "focused"), "Review kind must be full or focused")

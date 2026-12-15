@@ -16,7 +16,9 @@ The posting options are review-code only; the loop rejects them.
 | `--lead-model MODEL` | Coordinator and separately launched adjudicator. Omitted: selection policy. |
 | `--reviewer-model MODEL` | Default for correctness, each standards pass, and the separate integration specialist. Omitted: selection policy. |
 | `--validator-model MODEL` | Independent caller validation. Omitted: selection policy. |
-| `--lead-effort LEVEL`, `--reviewer-effort LEVEL`, `--validator-effort LEVEL` | Omitted: host/model default. Explicit values must be supported by the native host and selected model. |
+| `--effort LEVEL` | Effort for every role. Omitted: host/model default at `full` depth, `medium` at `core`. A role-specific effort flag overrides it. Explicit values must be supported by the native host and selected model. |
+| `--lead-effort LEVEL`, `--reviewer-effort LEVEL`, `--validator-effort LEVEL` | Role-specific effort; overrides `--effort`. Omitted: `--effort`, then the depth default, then the host/model default. |
+| `--depth full\|core\|solo` | `full` (default) runs every enabled category and project category. `core` runs only correctness, integration, security and test-coverage, each as its own isolated specialist with its own report adjudicator, plus the merge adjudicator. `solo` runs one combined `solo` reviewer (correctness, security and integration lenses, reading changed files and direct callers) with one report adjudicator and the merge adjudicator. `core` and `solo` skip project-specific (`project:*`) categories, default effort to `medium`, and are review-code only: `review-validate-fix-loop` rejects them. |
 | `--fallback configured\|fail` | Launch-failure recovery only. Omitted: `fail` for a role with an explicit model or effort, `configured` otherwise. `configured` authorizes one retry with that role's configured model and effort. It does not choose the initial model. |
 | `--strategy auto\|sweep-first\|specialists` | `auto`: deterministically use `specialists`. `sweep-first` runs correctness first without changing the remaining required single-purpose assignments. |
 | `--checks source\|targeted` | Default `source`: source and documentation inspection, no tests/probes; generally faster and lower cost. Explicit `targeted`: bounded claim-directed checks in isolated copies with suitable existing dependencies, never routine suites or automatic installs. Neither grants external access or overrides narrower caller limits. |
@@ -64,6 +66,32 @@ $ioncache-ai-tools:review-code --help
 Claude Code's `argument-hint` advertises arguments in autocomplete; it does not
 implement parsing or a settings form. Other hosts may ignore it. Do not promise
 a portable option picker. Help is the portable discovery path.
+
+## Depth and effort
+
+`--depth core` and `--depth solo` are explicit user choices, never selected by
+change size or any other heuristic. Code turns it into user-provenance exclusions for every shipped
+category outside the profile in [categories.json](categories.json) and for
+`project:*` categories, so the frozen plan, packets and report all show what did
+not run. Project instructions that map onto a kept shipped category still join
+that category's packet. Keep per-report adjudication, assembly and the native
+runner: depth changes the roster, not the topology. `solo` is the one deliberate
+exception to single-purpose workers: its `solo` category (a catalog entry tied to
+that depth, [categories/solo.md](categories/solo.md)) is a bounded combined pass,
+not three merged standards, and it never runs at another depth. A `core` or
+`solo` result is not complete coverage and cannot establish acceptance in a
+review/fix loop.
+
+Effort resolves per role as role flag, then `--effort`, then the depth default,
+then the host/model default. Only the first two are explicit choices (default
+`--fallback fail`); a depth default keeps `--fallback configured`. The helper
+records each role's source in `effort_sources` (`role`, `effort`, `depth-default` or
+`null`); saved options keep explicit values only, so resuming never turns a
+depth default into an explicit choice. Hosts take effort differently (Claude
+`--effort`, Copilot `--reasoning-effort`, Codex `-c model_reasoning_effort`) and
+accept model-dependent values; the runner passes the value through and the host
+validates it. A rejected depth-default effort is not retried automatically; set
+`--effort` or a role flag to a supported level.
 
 ## Normalize once, forward without reinterpretation
 

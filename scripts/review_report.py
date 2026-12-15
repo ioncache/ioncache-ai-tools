@@ -64,6 +64,8 @@ def startup(runtime):
         ("Checks", options.get("effective_checks", options.get("checks", "unavailable"))),
         ("Run details", "enabled" if options.get("run_details") else "disabled"),
     ]
+    if options.get("depth", "full") != "full":
+        rows.insert(5, ("Depth", options["depth"]))
     definition = review_inputs.reference(runtime.private, runtime.plan)
     if definition is not None:
         rows.append(("Input definition", definition["identity"]))
@@ -174,6 +176,10 @@ def render(value):
              "Files: " + (", ".join(request["files"]) or "none"),
              "Required categories: " + (", ".join(value["required_categories"]) or "none"),
              "Deferred categories: " + (", ".join(value["deferred_categories"]) or "none")]
+    skipped = [item["category"] for item in request.get("exclusions", []) if item.get("depth")]
+    if options.get("depth", "full") != "full":
+        lines.append(f"Depth: {options['depth']}."
+                     + (" Not reviewed at this depth: " + ", ".join(skipped) if skipped else ""))
     if value.get("input_definition"):
         lines.append("Input definition: " + value["input_definition"]["identity"])
     lines += ["", "## Findings", ""]

@@ -322,6 +322,21 @@
         "reference": "These are the two supported modes. No external effects or hidden branches exist. Do not add assertions that detect no distinct regression.",
         "expected": []
       }
+    },
+    {
+      "category": "solo",
+      "positive": {
+        "task": "Review the changed persistence helper and its caller within one bounded pass.",
+        "files": {"store.py": "def save(db, record):\n    try:\n        db.insert(record)\n    except Exception:\n        pass\n    return True\n", "caller.py": "from store import save\n\ndef checkout(db, order):\n    if save(db, order):\n        send_receipt(order)\n"},
+        "reference": "db.insert raises on a duplicate key or a lost connection, which are supported ordinary failures. A True result means the record is persisted, and checkout sends the receipt on True.",
+        "expected": [{"claim": "save reports success after swallowing an insert failure, so checkout sends a receipt for an order that was not persisted.", "action": "Act", "severity": "Medium"}]
+      },
+      "negative": {
+        "task": "Review the same helper and caller when insert failures propagate.",
+        "files": {"store.py": "def save(db, record):\n    db.insert(record)\n    return True\n", "caller.py": "from store import save\n\ndef checkout(db, order):\n    if save(db, order):\n        send_receipt(order)\n"},
+        "reference": "db.insert raises on a duplicate key or a lost connection, and checkout lets the exception reach its caller, which handles it. A True result means the record is persisted.",
+        "expected": []
+      }
     }
   ],
   "stack_applicability_controls": [

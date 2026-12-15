@@ -50,6 +50,36 @@ compact runtime summary. It does not launch additional review work.
 Model and effort overrides are optional and host-specific. The complete
 argument table is in [skill-arguments.md#review-code](skill-arguments.md#review-code).
 
+## Depth
+
+`--depth` sets how much of the roster runs. It is always your explicit choice:
+nothing picks a depth from the size of the change.
+
+| Depth | Runs | Effort |
+| --- | --- | --- |
+| `full` (default) | Every enabled category and project-specific category, each as an isolated specialist with its own report adjudicator, plus a merge adjudicator. | Host/model default |
+| `core` | Correctness, integration, security and test-coverage, each isolated with its own report adjudicator, plus the merge adjudicator (about 9 agents instead of 23 for a standard roster). No project-specific categories. | `medium` |
+| `solo` | One combined reviewer that checks correctness, security and integration of the change (changed files plus direct callers), one report adjudicator that independently assesses its candidates, and the merge adjudicator (3 agents). No project-specific categories. | `medium` |
+
+`core` and `solo` keep the same pipeline, runner, report assembly and evidence
+rules; they only run fewer categories. `solo` is the deliberate exception to
+"one purpose per worker": a bounded combined pass that is not three merged
+standards and never runs at another depth. It reads the changed files and one
+level of callers, so it misses what only a deeper trace or a specialist's standard
+would find. The report and its startup table name the depth and
+the categories that were not reviewed, and a `core` review cannot establish
+acceptance in `review-validate-fix-loop` (which rejects `--depth core` and `--depth solo`). Project
+instructions that belong to a kept category still apply to it. Run a full review
+before merging when project-specific rules matter.
+
+`--effort LEVEL` sets reasoning effort for every role. Role-specific flags
+(`--reviewer-effort` and the like) override it, and a depth default (`medium` for
+`core` and `solo`) applies only when neither is given. A depth default is not an explicit
+choice, so it keeps `--fallback configured`. Hosts name and validate effort
+differently (Claude `--effort`, Copilot `--reasoning-effort`, Codex
+`model_reasoning_effort`) and accept model-dependent values. A rejected default is
+not retried automatically; pass a supported `--effort`.
+
 ## Check modes
 
 | Mode | Behavior | Expected cost and time |

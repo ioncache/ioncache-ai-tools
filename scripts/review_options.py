@@ -12,7 +12,11 @@ import plugin_config
 
 ROLES = ("lead", "reviewer", "validator")
 SKILLS = ("review-code", "review-validate-fix-loop")
-REVIEW_FIELDS = ("model_selection", "fallback", "strategy", "checks", "run_details") + tuple(
+DEPTHS = ("full", "core", "solo")
+# Effort applied to every role of a reduced-depth review when no flag sets one.
+# `full` keeps the host/model default.
+DEPTH_DEFAULT_EFFORT = {"full": None, "core": "medium", "solo": "medium"}
+REVIEW_FIELDS = ("model_selection", "fallback", "strategy", "checks", "run_details", "depth", "effort") + tuple(
     f"{role}_{setting}" for role in ROLES for setting in ("model", "effort")
 )
 # Posting is a review-code caller action, not a review choice: these fields are
@@ -95,6 +99,14 @@ def parser_for(skill):
     parser.add_argument("--checks", choices=("source", "targeted"), default="source", action=Once,
                         help="source-only by default; targeted opts into claim-directed isolated checks, "
                              "never automatic installs or routine suites")
+    # The fix loop accepts a review only at full depth, so reduced depths are review-code only.
+    parser.add_argument("--depth", choices=DEPTHS if skill == "review-code" else ("full",), default="full", action=Once,
+                        help="full (default): every category. core: correctness, integration, security and "
+                             "test-coverage only. solo: one combined reviewer. core and solo skip "
+                             "project-specific categories and default to medium effort")
+    parser.add_argument("--effort", type=nonempty, action=Once, metavar="LEVEL",
+                        help="effort for every role; role-specific effort flags override it. Omitted: the host/model "
+                             "default for full, medium for core and solo. Validate against the native host/model")
     parser.add_argument("--run-details", action=OnceFlag,
                         help="show per-agent timings, timeline and recorded waits after the compact runtime summary")
     for role in ROLES:
@@ -149,27 +161,52 @@ def validate_posting_choice(name, value):
         raise ValueError(f"expected one of {', '.join(SENSITIVE_POLICIES)} for post_sensitive")
 
 
+def role_effort(values, depth, role):
+    """Resolve a role's effort and where it came from: role flag, --effort, depth default or the host default."""
+    explicit = values.get(f"{role}_effort")
+    if explicit:
+        return explicit, "role"
+    if values.get("effort"):
+        return values["effort"], "effort"
+    default = DEPTH_DEFAULT_EFFORT[depth]
+    return default, "depth-default" if default else None
+
+
 def apply_values(options, values):
+    depth = values.get("depth") or "full"
     result = {**options, **{name: values[name] for name in
-                          ("model_selection", "fallback", "strategy", "checks", "run_details")}}
+                          ("model_selection", "fallback", "strategy", "checks", "run_details")},
+              "depth": depth, "effort": values.get("effort")}
     result["effective_strategy"] = "specialists" if values["strategy"] == "auto" else values["strategy"]
-    result["roles"] = {}
+    result["roles"], result["effort_sources"] = {}, {}
     for role in ROLES:
-        model, effort = values[f"{role}_model"], values[f"{role}_effort"]
+        model = values[f"{role}_model"]
+        effort, effort_source = role_effort(values, depth, role)
+        # A depth default is not a user's explicit choice: it must not turn a rejected launch into a failure.
+        explicit = bool(model) or effort_source in ("role", "effort")
+        # Role records keep their {model, effort, fallback} shape; other consumers validate it exactly.
         result["roles"][role] = {
             "model": model, "effort": effort,
-            "fallback": values["fallback"] or ("fail" if model or effort else "configured"),
+            "fallback": values["fallback"] or ("fail" if explicit else "configured"),
         }
+        result["effort_sources"][role] = effort_source
     return result
 
 
 def review_values(options):
+    """Explicit choices only, so saving and resuming never turns a depth default into an explicit effort."""
+    roles, sources = options["roles"], options.get("effort_sources", {})
     return {
         **{name: options[name] for name in ("model_selection", "fallback", "strategy")},
         "checks": options.get("checks", "source"),
         "run_details": options.get("run_details", False),
-        **{f"{role}_{setting}": options["roles"][role][setting]
-           for role in ROLES for setting in ("model", "effort")},
+        "depth": options.get("depth", "full"),
+        "effort": options.get("effort"),
+        **{f"{role}_model": roles[role]["model"] for role in ROLES},
+        # Options saved before effort sources existed only ever held explicit role efforts.
+        **{f"{role}_effort": roles[role]["effort"] if sources.get(
+            role, "role" if roles[role]["effort"] else None) == "role" else None
+           for role in ROLES},
     }
 
 
@@ -184,7 +221,7 @@ def option_arguments(values):
             if value:
                 argv.append("--run-details")
             continue
-        if value is None and name not in ("model_selection", "strategy"):
+        if value is None and name not in ("model_selection", "strategy", "depth"):
             continue
         if not isinstance(value, str):
             raise ValueError(f"expected a string for {name}")

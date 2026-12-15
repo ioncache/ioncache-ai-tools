@@ -56,6 +56,7 @@ def freeze(setup_file, output, *, decisions=None):
         plan = setup.read(private / "plan.json")
         decisions = setup.read(private / "decisions.json")
     else:
+        decisions = setup.resolve_efforts(decisions, state["review_options"])
         plan = assignments.prepare(setup.request_for(state, decisions))
     assignments.verify_plan(plan)
     setup.verify_sources(state)

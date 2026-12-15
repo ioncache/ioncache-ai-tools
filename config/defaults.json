@@ -63,6 +63,7 @@
     "review-pr-source": true,
     "review-publication-recovery": true,
     "review-privacy": true,
+    "review-solo": true,
     "review-records": true,
     "review-pr-feedback": true,
     "review-triage-ledger": true,

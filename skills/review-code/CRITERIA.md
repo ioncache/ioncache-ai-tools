@@ -50,6 +50,7 @@ combines these descriptors with shipped categories; it is not another persistent
 configuration catalog. Do not add unregistered keys to plugin settings.
 
 User-supplied exclusions retain their original instruction and provenance.
+An explicit `--depth core` supplies its own exclusions this way; the caller does not add them.
 Do not invent or suggest exclusions
 or ask a selection question. User-configured shipped `review-*` switches are
 independent of `skill:*` writing-skill activation. Technical language absence is

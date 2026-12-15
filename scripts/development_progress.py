@@ -60,7 +60,8 @@ def write(state, args):
 def category_names():
     path = Path(__file__).resolve().parents[1] / "skills/review-code/categories.json"
     catalog = json.loads(path.read_bytes())
-    return {item["id"] for item in catalog["categories"]}
+    # Autonomous development accepts only full reviews, so depth-restricted categories are not part of its roster.
+    return {item["id"] for item in catalog["categories"] if "depth" not in item}
 
 
 def known_category(value):

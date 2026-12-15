@@ -1,7 +1,7 @@
 ---
 name: review-code
 description: Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Reports findings without applying fixes.
-argument-hint: "[target] [--help] [--checks targeted|source] [--run-details] [--post-comments] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL]"
+argument-hint: "[target] [--help] [--depth full|core|solo] [--effort LEVEL] [--checks targeted|source] [--run-details] [--post-comments] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL]"
 ---
 
 # Read-only code review
@@ -137,6 +137,11 @@ before allocating passes. Apply the actionability policy to recommendations
 as well as presentation.
 
 Every enabled general category and additional project purpose runs by default.
+`--depth core` and `--depth solo` are the only reduced rosters and only when the user
+typed them. `solo` is the one scoped exception to "one purpose per worker": a single
+bounded combined reviewer, deliberately not three merged standards. See
+[OPTIONS.md](OPTIONS.md#depth-and-effort). Never choose it, or suggest it as an
+exclusion, from change size.
 Resolve explicit language prerequisites from source evidence before dispatch.
 Missing dedicated language/framework guidance does not remove general coverage.
 No automatic exclusions, suggested exclusions or category-selection question.

@@ -29,6 +29,11 @@ worker outcome, not a predicted-value shortcut. Missing a dedicated language
 guide does not remove general review responsibilities.
 
 No inline, small-change, predicted-value, or desired-agent-count exception.
+The one deliberate scope is `--depth solo`: the user explicitly asks for a single
+bounded combined pass, represented as its own catalog category (`solo`, tied to
+that depth) so the roster, packets, adjudication and report stay uniform. It
+does not weaken full or `core` reviews, never runs at another depth and is not
+accepted by the review/fix loop or autonomous development.
 Observed concurrency limits queue assignments rather than combine categories.
 Source evidence and discoveries may overlap across independent categories;
 their instructions and discovery conversations must not be pooled.
