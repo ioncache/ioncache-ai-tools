@@ -174,14 +174,20 @@ reports unavailable guidance: repair its input and retry without resetting
 allowances, or disclose the gap while continuing other authorized work.
 
 For a correctness `Act` finding whose `done_when` names a cheap local check,
-the writer runs or writes that check before editing and confirms it fails for
-the stated reason. It records the failing-before and passing-after output in
-that finding's `results` evidence. A check written only after the fix may never
-have been seen failing. If the check passes, or fails for a different reason,
-the claim is not reproduced: the writer makes no edit for that finding, records
-`failed` with the observed output, and the finding returns to fresh validation
-at once instead of waiting for a second failed attempt. Validation uses that
-output to confirm, correct or reject the finding. Documentation and standards
+the writer runs or writes that check and confirms it fails for the stated
+reason. It does this for every such finding in the batch before the first edit,
+so one finding's edit cannot change another's check, which would leave a defect
+that a sibling edit fixed recorded as `failed`. A finding fixed by a sibling's
+edit is recorded `applied`, with evidence naming that edit. The writer records
+the failing-before and passing-after output in each finding's `results`
+evidence. A check written only after the fix may never have been seen failing.
+If the check passes, or fails for a different reason, the claim is not
+reproduced: the writer makes no edit for that finding and removes or restores
+any check it wrote for it, or runs the probe outside the worktree, so the probe
+does not enter the `fix_done` snapshot and focused diff. It records `failed`
+with the observed output, and the finding returns to fresh validation at once
+instead of waiting for a second failed attempt. Validation uses that output to
+confirm, correct or reject the finding. Documentation and standards
 findings, and fixes where a check is impractical, are exempt; the writer notes
 why in the evidence and relies on the finding's own evidence.
 
