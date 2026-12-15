@@ -13,9 +13,10 @@ The posting options are review-code only; the loop rejects them.
 | --- | --- |
 | `[target ...]` | Active PR, otherwise branch and local changes under SKILL.md's baseline rules. Explicit scope takes precedence. |
 | `--model-selection auto\|configured` | `auto`: attempt suitable role selection when the host permits it. `configured` leaves unspecified roles on host defaults. Neither setting replaces explicit role choices. |
-| `--lead-model MODEL` | Coordinator and separately launched adjudicator. Omitted: selection policy. |
-| `--reviewer-model MODEL` | Default for correctness, each standards pass, and the separate integration specialist. Omitted: selection policy. |
-| `--validator-model MODEL` | Independent caller validation. Omitted: selection policy. |
+| `--model MODEL` | Model for every role. A role-specific model flag overrides it. Omitted: selection policy. Explicit values default `--fallback` to `fail`, like role flags. |
+| `--lead-model MODEL` | Coordinator and separately launched adjudicator. Omitted: `--model`, then selection policy. |
+| `--reviewer-model MODEL` | Default for correctness, each standards pass, and the separate integration specialist. Omitted: `--model`, then selection policy. |
+| `--validator-model MODEL` | Independent caller validation. Omitted: `--model`, then selection policy. |
 | `--effort LEVEL` | Effort for every role. Omitted: host/model default at `full` depth, `medium` at `core`. A role-specific effort flag overrides it. Explicit values must be supported by the native host and selected model. |
 | `--lead-effort LEVEL`, `--reviewer-effort LEVEL`, `--validator-effort LEVEL` | Role-specific effort; overrides `--effort`. Omitted: `--effort`, then the depth default, then the host/model default. |
 | `--depth full\|core\|solo` | `full` (default) runs every enabled category and project category. `core` runs only correctness, integration, security and test-coverage, each as its own isolated specialist with its own report adjudicator, plus the merge adjudicator. `solo` runs one combined `solo` reviewer (correctness, security and integration lenses, reading changed files and direct callers) with one report adjudicator and the merge adjudicator. `core` and `solo` skip project-specific (`project:*`) categories, default effort to `medium`, and are review-code only: `review-validate-fix-loop` rejects them. |
@@ -58,6 +59,8 @@ Examples use placeholders, not recommendations or verified available models:
 /ioncache-ai-tools:review-code this PR --model-selection configured
 /ioncache-ai-tools:review-code this PR --post-comments
 /ioncache-ai-tools:review-code this PR --checks targeted
+/ioncache-ai-tools:review-code this PR --model MODEL_ID
+/ioncache-ai-tools:review-code this PR --model MODEL_ID --lead-model LEAD_ID
 /ioncache-ai-tools:review-code this PR --lead-model LEAD_ID --reviewer-model REVIEW_ID
 /ioncache-ai-tools:review-code src --reviewer-model REVIEW_ID --reviewer-effort LEVEL --fallback configured
 $ioncache-ai-tools:review-code --help
@@ -81,6 +84,12 @@ that depth, [categories/solo.md](categories/solo.md)) is a bounded combined pass
 not three merged standards, and it never runs at another depth. A `core` or
 `solo` result is not complete coverage and cannot establish acceptance in a
 review/fix loop.
+
+Model resolves per role as role flag, then `--model`, then the selection policy;
+both flags are explicit choices (default `--fallback fail`). The helper records
+each role's source in `model_sources` (`role`, `model` or `null`); saved options
+keep the `--model` value and role-flag models separately, so a resumed run
+re-applies `--model` to roles without their own flag.
 
 Effort resolves per role as role flag, then `--effort`, then the depth default,
 then the host/model default. Only the first two are explicit choices (default
