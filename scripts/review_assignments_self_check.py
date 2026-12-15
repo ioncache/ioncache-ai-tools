@@ -1947,8 +1947,14 @@ class ReviewAssignmentTests(unittest.TestCase):
                     self.assertEqual(progress["errors"], [], progress)
                     self.assertTrue(progress["merge_ready"], progress)
                     self.assertEqual(parent["id"] in progress["incomplete_attempts"], defect is not None, progress)
-                    self.assertEqual(any("still incomplete after continuation" in row
+                    self.assertEqual(any("did not complete original coverage" in row
                                          for row in progress["limitations"]), defect is not None, progress)
+                    self.assertEqual(bool(progress["coverage_shortfalls"].get(parent["id"])),
+                                     defect is not None, progress)
+                    if defect == "unread-parent-source":
+                        gap = review_assembly.prepare(plan, current, reports)["coverage"]["gaps"][0]
+                        self.assertEqual(gap["attempt"], parent["id"])
+                        self.assertTrue(any("unread.py" in row for row in gap["evidence"]), gap)
                 self.assertEqual(parent, original)
                 self.assertEqual(continuation["result"]["candidates"], [])
 

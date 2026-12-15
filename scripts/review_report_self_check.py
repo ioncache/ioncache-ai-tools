@@ -310,3 +310,22 @@ def test_a_report_whose_candidates_are_all_dismissed_says_so_without_claiming_a_
     assert "###" not in text and "no unmerged candidate findings were recorded" in text
     assert "not a clean review" in text and "invalid, duplicate or not material: 2" in text
     assert "- Merge input was malformed" in text
+
+
+def test_candidates_from_attempts_outside_active_coverage_are_listed_with_provenance(tmp_path):
+    import review_unmerged
+
+    handback = dismissal_files(tmp_path, [{"key": "open", "validation": "valid"}])
+    handoff = json.loads((tmp_path / "handoff.json").read_text())
+    handoff["attempts"].append({
+        "id": "sec-cov", "packet": {"review_type": "security", "coverage_recovery": {"kind": "same-reviewer"}},
+        "result": {"candidates": [{"key": "extra", "title": "Found by the continuation", "severity": "High"}]}})
+    handoff["attempts"].append({"id": "failed", "result": None, "packet": {"review_type": "security"}})
+    (tmp_path / "handoff.json").write_text(json.dumps(handoff))
+    text = review_unmerged.render(review_unmerged.project(handback))
+    assert "### [security] Title open" in text
+    assert "### [security] Found by the continuation" in text
+    assert "sec-cov:extra (same-reviewer, not counted as accepted coverage)" in text
+    assert "Assessment: not assessed; severity High" in text
+    assert text.index("Title open") < text.index("Found by the continuation")
+    assert "not counted as accepted coverage (a rejected, failed or superseded attempt)" in text

@@ -26,10 +26,11 @@ def place(value):
         return str(value)
 
 
-def entry(category, attempt, candidate, assessment):
+def entry(category, attempt, candidate, assessment, *, active=True, kind=None):
     row = {**candidate, **(assessment or {})}
     return {
         "category": category, "attempt": attempt, "key": str(candidate.get("key")),
+        "active": active, "kind": kind,
         "title": str(row.get("title") or row.get("summary") or candidate.get("key")),
         "summary": str(row.get("summary") or row.get("title") or "Not recorded"),
         "severity": row.get("severity") if row.get("severity") in SEVERITY else "Not recorded",
@@ -50,17 +51,22 @@ def collect(handoff, adjudication):
         if isinstance(report, dict) and isinstance(report.get("attempt"), str):
             reports[report["attempt"]] = {row.get("key"): row for row in report.get("assessments", [])
                                           if isinstance(row, dict)}
-    attempts = {row.get("id"): row for row in handoff["attempts"] if isinstance(row, dict)}
+    categories = {key: category for category, keys in handoff["active"].items() for key in keys}
     rows = []
-    for category, keys in sorted(handoff["active"].items()):
-        for key in keys:
-            result = (attempts.get(key) or {}).get("result")
-            if not isinstance(result, dict):
-                continue
-            assessed = reports.get(key, {})
-            for candidate in result.get("candidates") or []:
-                if isinstance(candidate, dict):
-                    rows.append(entry(category, key, candidate, assessed.get(candidate.get("key"))))
+    for attempt in handoff["attempts"]:
+        result = attempt.get("result") if isinstance(attempt, dict) else None
+        if not isinstance(result, dict):
+            continue
+        key, packet = attempt.get("id"), attempt.get("packet") or {}
+        active = key in categories
+        category = categories.get(key) or packet.get("review_type") or result.get("review_type") or "unknown"
+        recovery = packet.get("coverage_recovery")
+        kind = (recovery.get("kind") or "supplement") if isinstance(recovery, dict) else None
+        assessed = reports.get(key, {})
+        for candidate in result.get("candidates") or []:
+            if isinstance(candidate, dict):
+                rows.append(entry(category, key, candidate, assessed.get(candidate.get("key")),
+                                  active=active, kind=kind))
     return rows
 
 
@@ -103,9 +109,15 @@ def render(value):
                 "deduplicated or prioritized across categories. Retained work is incomplete, not a clean review.", ""]
     if value["reasons"]:
         out += ["Why the merge did not complete:"] + ["- " + item for item in value["reasons"]] + [""]
-    for row in shown:
+    announced = False
+    for row in sorted(shown, key=lambda row: not row["active"]):
+        if not row["active"] and not announced:
+            announced = True
+            out += ["Candidates from attempts that are not counted as accepted coverage (a rejected, failed "
+                    "or superseded attempt). They were recorded but not accepted into the review's coverage.", ""]
         out += [f"### [{row['category']}] {row['title']}", "",
-                f"- Key: {row['attempt']}:{row['key']}",
+                f"- Key: {row['attempt']}:{row['key']}"
+                + ("" if row["active"] else f" ({row['kind'] or 'attempt'}, not counted as accepted coverage)"),
                 f"- Assessment: {row['assessment']}; severity {row['severity']}; confidence {row['confidence']}",
                 "- Locations: " + (", ".join(row["locations"]) or "not recorded"),
                 f"- Problem: {row['summary']}"]
