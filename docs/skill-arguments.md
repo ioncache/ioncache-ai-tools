@@ -29,22 +29,23 @@ precedence.
 | Argument | Default | What it does |
 | --- | --- | --- |
 | `[target ...]` | Active PR, otherwise branch and local changes | Select files, a directory, repository, branch, PR, or a more specific comparison in plain language. |
-| `--model-selection MODE` | `auto` | `auto` attempts suitable model selection for unspecified roles when enabled and permitted by the CLI. `configured` uses the CLI's configured defaults instead. |
+| `-h`, `--help` | Off | Show options, defaults, and examples without inspecting a target or starting a review. |
 | `--depth DEPTH` | `full` | `full` runs every category. `core` runs four isolated specialists (correctness, integration, security, test-coverage), each with its own report adjudicator and a merge adjudicator. `solo` runs one combined reviewer with one report adjudicator and the merge adjudicator. `core` and `solo` skip project-specific categories and default to `medium` effort. It is never chosen for you; the report names the categories it did not run. See [review-code.md](review-code.md#depth). |
-| `--effort LEVEL` | `full`: CLI/model default. `core`, `solo`: `medium` | Set reasoning effort for every role. A role-specific effort flag overrides it. A depth default is not an explicit choice, so it keeps the `configured` fallback policy, but the runner does not retry a rejected default; pass a supported `--effort`. |
-| `--lead-model MODEL` | Model-selection policy | Select the model for the review coordinator and separate adjudicator, not the main conversation. |
-| `--reviewer-model MODEL` | Model-selection policy | Select the default model for specialist reviewers, including the integration review. |
-| `--validator-model MODEL` | Model-selection policy | Select the model for independent validation of findings that require another check. |
-| `--lead-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for the coordinator and adjudicator. |
-| `--reviewer-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for specialist reviewers. |
-| `--validator-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for independent validators. |
-| `--fallback MODE` | Per role: `fail` with an explicit model or effort, otherwise `configured` | `configured` permits one retry using that role's CLI defaults after a launch failure. `fail` does not permit that fallback. This flag does not select the initial model. |
-| `--strategy STRATEGY` | `auto`, which resolves to `specialists` | `specialists` runs independent review categories concurrently where supported. `sweep-first` starts correctness first, then runs the remaining categories. Neither reduces review coverage. |
 | `--checks MODE` | `source` | Inspect source and documentation without tests/probes, generally faster and lower cost. Explicit `targeted` permits bounded claim-directed checks in isolated copies with existing dependencies. Neither permits routine suites, automatic installs or unapproved external-system access. |
+| `--strategy STRATEGY` | `auto`, which resolves to `specialists` | `specialists` runs independent review categories concurrently where supported. `sweep-first` starts correctness first, then runs the remaining categories. Neither reduces review coverage. |
 | `--run-details` | Off | Add per-agent durations, a timeline and recorded waits. Every review still shows the compact runtime summary; evidence is retained in both display modes. |
 | `--post-comments` | Off | After review, publish eligible findings as one `COMMENT` review on the PR, subject to the posting setting and permissions. Without it, a PR review still stages posting so you can ask to post it later, optionally excluding findings. |
 | `--post-sensitive POLICY` | `private` | With posting enabled, `none` withholds sensitive findings; `private` includes them on private/internal repositories but only PR-introduced ones on public repositories; `all` permits them under the posting policy on any repository. |
-| `-h`, `--help` | Off | Show options, defaults, and examples without inspecting a target or starting a review. |
+| `--model-selection MODE` | `auto` | `auto` attempts suitable model selection for unspecified roles when enabled and permitted by the CLI. `configured` uses the CLI's configured defaults instead. |
+| `--fallback MODE` | Per role: `fail` with an explicit model or effort, otherwise `configured` | `configured` permits one retry using that role's CLI defaults after a launch failure. `fail` does not permit that fallback. This flag does not select the initial model. |
+| `--model MODEL` | Model-selection policy | Select the model for every role. A role-specific model flag overrides it. Omitted roles use the model-selection policy. An explicit model defaults `--fallback` to `fail`. |
+| `--lead-model MODEL` | `--model`, otherwise model-selection policy | Select the model for the review coordinator and separate adjudicator, not the main conversation. |
+| `--reviewer-model MODEL` | `--model`, otherwise model-selection policy | Select the default model for specialist reviewers, including the integration review. |
+| `--validator-model MODEL` | `--model`, otherwise model-selection policy | Select the model for independent validation of findings that require another check. |
+| `--effort LEVEL` | `full`: CLI/model default. `core`, `solo`: `medium` | Set reasoning effort for every role. A role-specific effort flag overrides it. A depth default is not an explicit choice, so it keeps the `configured` fallback policy, but the runner does not retry a rejected default; pass a supported `--effort`. |
+| `--lead-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for the coordinator and adjudicator. |
+| `--reviewer-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for specialist reviewers. |
+| `--validator-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for independent validators. |
 | Report-severity preference, in plain language | `Low` | Choose `High`, `Medium`, or `Low` as the minimum severity in the main findings table. This changes presentation, not review coverage or whether unresolved issues are retained. There is no severity flag. |
 
 Model names and effort levels must be supported by your CLI and selected model.
@@ -166,21 +167,23 @@ uses defaults plus your explicit choices.
 | Argument | Default | What it does |
 | --- | --- | --- |
 | `[target ...]` | Active PR or branch scope, inspected in the current worktree | Select the files, repository, branch, or comparison to review and fix. Current local fixes remain part of the review. |
+| `-h`, `--help` | Off | Show options, defaults, and examples without starting or resuming a run. |
 | `--max-loops N` | `3` | Set a positive maximum number of full review loops for a new run. |
 | `--max-fix-cycles N` | `3` | Set a positive maximum number of fix cycles within each full review loop. |
 | `--resume LEDGER` | Not set; start a new run | Continue from an absolute path to a saved private `REVIEW_LEDGER.json`. Cannot be combined with a target, `--max-loops`, or `--max-fix-cycles`. |
 | `--checks MODE` | `source` | Use source-only review, or explicitly choose `targeted` for bounded isolated review probes. Does not change validation required for fixes. Saved review choices survive resume. |
+| `--strategy STRATEGY` | `auto`, which resolves to `specialists` | `specialists` runs independent review categories concurrently where supported. `sweep-first` starts correctness first, then runs the remaining categories. Neither reduces review coverage. |
+| `--run-details` | Off | Add per-agent durations, a timeline and recorded waits. Every review still shows the compact runtime summary; evidence is retained in both display modes. |
 | `--model-selection MODE` | `auto` | `auto` attempts suitable model selection for unspecified roles when enabled and permitted by the CLI. `configured` uses the CLI's configured defaults instead. |
+| `--fallback MODE` | Per role: `fail` with an explicit model or effort, otherwise `configured` | `configured` permits one retry using that role's CLI defaults after a launch failure. `fail` does not permit that fallback. This flag does not select the initial model. |
+| `--model MODEL` | Model-selection policy | Select the model for every role. A role-specific model flag overrides it. Omitted roles use the model-selection policy. An explicit model defaults `--fallback` to `fail`. |
+| `--lead-model MODEL` | `--model`, otherwise model-selection policy | Select the model for the review coordinator and separate adjudicator, not the main conversation. |
+| `--reviewer-model MODEL` | `--model`, otherwise model-selection policy | Select the default model for specialist reviewers, including the integration review. |
+| `--validator-model MODEL` | `--model`, otherwise model-selection policy | Select the model for independent validation of findings that require another check. |
 | `--effort LEVEL` | CLI/model default | Set reasoning effort for every review role. A role-specific effort flag overrides it. Reduced `--depth` values are not accepted: the loop needs a full review. |
-| `--lead-model MODEL` | Model-selection policy | Select the model for the review coordinator and separate adjudicator, not the main conversation. |
-| `--reviewer-model MODEL` | Model-selection policy | Select the default model for specialist reviewers, including the integration review. |
-| `--validator-model MODEL` | Model-selection policy | Select the model for independent validation of findings that require another check. |
 | `--lead-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for the coordinator and adjudicator. |
 | `--reviewer-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for specialist reviewers. |
 | `--validator-effort LEVEL` | `--effort`, otherwise CLI/model default | Set reasoning effort for independent validators. |
-| `--fallback MODE` | Per role: `fail` with an explicit model or effort, otherwise `configured` | `configured` permits one retry using that role's CLI defaults after a launch failure. `fail` does not permit that fallback. This flag does not select the initial model. |
-| `--strategy STRATEGY` | `auto`, which resolves to `specialists` | `specialists` runs independent review categories concurrently where supported. `sweep-first` starts correctness first, then runs the remaining categories. Neither reduces review coverage. |
-| `-h`, `--help` | Off | Show options, defaults, and examples without starting or resuming a run. |
 | Report-severity preference, in plain language | `Low` | Choose `High`, `Medium`, or `Low` as the minimum severity in the main findings table. This does not change fix policy, review coverage, or completion requirements. There is no severity flag. |
 
 The review model and effort flags do not select the fixing model. Model/effort

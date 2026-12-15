@@ -16,7 +16,7 @@ DEPTHS = ("full", "core", "solo")
 # Effort applied to every role of a reduced-depth review when no flag sets one.
 # `full` keeps the host/model default.
 DEPTH_DEFAULT_EFFORT = {"full": None, "core": "medium", "solo": "medium"}
-REVIEW_FIELDS = ("model_selection", "fallback", "strategy", "checks", "run_details", "depth", "effort") + tuple(
+REVIEW_FIELDS = ("model_selection", "fallback", "strategy", "checks", "run_details", "depth", "effort", "model") + tuple(
     f"{role}_{setting}" for role in ROLES for setting in ("model", "effort")
 )
 # Posting is a review-code caller action, not a review choice: these fields are
@@ -107,6 +107,9 @@ def parser_for(skill):
     parser.add_argument("--effort", type=nonempty, action=Once, metavar="LEVEL",
                         help="effort for every role; role-specific effort flags override it. Omitted: the host/model "
                              "default for full, medium for core and solo. Validate against the native host/model")
+    parser.add_argument("--model", type=nonempty, action=Once, metavar="MODEL",
+                        help="model for every role; role-specific model flags override it. Omitted roles use the "
+                             "selection policy. Validate against the native host")
     parser.add_argument("--run-details", action=OnceFlag,
                         help="show per-agent timings, timeline and recorded waits after the compact runtime summary")
     for role in ROLES:
@@ -172,15 +175,24 @@ def role_effort(values, depth, role):
     return default, "depth-default" if default else None
 
 
+def role_model(values, role):
+    """Resolve a role's model and where it came from: role flag, --model or the selection policy."""
+    if values.get(f"{role}_model"):
+        return values[f"{role}_model"], "role"
+    if values.get("model"):
+        return values["model"], "model"
+    return None, None
+
+
 def apply_values(options, values):
     depth = values.get("depth") or "full"
     result = {**options, **{name: values[name] for name in
                           ("model_selection", "fallback", "strategy", "checks", "run_details")},
-              "depth": depth, "effort": values.get("effort")}
+              "depth": depth, "effort": values.get("effort"), "model": values.get("model")}
     result["effective_strategy"] = "specialists" if values["strategy"] == "auto" else values["strategy"]
-    result["roles"], result["effort_sources"] = {}, {}
+    result["roles"], result["effort_sources"], result["model_sources"] = {}, {}, {}
     for role in ROLES:
-        model = values[f"{role}_model"]
+        model, model_source = role_model(values, role)
         effort, effort_source = role_effort(values, depth, role)
         # A depth default is not a user's explicit choice: it must not turn a rejected launch into a failure.
         explicit = bool(model) or effort_source in ("role", "effort")
@@ -190,19 +202,25 @@ def apply_values(options, values):
             "fallback": values["fallback"] or ("fail" if explicit else "configured"),
         }
         result["effort_sources"][role] = effort_source
+        result["model_sources"][role] = model_source
     return result
 
 
 def review_values(options):
     """Explicit choices only, so saving and resuming never turns a depth default into an explicit effort."""
     roles, sources = options["roles"], options.get("effort_sources", {})
+    model_sources = options.get("model_sources", {})
     return {
         **{name: options[name] for name in ("model_selection", "fallback", "strategy")},
         "checks": options.get("checks", "source"),
         "run_details": options.get("run_details", False),
         "depth": options.get("depth", "full"),
         "effort": options.get("effort"),
-        **{f"{role}_model": roles[role]["model"] for role in ROLES},
+        "model": options.get("model"),
+        # Options saved before --model existed only ever held explicit role models.
+        **{f"{role}_model": roles[role]["model"] if model_sources.get(
+            role, "role" if roles[role]["model"] else None) == "role" else None
+           for role in ROLES},
         # Options saved before effort sources existed only ever held explicit role efforts.
         **{f"{role}_effort": roles[role]["effort"] if sources.get(
             role, "role" if roles[role]["effort"] else None) == "role" else None

@@ -1,7 +1,7 @@
 ---
 name: review-code
 description: Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Reports findings without applying fixes.
-argument-hint: "[target] [--help] [--depth full|core|solo] [--effort LEVEL] [--checks targeted|source] [--run-details] [--post-comments] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL]"
+argument-hint: "[target] [--help] [--depth full|core|solo] [--checks targeted|source] [--strategy auto|sweep-first|specialists] [--run-details] [--post-comments] [--post-sensitive none|private|all] [--model-selection auto|configured] [--fallback configured|fail] [--model MODEL] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL] [--effort LEVEL] [--lead-effort LEVEL] [--reviewer-effort LEVEL] [--validator-effort LEVEL]"
 ---
 
 # Read-only code review

@@ -536,6 +536,53 @@ class ReviewOptionsTests(unittest.TestCase):
         forced = review_options.parse_options("review-code", ["--depth", "core", "--fallback", "fail"])
         self.assertEqual({row[2] for row in self.role_efforts(forced).values()}, {"fail"})
 
+    def role_models(self, options):
+        return {role: (choice["model"], options["model_sources"][role], choice["fallback"])
+                for role, choice in options["roles"].items()}
+
+    def test_model_flag_applies_to_every_role_and_role_flags_override_it(self):
+        omitted = review_options.parse_options("review-code", [])
+        self.assertEqual(set(self.role_models(omitted).values()), {(None, None, "configured")})
+        explicit = review_options.parse_options("review-code", ["--model", "all"])
+        self.assertEqual(set(self.role_models(explicit).values()), {("all", "model", "fail")})
+        self.assertEqual(explicit["option_sources"]["model"], "invocation")
+        override = review_options.parse_options("review-code", ["--model", "all", "--reviewer-model", "one"])
+        self.assertEqual(self.role_models(override), {
+            "lead": ("all", "model", "fail"), "reviewer": ("one", "role", "fail"),
+            "validator": ("all", "model", "fail")})
+        role_only = review_options.parse_options("review-code", ["--validator-model", "one"])
+        self.assertEqual(self.role_models(role_only), {
+            "lead": (None, None, "configured"), "reviewer": (None, None, "configured"),
+            "validator": ("one", "role", "fail")})
+        relaxed = review_options.parse_options("review-code", ["--model", "all", "--fallback", "configured"])
+        self.assertEqual({row[2] for row in self.role_models(relaxed).values()}, {"configured"})
+        loop = review_options.parse_options("review-validate-fix-loop", ["--model", "all"])
+        self.assertEqual(set(self.role_models(loop).values()), {("all", "model", "fail")})
+
+    def test_saved_model_choices_round_trip_and_resume_keeps_the_role_precedence(self):
+        options = review_options.parse_options("review-code", ["--model", "all", "--reviewer-model", "one"])
+        saved = review_options.review_values(options)
+        self.assertEqual((saved["model"], saved["lead_model"], saved["reviewer_model"]), ("all", None, "one"))
+        again = review_options.parse_options("review-code", review_options.option_arguments(saved))
+        self.assertEqual(self.role_models(again), self.role_models(options))
+        loop = review_options.parse_options("review-validate-fix-loop", ["--model", "all", "--lead-model", "one"])
+        resumed = review_options.merge_context(
+            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger"]), {"saved": loop})
+        self.assertEqual(self.role_models(resumed), self.role_models(loop))
+        replaced = review_options.merge_context(
+            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger", "--model", "new"]),
+            {"saved": loop})
+        self.assertEqual(self.role_models(replaced), {
+            "lead": ("one", "role", "fail"), "reviewer": ("new", "model", "fail"),
+            "validator": ("new", "model", "fail")})
+        older = {key: value for key, value in loop.items() if key not in ("model", "model_sources")}
+        older["roles"] = {role: dict(choice, model="legacy" if role == "lead" else None)
+                          for role, choice in loop["roles"].items()}
+        legacy = review_options.merge_context(
+            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger"]), {"saved": older})
+        self.assertEqual(self.role_models(legacy)["lead"], ("legacy", "role", "fail"))
+        self.assertEqual(self.role_models(legacy)["reviewer"], (None, None, "configured"))
+
     def test_saving_options_never_turns_a_depth_default_into_an_explicit_effort(self):
         core = review_options.parse_options("review-code", ["--depth", "core"])
         saved = review_options.review_values(core)

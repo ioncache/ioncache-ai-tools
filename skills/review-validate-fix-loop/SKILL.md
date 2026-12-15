@@ -1,7 +1,7 @@
 ---
 name: review-validate-fix-loop
 description: Autonomously reviews, validates, fixes, and re-reviews code within finite nested loops, preserving decisions in a per-run ledger. Use when explicitly asked to run a bounded review-and-fix loop or resume one, not for a read-only review.
-argument-hint: "[target] [--help] [--max-loops N] [--max-fix-cycles N] [--lead-model MODEL] [--reviewer-model MODEL]"
+argument-hint: "[target] [--help] [--max-loops N] [--max-fix-cycles N] [--resume LEDGER] [--checks targeted|source] [--strategy auto|sweep-first|specialists] [--run-details] [--model-selection auto|configured] [--fallback configured|fail] [--model MODEL] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL] [--effort LEVEL] [--lead-effort LEVEL] [--reviewer-effort LEVEL] [--validator-effort LEVEL]"
 ---
 
 # Review, validate, fix
