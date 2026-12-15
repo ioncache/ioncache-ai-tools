@@ -331,6 +331,7 @@ snapshot, approved scope, constraints, evidence references, and result contract.
 Adjudicators and validators receive the frozen assessment policies and required
 original reports, not additional discovery tasks. Fixers receive the validated
 fix batch, any known file hints and relevant checks, not permission to adjudicate.
+For a finding with a failed attempt, also pass that attempt's result, evidence and cycle diff, plus the later focused-review decision's reason and evidence when an applied fix was judged unresolved.
 Do not tell any leaf to read the generic workflow or full criteria catalog.
 The Review coordinator owns dispatch and evidence transport. A Report adjudicator
 assesses one original report; a Finding validator checks an optional specific

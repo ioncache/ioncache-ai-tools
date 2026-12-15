@@ -157,7 +157,12 @@ python3 -B "/absolute/plugin/scripts/writing_guidance.py" \
 ```
 
 Give the writer the returned contract and standards, plus only the validated
-fix batch, constraints and checks. The writer reconciles surrounding context
+fix batch, constraints and checks. For a finding whose `failed_attempts` count in
+`status` is above zero, also give the writer each earlier attempt's `results`
+entry, its evidence and its cycle `diff`. For an attempt judged unresolved after it
+was `applied`, also give the later focused-review decision's reason and evidence.
+The writer states the assumption the
+earlier attempt relied on and checks it before editing. The writer reconciles surrounding context
 and duplicate statements, resolves language applicability from inspected source,
 and self-checks its actual diff before reporting the standards and check evidence.
 The helper's context-refresh command retains the frozen phase's standards.
@@ -292,6 +297,12 @@ changing its evidence snapshot, finding history, or consumed allowances.
 Do not delete the ledger or reconstruct an earlier worktree just to abandon it.
 
 Stop for unrecoverable errors, missing capabilities, or oscillating fixes.
+Fixes oscillate when a finding reaches two `failed_attempts` in `status`, or when
+a `fixed` finding is reopened by focused review. Return that finding to fresh
+validation instead of starting another fix on the same assumption; stop as
+`stalled` only if re-validation does not resolve it. Re-validation uses
+validator calls within the existing limits, and the inner cycle limit still ends
+the run.
 Use `blocked` for recoverable worker/capability failures and `interrupted`
 for interruptions. Use terminal `failed` for unrecoverable errors or
 `stalled` when further progress is abandoned. Do not copy a worker's `failed`

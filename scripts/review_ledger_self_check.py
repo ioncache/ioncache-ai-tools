@@ -1913,6 +1913,49 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(len(self.state["loops"][0]["cycles"]), 2)
 
     @pytest.mark.state_logic
+    def test_status_counts_failed_attempts_so_repetition_is_detected_in_code(self):
+        """Two failures on one finding are visible, revalidation can resolve it, and the run completes."""
+        self.init()
+        self.review()
+        self.finding()
+        self.decide()
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {})
+        self.fix("failed")
+        self.send("advance")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 1})
+        self.fix()
+        self.decide(disposition="fix_failed")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
+        self.decide(disposition="fix_failed")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
+        self.send("advance")
+        self.decide()
+        self.fix()
+        self.decide(disposition="fixed")
+        self.send("advance")
+        self.review()
+        self.send("advance")
+        self.assertEqual(self.state["outcome"], "completed")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
+
+    @pytest.mark.state_logic
+    def test_failed_attempt_counts_once_when_review_records_open_before_fix_failed(self):
+        """An intermediate `open` decision cannot hide the rejection or double count it."""
+        self.init()
+        self.review()
+        self.finding()
+        self.decide()
+        self.fix()
+        self.decide(disposition="open")
+        self.decide(disposition="fix_failed")
+        self.decide(disposition="fix_failed")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 1})
+        self.send("advance")
+        self.fix()
+        self.decide(disposition="open")
+        self.assertEqual(self.cli(["status", self.ledger])["failed_attempts"], {"F001": 2})
+
+    @pytest.mark.state_logic
     def test_outer_limit_cannot_claim_final_confirmation(self):
         """A focused review alone cannot certify the entire scope after the last loop."""
         self.init("--max-loops", "1")
