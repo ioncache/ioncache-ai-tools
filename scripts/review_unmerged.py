@@ -11,7 +11,6 @@ import review_assembly
 import review_setup
 
 SEVERITY = {"High": 0, "Medium": 1, "Low": 2}
-OPEN = ("valid", "uncertain")
 
 
 def lines(value):
