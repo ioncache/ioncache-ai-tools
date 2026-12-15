@@ -157,7 +157,10 @@ Commands come from the consuming project, not this example. Record semantic
 acceptance evidence when a command alone cannot establish the outcome. A check
 that ran nothing relevant to the change, such as a test filter matching zero
 tests or a lint run over an empty file set, is recorded `unavailable`, not
-`passed`; `passed` evidence states how much relevant work ran. Required
+`passed`; `passed` evidence states how much relevant work ran. Author each
+command so that running nothing fails the command itself, for example without
+`--passWithNoTests` or a trailing `|| true`, because the controller accepts
+only exit zero. Required
 checks cannot be replaced by `not_applicable` in the final review handback.
 Preserve each declared check name in the review ledger. A final development
 report may instead supply `data.acceptance_checks` with the full reviewed

@@ -333,7 +333,8 @@ filter that matched zero tests, or a lint run over an empty file set:
 ```
 
 Rerun with a corrected filter or file set so relevant work runs, then record the
-new result. Manifest `expected` checks in the autonomous-development
+new result. Prefer commands where running nothing fails the command itself,
+without `--passWithNoTests` or a trailing `|| true`. Manifest `expected` checks in the autonomous-development
 [CONTRACT](../autonomous-development/CONTRACT.md) follow the same rule when
 their results are recorded.
 
