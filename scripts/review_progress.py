@@ -151,11 +151,13 @@ def progress(plan, handoff, state):
         key for key, attempt in selected.items()
         if attempt["normalized_result"] is not None and attempt["normalized_result"]["outcome"] != "complete"
         and attempt["isolation_assessment"] is None})
-    resolutions = []
+    resolutions, shortfalls = [], {}
     if plan.get("coverage_contract", 0) == 1:
         from review_coverage import resolved
 
-        resolutions = resolved(selected, checked_reports, errors)
+        resolutions = resolved(selected, checked_reports, errors, shortfalls)
+        diagnostics.extend(f"{parent}: {message}" for parent, messages in shortfalls.items()
+                           for message in messages)
         recovered = {row["attempt"] for row in resolutions}
         incomplete = [key for key in incomplete if key not in recovered]
         incomplete = sorted(set(incomplete) | {
@@ -189,7 +191,8 @@ def progress(plan, handoff, state):
     return {"ready": ready, "merge_ready": merge_ready,
             "coverage_complete": coverage_complete and set(complete) == active,
             "incomplete_attempts": incomplete, "consolidated": consolidated and not errors,
-            **({"coverage_resolutions": resolutions} if plan.get("coverage_contract", 0) == 1 else {}),
+            **({"coverage_resolutions": resolutions, "coverage_shortfalls": shortfalls}
+               if plan.get("coverage_contract", 0) == 1 else {}),
             "complete": merged and coverage_complete and not errors,
             "errors": errors, "limitations": diagnostics,
             "evidence_limit": "Record checks cannot prove semantic assessment or native overlap."}

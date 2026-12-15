@@ -16,6 +16,7 @@ import review_process
 import review_run
 import review_setup
 import review_timing
+import review_unmerged
 
 
 def enabled(runtime):
@@ -148,7 +149,9 @@ def build_document(runtime):
     timing = review_timing.project(review_run.timing_document(state), finalization_verified=True)
     timing["enabled"] = bool(runtime.config["timing_enabled"] and
                              options["configuration"].get("timing_enabled", True))
+    merged = isinstance(handback.get("merge"), dict) and "assembly" in handback["merge"]
     return records.seal({
+        **({} if merged else {"unmerged": review_unmerged.project(handback)}),
         "schema": 1, "run": state["run"], "outcome": evidence["outcome"],
         "request": runtime.plan["request"], "selection": runtime.manifest["selection"],
         "execution": execution_selection(runtime),
@@ -190,7 +193,8 @@ def render(value):
             outcome=value["outcome"]))
     else:
         records.require(value["outcome"] != "complete", "Complete review lacks an assembled handback")
-        lines.append("No consolidated findings are available. Retained work is incomplete, not a clean review.")
+        lines.append(review_unmerged.render(value["unmerged"]) if "unmerged" in value else
+                     "No consolidated findings are available. Retained work is incomplete, not a clean review.")
     lines += ["", "## Execution and limitations", "",
               "Selection: " + selection_disclosure(value["selection"], value.get("execution")),
               f"Checks: {options.get('effective_checks', options.get('checks', 'unavailable'))}"]

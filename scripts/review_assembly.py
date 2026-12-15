@@ -65,7 +65,8 @@ def prepare(plan, handoff, reports, *, posting=None, supplemental=None):
             "complete": status["coverage_complete"],
             "incomplete_attempts": status["incomplete_attempts"],
             "gaps": [{"attempt": item["attempt"], "evidence": copy.deepcopy([
-                *item["evidence"], *originals[item["attempt"]].get("limitations", [])])}
+                *item["evidence"], *originals[item["attempt"]].get("limitations", []),
+                *status.get("coverage_shortfalls", {}).get(item["attempt"], [])])}
                      for item in sorted(reports, key=lambda item: item["attempt"])
                      if item["attempt"] in status["incomplete_attempts"]],
             **({"resolutions": status["coverage_resolutions"]} if "coverage_resolutions" in status else {}),

@@ -185,7 +185,7 @@ def check_attempt(attempt, indexed):
                     "Only one bounded recovery is allowed per original attempt")
 
 
-def resolved(indexed, reports, errors):
+def resolved(indexed, reports, errors, shortfalls):
     import review_progress
 
     assessed = {row["attempt"]: row for row in reports}
@@ -224,7 +224,10 @@ def resolved(indexed, reports, errors):
                 combined = completed_original(original, attempt)
                 records.checked_reads(original["packet"], combined, complete=True)
             except (KeyError, TypeError, ValueError) as error:
-                errors.append(f"{key}: original coverage still incomplete after continuation: {error}")
+                # Insufficient completion evidence is a coverage gap, not a record defect: leave the original
+                # incomplete so its settled findings still merge with the gap visible.
+                shortfalls.setdefault(recovery["attempt"], []).append(
+                    f"Continuation {key} did not complete original coverage: {error}")
                 continue
         resolutions.append({"attempt": recovery["attempt"], "recovery": key,
                             **({"kind": "category-replacement"} if replacement else {}),

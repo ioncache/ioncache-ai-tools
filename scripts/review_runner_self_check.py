@@ -1020,6 +1020,7 @@ def test_partial_category_keeps_settled_findings_without_claiming_complete_cover
             review_assembly.post_input(handback, {})
     else:
         assert "No consolidated findings" in output
+        assert "shown unmerged" in output and "Invalid values pass through." in output
     original = review_setup.read(review.jobs["security-initial"]["result_file"])
     assert original["outcome"] == "partial"
     assert original["limitations"] == ["Native helper denied; source inspection retained"]
