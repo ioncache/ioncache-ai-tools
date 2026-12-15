@@ -173,6 +173,24 @@ writing-skill opt-outs do not disable their review categories. A helper failure
 reports unavailable guidance: repair its input and retry without resetting
 allowances, or disclose the gap while continuing other authorized work.
 
+For a correctness `Act` finding whose `done_when` names a cheap local check,
+the writer runs or writes that check and confirms it fails for the stated
+reason. It does this for every such finding in the batch before the first edit,
+so one finding's edit cannot change another's check, which would leave a defect
+that a sibling edit fixed recorded as `failed`. A finding fixed by a sibling's
+edit is recorded `applied`, with evidence naming that edit. The writer records
+the failing-before and passing-after output in each finding's `results`
+evidence. A check written only after the fix may never have been seen failing.
+If the check passes, or fails for a different reason, the claim is not
+reproduced: the writer makes no edit for that finding and removes or restores
+any check it wrote for it, or runs the probe outside the worktree, so the probe
+does not enter the `fix_done` snapshot and focused diff. It records `failed`
+with the observed output, and the finding returns to fresh validation at once
+instead of waiting for a second failed attempt. Validation uses that output to
+confirm, correct or reject the finding. Documentation and standards
+findings, and fixes where a check is impractical, are exempt; the writer notes
+why in the evidence and relies on the finding's own evidence.
+
 Run the smallest relevant checks, then record `fix_done` with a per-finding
 applied/failed result and check evidence. This saves the after snapshot needed by
 `diff`. Prepare the complete focused plan from the actual saved correction delta.
@@ -302,7 +320,8 @@ a `fixed` finding is reopened by focused review. Return that finding to fresh
 validation instead of starting another fix on the same assumption; stop as
 `stalled` only if re-validation does not resolve it. Re-validation uses
 validator calls within the existing limits, and the inner cycle limit still ends
-the run.
+the run. A claim the writer could not reproduce before editing returns to
+validation after one `failed` attempt, as described under correction cycles.
 Use `blocked` for recoverable worker/capability failures and `interrupted`
 for interruptions. Use terminal `failed` for unrecoverable errors or
 `stalled` when further progress is abandoned. Do not copy a worker's `failed`
