@@ -295,7 +295,11 @@ Resolve every `fix_applied` before `advance`. Settle completed focused outcomes
 before coverage-change reconciliation; do not invent focused completion to
 retire an invalid open plan.
 Call `advance` before starting a further fix cycle. A failed attempt remains
-actionable unless separately disposed of with justification.
+actionable unless separately disposed of with justification. `status` reports
+`failed_attempts`, a per-finding count of fix attempts that did not resolve the
+finding: each `failed` fix result, and each `fix_failed` decision on an applied
+fix. The next fixer receives the earlier attempts, and two failures on one
+finding return it to validation, as WORKFLOW.md describes.
 
 ## Evidence shapes
 
@@ -468,7 +472,7 @@ hand-edited. Snapshots reference content-addressed files in the run's
 metadata. No command restores them over the working tree.
 
 `status` returns current findings with observations and decision history,
-loops and cycles, outcome, history, and drift information. Use it for
+loops and cycles, per-finding `failed_attempts`, outcome, history, and drift information. Use it for
 intermediate/final reporting. Usage is explicitly `not_collected`.
 Its `known_issues` projection supports **Known issues not fixed here** under
 [../review-code/KNOWN_ISSUES.md](../review-code/KNOWN_ISSUES.md).

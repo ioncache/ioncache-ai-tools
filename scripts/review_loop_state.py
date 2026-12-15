@@ -75,6 +75,27 @@ def unresolved(state):
     return [key for key, value in state["findings"].items() if actionable(value)]
 
 
+def failed_attempts(state):
+    """Count each finding's unresolved fix attempts so repetition is detected in code.
+
+    An attempt fails when the fixer reports it failed or when focused review later
+    judges an applied correction `fix_failed`. A fixer-reported failure that a
+    decision then restates is one attempt, not two.
+    """
+    counts = {}
+    for loop in state["loops"]:
+        for cycle in loop["cycles"]:
+            for key, outcome in cycle.get("result", {}).get("results", {}).items():
+                if outcome["result"] == "failed":
+                    counts[key] = counts.get(key, 0) + 1
+    for key, item in state["findings"].items():
+        for decision_event in item["decisions"]:
+            if (decision_event["disposition"] == "fix_failed"
+                    and decision_event["previous"]["disposition"] == "fix_applied"):
+                counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def evidence(event):
     strings(event["evidence"])
 

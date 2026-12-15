@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from review_loop_state import (
-    EvidenceUnavailable, LedgerError, apply_event, check_reconcile_request, fields, replay, require, text,
+    EvidenceUnavailable, LedgerError, apply_event, check_reconcile_request, failed_attempts, fields, replay,
+    require, text,
 )
 
 HANDOFF_PENDING = "HANDOFF-PENDING.json"
@@ -749,6 +750,7 @@ def status(args, root):
     return {"ledger": str(path), "objective": ledger["objective"],
             "scope": ledger["scope"], "base": ledger["base"], **state,
             "known_issues": review_reporting.project(review_reporting.records(state))["known_issues"],
+            "failed_attempts": failed_attempts(state),
             "drift": current != before if current is not None else None,
             "changed_files": changed(before, current) if current is not None else None,
             "usage": "not_collected", "history": ledger["events"]}

@@ -479,7 +479,10 @@ unfixed, but must retain its uncertainty and recorded risk.
 Mark a finding `fix_applied` when the correction is written. Mark it
 `fixed` only after relevant verification and review-fixes support that
 judgment. A failed attempt records `fix_failed` and remains actionable
-unless the agent makes a separate, justified disposition decision.
+unless the agent makes a separate, justified disposition decision. The ledger
+counts failed attempts per finding; after two, or after focused review reopens a
+`fixed` finding, the finding returns to validation rather than receiving another
+fix on the same assumption.
 
 ### Identity, suppression, and decision history
 
