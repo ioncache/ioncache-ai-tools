@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.18.2 (2026-12-15)
+
+### New
+
+* **review:** add a --model flag that sets the model for every role ([#223](https://github.com/ioncache/ioncache-ai-tools/issues/223)) ([092fc8b](https://github.com/ioncache/ioncache-ai-tools/commit/092fc8b815d9d5d54eb969dcba8a88d55dbd31c3))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* **review:** detect repeated failed fix attempts and re-validate ([#221](https://github.com/ioncache/ioncache-ai-tools/issues/221)) ([f6a6eb2](https://github.com/ioncache/ioncache-ai-tools/commit/f6a6eb2ff1bd3f11695d68c4cbf88a6b0d072d5f))
+
 ## 1.18.1 (2026-12-15)
 
 ### New
