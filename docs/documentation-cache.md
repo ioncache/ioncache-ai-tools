@@ -111,8 +111,10 @@ distilled fact. A later hit for the same URL can show that question in another
 project or host. Disable `docs-cache` before submitting sensitive questions.
 
 Facts expire after seven days, with up to three facts per URL/chunk and a
-20 MB entry budget. Each summary is limited to 150 whitespace-separated
-words. Overlong output is rejected rather than truncated into partial facts.
+20 MB entry budget. The summarizer is asked to aim for about 150
+whitespace-separated words, and output up to a hard cap of 300 words is
+accepted. Output over the cap is rejected rather than truncated into partial
+facts.
 New URL metadata omits userinfo, query strings, and fragments; cache keys hash
 the full normalized URL. Existing files are not scrubbed.
 

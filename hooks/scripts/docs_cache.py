@@ -28,7 +28,9 @@ from plugin_config import enabled
 
 TTL_SECONDS = 7 * 86400
 MAX_FACTS_PER_KEY = 3
-MAX_FACT_WORDS = 150
+# The prompt asks for the target; output up to the hard cap is still accepted.
+TARGET_FACT_WORDS = 150
+MAX_FACT_WORDS = 300
 MAX_CACHE_BYTES = 20 * 1024 * 1024
 MAX_LOG_BYTES = 1024 * 1024
 # Leave headroom below Linux's per-argument limit, including prompt metadata.
@@ -50,8 +52,8 @@ DISTILL_SYSTEM_PROMPT = (
     "You extract reference facts from documentation for a coding agent's "
     "cache. Use only what the page text states; never add anything from "
     "your own knowledge, even if you think the page is incomplete or "
-    "wrong. Output plain text: aim for 100 words and never exceed "
-    f"{MAX_FACT_WORDS} words. Include the specific commands, "
+    "wrong. Output plain text: aim for about "
+    f"{TARGET_FACT_WORDS} words. Include the specific commands, "
     "flags, options, syntax, config keys, defaults, and version notes on "
     "the page, most important first. If a question is given, answer it "
     "first from the page. If the text holds no such facts, output exactly "
