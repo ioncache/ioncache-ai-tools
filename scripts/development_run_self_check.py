@@ -7596,6 +7596,26 @@ class DevelopmentRunTests(unittest.TestCase):
         self.progress(2, "reviewer", "reported", "--category", "correctness")
         self.assertIsNone(monitoring.snapshot(development.load(self.store))["progress_error"])
 
+    def test_watch_stall_compares_outstanding_jobs_with_completed_jobs_of_the_same_role(self):
+        self.start_review_fixture()
+        self.progress(1, "reviewer", "started", "--category", "correctness")
+        self.progress(1, "reviewer", "reported", "--category", "correctness")
+        self.progress(2, "reviewer", "started", "--category", "security")
+        self.progress(3, "fixer", "started")
+        before = {str(path): path.read_bytes() for path in self.store.rglob("*") if path.is_file()}
+        with patch.object(monitoring.time, "sleep"), patch.object(monitoring, "emit") as emit:
+            args = SimpleNamespace(quiet=False, interval=1, stale_after=1e-9)
+            self.assertEqual(monitoring.watch(self.store, development.load, args), 3)
+        stalled = emit.call_args.args[0]
+        self.assertEqual(stalled["event"], "stalled")
+        reviewer, fixer = stalled["outstanding_jobs"]
+        self.assertEqual((reviewer["dispatch"], reviewer["role"], reviewer["category"]), (2, "reviewer", "security"))
+        self.assertIsNotNone(reviewer["longest_completed_seconds"])
+        self.assertIsInstance(reviewer["slow_for_role"], bool)
+        self.assertEqual((fixer["role"], fixer["longest_completed_seconds"], fixer["slow_for_role"]),
+                         ("fixer", None, None))
+        self.assertEqual({str(path): path.read_bytes() for path in self.store.rglob("*") if path.is_file()}, before)
+
     def test_progress_opt_out_does_not_disable_execution_or_monitoring(self):
         self.start_review_fixture()
         config = self.root / ".claude/ioncache-ai-tools.local.json"

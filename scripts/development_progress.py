@@ -111,6 +111,42 @@ def condition(state):
     return state["outcome"]
 
 
+def longest_completed(state):
+    """Longest reported duration per role across every review assignment in the run.
+
+    Advisory input only: an unreadable assignment contributes nothing, so the comparison
+    degrades to the plain inactivity threshold instead of failing the monitor.
+    """
+    longest = {}
+    for assignment in state["history"]:
+        items, error = records(state, assignment)
+        if error:
+            continue
+        for item in items:
+            if item["event"] != "reported" or "started_at" not in item or "updated_at" not in item:
+                continue
+            span = item["updated_at"] - item["started_at"]
+            if span >= 0:
+                longest[item["role"]] = max(longest.get(item["role"], 0), span)
+    return longest
+
+
+def outstanding_jobs(state, observed, now):
+    """Each unreported job's elapsed time beside the longest completed job of its role."""
+    pending = [item for item in observed["review_progress"]
+               if item["event"] != "reported" and "started_at" in item]
+    longest = longest_completed(state) if pending else {}
+    jobs = []
+    for item in pending:
+        elapsed = max(0, now - item["started_at"])
+        baseline = longest.get(item["role"])
+        jobs.append({"dispatch": item["dispatch"], "role": item["role"], "category": item["category"],
+                     "elapsed_seconds": round(elapsed),
+                     "longest_completed_seconds": None if baseline is None else round(baseline),
+                     "slow_for_role": None if baseline is None else elapsed > baseline})
+    return jobs
+
+
 def snapshot(state):
     active = state["active"]
     latest = active or (state["history"][-1] if state["history"] else None)
@@ -207,6 +243,7 @@ def watch(folder, load, args):
             elapsed = max(elapsed, time.time() - last_update)
         if elapsed >= args.stale_after:
             emit({"event": "stalled", **output,
+                  "outstanding_jobs": outstanding_jobs(state, value, time.time()),
                   "notice": "No durable advancement observed; this does not prove the worker stopped"})
             return 3
         time.sleep(args.interval)

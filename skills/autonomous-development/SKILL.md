@@ -341,8 +341,15 @@ Inspect blocked, interrupted, waiting, exhausted, complete, unavailable or stale
 observations promptly. The default inactivity threshold is 300 seconds and can
 be changed with `--stale-after`. A monitor exit is not a failed task assertion;
 a native return is not verified completion.
-Inactivity is an observation, not proof of a dead worker. Inspect native status
-and outstanding effects before deciding whether recovery is needed. If the
+Inactivity is an observation, not proof of a dead worker. A `stalled` event
+lists each outstanding progress-reported job's `elapsed_seconds` beside
+`longest_completed_seconds`, the longest completed job of the same role in this
+run, and `slow_for_role` says whether the job has exceeded it. When no job of
+that role has completed, or progress reporting is disabled, the last two are
+`null` and only the threshold applies. The comparison is advisory and changes
+neither when the notice fires nor what you may do about it.
+Inspect native status and outstanding effects before deciding whether recovery
+is needed. If the
 worker is still legitimately active, restart the same monitor
 with a suitable threshold; never automatically cancel, retire, or relaunch it.
 Do not spin on repeated unchanged inactivity notices.
