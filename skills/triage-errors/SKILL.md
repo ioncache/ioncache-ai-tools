@@ -1,7 +1,12 @@
 ---
 name: triage-errors
-description: Groups and fixes errors by root cause after a large change. Use when many test failures or lint errors need systematic triage.
+description: Use when many test failures or lint errors need systematic triage. Groups and fixes errors by root cause after a large change.
+metadata:
+  author: Mark Jubenville
+  tags: [errors, triage, debugging]
 ---
+
+# Triage errors
 
 You are fixing a batch of errors systematically. Do not fix them one at a time
 in the order they appear, group them by root cause first.

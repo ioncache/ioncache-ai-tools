@@ -1,6 +1,9 @@
 ---
 name: ioncache-ai-tools-settings
-description: "Configure ioncache-ai-tools: open settings, --list, --help, or --hook:answer-questions=enabled|disabled. Use to inspect or toggle plugin features; --global changes global defaults."
+description: "Use to inspect or toggle plugin features; --global changes global defaults. Configure ioncache-ai-tools: open settings, --list, --help, or --hook:answer-questions=enabled|disabled."
+metadata:
+  author: Mark Jubenville
+  tags: [settings, configuration]
 argument-hint: "[--list] [--help] [--global] [--project PATH] [--<setting>=enabled|disabled ...]"
 ---
 

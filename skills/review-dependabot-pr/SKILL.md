@@ -1,6 +1,9 @@
 ---
 name: review-dependabot-pr
-description: Determines whether dependency-bump pull requests break the project by comparing old and new package code against actual usage, including indirect dependencies and environment drift. Use when asked to review a Dependabot, Renovate, or similar automated dependency update, including grouped bumps, or resume that review; reports without changing the PR.
+description: Use when asked to review a Dependabot, Renovate, or similar automated dependency update, including grouped bumps, or resume that review; reports without changing the PR. Determines whether dependency-bump pull requests break the project by comparing old and new package code against actual usage, including indirect dependencies and environment drift.
+metadata:
+  author: Mark Jubenville
+  tags: [dependencies, pull-requests, read-only]
 ---
 
 # Read-only dependency review

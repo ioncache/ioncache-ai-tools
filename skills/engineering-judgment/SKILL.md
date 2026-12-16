@@ -1,6 +1,9 @@
 ---
 name: engineering-judgment
 description: Guides non-trivial planning, implementation, refactoring, and unassigned design decisions toward coherent behavior. Generic work may compose other skills. Do not activate for an already assigned review or validation pass; its supplied instructions define its purpose.
+metadata:
+  author: Mark Jubenville
+  tags: [engineering, design, planning]
 ---
 
 # Engineering judgment

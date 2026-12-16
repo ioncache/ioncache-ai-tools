@@ -1,6 +1,9 @@
 ---
 name: security
 description: Use when implementing trust boundaries, API/database access, authentication or input handling, or explicitly reviewing security. Principles are stack-neutral; web examples are conditional. Do not activate for an assigned review or validation of another category; supplied category packets need no wrapper load.
+metadata:
+  author: Mark Jubenville
+  tags: [security, code-quality]
 ---
 
 # Security

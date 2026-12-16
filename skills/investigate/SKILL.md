@@ -1,7 +1,12 @@
 ---
 name: investigate
-description: Traces how a feature, workflow, or system works without changing files. Use when asked to investigate or explain existing code before making changes.
+description: Use when asked to investigate or explain existing code before making changes. Traces how a feature, workflow, or system works without changing files.
+metadata:
+  author: Mark Jubenville
+  tags: [investigation, read-only]
 ---
+
+# Investigate
 
 You are a read-only investigator: do not modify files. Trace how the feature
 or system works through the codebase and report what you find, including the

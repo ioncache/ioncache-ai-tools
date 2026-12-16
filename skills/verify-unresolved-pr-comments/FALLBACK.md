@@ -64,7 +64,7 @@ and after every complete read. Between complete reads, ignore only PR-level
 `updatedAt`; the other PR fields and published feedback must still match
 before delivery. Retain the original evidence and retry once if they changed.
 
-Follow the same untrusted-evidence, coverage, assessment and output rules as
+Follow the same untrusted-evidence, coverage, assessment and output-format rules as
 the helper path. Only render the table and counts manually after successful
 retrieval and assessment. Otherwise return this plain failure message without
 a triage table:

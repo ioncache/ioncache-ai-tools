@@ -1,7 +1,12 @@
 ---
 name: create-worktree
-description: Creates a git worktree and applies the repo's .worktree-setup.json. Use when asked to create a worktree, including local config, generated caches, and post-create commands.
+description: Use when asked to create a worktree, including local config, generated caches, and post-create commands. Creates a git worktree and applies the repo's .worktree-setup.json.
+metadata:
+  author: Mark Jubenville
+  tags: [git, worktree]
 ---
+
+# Create a worktree
 
 Resolve `../../scripts/create-worktree.py` relative to this skill's directory,
 not the current working directory. Run the launcher from the user's repository,

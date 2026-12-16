@@ -1,6 +1,9 @@
 ---
 name: write-pr-descriptions
-description: Writes and edits pull request titles and descriptions for human reviewers. Use when asked to draft, update, shorten, or check a PR title, body, description, or summary.
+description: Use when asked to draft, update, shorten, or check a PR title, body, description, or summary. Writes and edits pull request titles and descriptions for human reviewers.
+metadata:
+  author: Mark Jubenville
+  tags: [pull-requests, documentation]
 ---
 
 # Write PR Titles and Descriptions

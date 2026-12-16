@@ -26,5 +26,5 @@ If the user gave an explicit file destination, pass that exact path with
 `--destination`; the helper will not overwrite a file. Otherwise deliver
 the single Markdown fence from stdout in chat, without creating a handoff
 file. If the host cannot forward the bytes directly, relay them unchanged.
-Do not send the draft or unselected provenance. Do not clear context or stop,
+Do not send the draft or unselected provenance. Do not clear the session or stop,
 restart, duplicate, or transfer workers.

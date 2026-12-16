@@ -1,6 +1,6 @@
 ---
 name: review-code
-description: Use when asked to review files, branches, pull requests or repositories. Read-only; category workers report findings without fixes. Not for assigned category, adjudication or validation passes.
+description: Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Reports findings without applying fixes.
 metadata:
   author: Mark Jubenville
   tags: [code-review, read-only, pull-requests]

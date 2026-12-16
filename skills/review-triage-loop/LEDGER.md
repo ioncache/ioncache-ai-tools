@@ -144,7 +144,7 @@ more work or claim that unsaved results are resumable.
 6. Apply any explicit `--max-rounds N` as a new total cap and record old/new
    values and the invocation. Reject a cap below rounds already started.
    Without a larger cap, an exhausted run can finish saved validation/reporting
-   but cannot launch another reviewer. Never reset history to gain capacity.
+   but cannot launch another reviewer. Never discard the recorded rounds to gain capacity.
 7. Continue under the saved scope and remaining allowance. If two valid
    consecutive quiet rounds already exist, return the saved, rechecked report
    without launching another reviewer. A larger cap alone does not require

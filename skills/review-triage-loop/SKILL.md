@@ -1,6 +1,9 @@
 ---
 name: review-triage-loop
-description: Repeatedly reviews code or design documents without changing them, validates and prioritizes findings, and reports only worthwhile actions and consequential uncertainties. Use when asked for a read-only multi-round review, discovery and triage loop, or resumption of that review; not for a single review or an autonomous review-and-fix loop.
+description: Use when asked for a read-only multi-round review, discovery and triage loop, or resumption of that review; not for a single review or an autonomous review-and-fix loop. Repeatedly reviews code or design documents without changing them, validates and prioritizes findings, and reports only worthwhile actions and consequential uncertainties.
+metadata:
+  author: Mark Jubenville
+  tags: [code-review, triage, read-only]
 ---
 
 # Review and triage without fixing
