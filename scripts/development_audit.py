@@ -75,7 +75,7 @@ def review_identity(path):
     return name if re.fullmatch(r"[a-f0-9]{32}", name) else identity(str(path))
 
 
-def review_record(path, root=None):
+def review_record(path, root=None, recorded=None):
     result = {"id": review_identity(path), "history_digest": None, "available": False}
     try:
         path = review.ledger_path(root, str(path), allow_unavailable=True, historical=True)
@@ -118,6 +118,11 @@ def review_record(path, root=None):
                   loops=len(state["loops"]),
                   fix_cycles=sum(len(loop["cycles"]) for loop in state["loops"]),
                   findings=[], events=[])
+    if recorded is not None:
+        recorded[result["id"]] = {}
+        for event in ledger["events"]:
+            for item in event.get("checks", []):
+                recorded[result["id"]].setdefault(item["name"], []).append(item["result"])
     result["passes"], event_pass = projection.review_passes(ledger, state)
     result["findings"] = projection.review_findings(state, event_pass)
     for event in ledger["events"]:
@@ -141,8 +146,61 @@ def review_record(path, root=None):
     return result
 
 
-def public_narrative(value, reviews):
+STATUS_WORDS = {"passed", "failed", "unavailable"}
+
+
+def claimed_status(text):
+    words = re.findall(r"[a-z]+", text.casefold())
+    return words[0] if words and words[0] in STATUS_WORDS else None
+
+
+def manifest_checks(state, pr):
+    """Names and results of acceptance-check receipts recorded for this PR, oldest first."""
+    progress = state["prs"][pr]
+    review_report = progress.get("review") if isinstance(progress.get("review"), dict) else {}
+    groups = [review_report.get("verification"), progress.get("delivery_verification", {}).get("checks")]
+    recorded = {}
+    for scopes in groups:
+        for scope in (scopes.values() if isinstance(scopes, dict) else []):
+            for item in scope.get("checks", []) if isinstance(scope, dict) else []:
+                recorded.setdefault(item["name"], []).append(item["result"])
+    supplemental = review_report.get("acceptance_checks")
+    for item in supplemental["checks"] if isinstance(supplemental, dict) else []:
+        recorded.setdefault(item["name"], []).append(item["result"])
+    return recorded
+
+
+def merge_recorded(*sources):
+    merged = {}
+    for source in sources:
+        for name, results in source.items():
+            merged.setdefault(name, []).extend(results)
+    return merged
+
+
+def verification_backing(value, recorded):
+    """Reject a narrative claim that contradicts the latest recorded result of an exactly named check.
+
+    Returns one flag per verification entry: True when the entry names a recorded check.
+    """
+    verification = value["verification"]
+    if isinstance(verification, str):
+        return []
+    backing = []
+    for item in verification:
+        results = recorded.get(item["check"])
+        backing.append(bool(results))
+        claim = claimed_status(item["result"])
+        if results and claim is not None:
+            plan.require(claim == results[-1],
+                         f"Verification {item['check']!r} claims {item['result']!r}, but the recorded result "
+                         f"is {results[-1]!r}. Correct the narrative to match the record and export again")
+    return backing
+
+
+def public_narrative(value, reviews, recorded=None):
     projection.narrative_options(value)
+    verification_backing(value, recorded or {})
     plan.strings(value["limitations"], empty=True)
     known = {(item["id"], finding["id"]): finding for item in reviews if item["available"]
              for finding in item["findings"]}
@@ -232,7 +290,8 @@ def code_snapshot(state, assignment):
 def build(state, assignment, public, *, model_snapshot=None, publication_snapshot=None):
     root = Path(assignment["root"])
     snapshot = code_snapshot(state, assignment)
-    records = [review_record(path, root) for path in review_locations(state, assignment)]
+    ledger_checks = {}
+    records = [review_record(path, root, ledger_checks) for path in review_locations(state, assignment)]
     for record in records:
         record["assignment_ids"] = []
         for item in state["history"]:
@@ -259,7 +318,9 @@ def build(state, assignment, public, *, model_snapshot=None, publication_snapsho
         for number, record in enumerate(records, 1):
             for finding in record.get("findings", []):
                 finding["pass"] = f"Review {number}: {finding['pass']}"
-    public = public_narrative(public, records)
+    recorded = merge_recorded(*(ledger_checks.get(item["id"], {}) for item in records),
+                              manifest_checks(state, assignment["pr"]))
+    public = public_narrative(public, records, recorded)
     projection.add_public_findings(records, public)
     publication = publication_snapshot or default_publication(state, assignment)
     from development_finish import audit_summary
@@ -279,6 +340,7 @@ def build(state, assignment, public, *, model_snapshot=None, publication_snapsho
                if continuation else {}),
             "limits": state["manifest"]["limits"], "consumed_assignments": consumed(state),
             "history": history, "reviews": records, "public": public,
+            "verification_backing": verification_backing(public, recorded),
             "publication": publication, "requested_models": projection.requested_models(state, assignment["pr"]),
             "models": model_records, "models_unavailable": models_unavailable,
             "metrics": {"tokens": None, "cost": None, "worker_durations": None},

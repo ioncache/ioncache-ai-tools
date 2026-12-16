@@ -1137,6 +1137,28 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(before, self.review_cli(root, ["fingerprint"]))
 
     @pytest.mark.stable_storage
+    def test_audit_export_rejects_a_verification_claim_that_contradicts_the_ledger_and_recovers(self):
+        self.start_audit_fixture()
+        state, active, exported = self.audit_export()
+        directory = Path(exported["directory"])
+        public = json.loads((directory / "audit.json").read_bytes())["public"]
+        public["verification"].append({"check": "fixture", "result": "Failed", "runner": "implementer"})
+        public_path = self.store / "reports" / active["id"] / "public.json"
+        public_path.write_bytes(manifest.encode(public))
+        error = self.audit_cli("export", "--public", str(public_path), ok=False)
+        for part in ("'fixture'", "Failed", "'passed'", "export again"):
+            self.assertIn(part, error)
+        public["verification"][-1]["result"] = "Passed (offline)"
+        public_path.write_bytes(manifest.encode(public))
+        exported = self.audit_cli("export", "--public", str(public_path))
+        directory = Path(exported["directory"])
+        bundle = json.loads((directory / "audit.json").read_bytes())
+        self.assertEqual(bundle["verification_backing"], [False, True])
+        report = (directory / "AUDIT.md").read_text()
+        self.assertIn("| Fixture checks | Passed; no native model was launched (implementer), not ledger-backed |", report)
+        self.assertIn("| fixture | Passed (offline) (implementer) |", report)
+
+    @pytest.mark.stable_storage
     def test_audit_title_change_requires_reexport_and_replaces_the_current_page(self):
         self.start_audit_fixture()
         state, active, exported = self.audit_export()

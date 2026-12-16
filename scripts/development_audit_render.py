@@ -231,7 +231,11 @@ def verification_rows(bundle):
             rows.append([text(prefix + phase["name"] + " recorded checks"), f"{result} ({runner})"])
     if isinstance(value, str):
         return rows + [["Supplied verification account", text(value) + " (runner not recorded)"]]
-    return rows + [[text(item["check"]), text(item["result"]) + f" ({text(item['runner'])})"] for item in value]
+    backing = bundle.get("verification_backing", [])
+    return rows + [[text(item["check"]),
+                    text(item["result"]) + f" ({text(item['runner'])})" +
+                    ("" if number < len(backing) and backing[number] else ", not ledger-backed")]
+                   for number, item in enumerate(value)]
 
 
 def identifiers(bundle, items):

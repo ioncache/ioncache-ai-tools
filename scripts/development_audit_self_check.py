@@ -127,6 +127,7 @@ def reviewed_fixture(*, extra_review_fixes=False, category_format="token", retry
     return {
         "schema": 2, "run": "c" * 32, "assignment": "A0010", "stage": "audit-final",
         "code_commit": "d" * 40, "reviews": [record], "public": public,
+        "verification_backing": [True, False],
         "models": [{"role": "reviewer", "selected_model": "requested-review",
                     "selected_effort": "high", "actual_model": "actual-private-model"}],
         "requested_models": {
@@ -391,6 +392,50 @@ class AuditFormatTests(unittest.TestCase):
         self.assertEqual(records[0]["findings"][3]["reason"], "Public explanation.")
         self.assertEqual(records[0]["findings"][3]["locations"], [])
         self.assertNotIn("PRIVATE-", report)
+
+    def test_narrative_verification_must_agree_with_the_recorded_result(self):
+        recorded = {"Targeted tests": ["passed", "failed"], "Manifest check": ["passed"]}
+        records = self.bundle["reviews"]
+        public = copy.deepcopy(self.bundle["public"])
+        with self.assertRaises(plan.ManifestError) as caught:
+            audit.public_narrative(public, records, recorded)
+        message = str(caught.exception)
+        for part in ("Targeted tests", "Passed", "failed", "export again"):
+            self.assertIn(part, message)
+        public["verification"][0]["result"] = "Failed (3 runs)"
+        public["verification"][1]["check"] = "Manifest check"
+        audit.public_narrative(public, records, recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [True, True])
+        bundle = {**self.bundle, "public": public, "verification_backing": [True, True]}
+        report = audit.render(bundle).decode()
+        self.assertIn("| Targeted tests | Failed (3 runs) (implementer) |", report)
+        self.assertNotIn("not ledger-backed", report)
+
+    def test_unmatched_or_unreadable_verification_is_not_rejected_and_is_labelled(self):
+        recorded = {"Targeted tests": ["failed"]}
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"] = [
+            {"check": "targeted tests", "result": "Passed", "runner": "implementer"},
+            {"check": "Targeted tests extra", "result": "Passed", "runner": "implementer"},
+            {"check": "Targeted tests", "result": "Mostly fine", "runner": "implementer"}]
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [False, False, True])
+        self.assertEqual(audit.verification_backing({"verification": "Legacy checks."}, recorded), [])
+        report = audit.render({**self.bundle, "public": public,
+                               "verification_backing": [False, False, True]}).decode()
+        self.assertIn("| targeted tests | Passed (implementer), not ledger-backed |", report)
+        self.assertIn("| Targeted tests | Mostly fine (implementer) |", report)
+
+    def test_recorded_checks_combine_ledger_and_manifest_receipts_latest_last(self):
+        state = {"prs": {"pr": {
+            "review": {"verification": {"task:T1": {"checks": [{"name": "Suite", "result": "passed"}]}},
+                       "acceptance_checks": {"checks": [{"name": "Lint", "result": "passed"}]}},
+            "delivery_verification": {"checks": {"pr:P1": {"checks": [{"name": "Suite", "result": "failed"}]}}}}}}
+        manifest = audit.manifest_checks(state, "pr")
+        self.assertEqual(manifest, {"Suite": ["passed", "failed"], "Lint": ["passed"]})
+        merged = audit.merge_recorded({"Suite": ["unavailable"]}, manifest)
+        self.assertEqual(merged["Suite"], ["unavailable", "passed", "failed"])
+        self.assertEqual(audit.manifest_checks({"prs": {"pr": {}}}, "pr"), {})
 
     def test_invalid_public_details_fail_before_output(self):
         public = self.bundle["public"]
