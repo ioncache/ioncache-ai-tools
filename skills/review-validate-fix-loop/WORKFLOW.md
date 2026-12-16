@@ -191,6 +191,29 @@ confirm, correct or reject the finding. Documentation and standards
 findings, and fixes where a check is impractical, are exempt; the writer notes
 why in the evidence and relies on the finding's own evidence.
 
+When an earlier attempt is `fix_failed`, or focused review traces a regression
+to it, the next fixer first removes that finding's own edits from the failed
+cycle, so new fixes do not stack on disproven ones. This removal comes before
+the reproduction check above, which then runs against the state without the
+failed attempt, so a passing check cannot leave those edits in place. The fixer
+identifies the edits with `diff` between that cycle's `before` and `after`
+snapshots. The diff covers every finding in the cycle, so it removes only the
+failed finding's edits and keeps those of sibling findings that focused review
+accepted. Give the fixer those siblings' `results` entries and review decisions
+to tell them apart. It also keeps any part that evidence shows is needed, and
+records what it kept and why in the finding's `results` evidence. The removal
+is part of the next saved delta and gets focused review like any other edit.
+Touch only that cycle's delta, so user edits and pre-existing changes survive.
+Undo changes by hand rather than restoring whole files or using `git checkout`
+or `git stash`, which would discard those other edits. Delete a file the cycle
+added, recreate a file it deleted from the `before` snapshot's object, reset a
+changed mode to the `before` mode, and take binary content from the `before`
+object, each only while the file is unchanged since the `after` snapshot. A
+change that a later edit has built on stays, and the evidence names it. The
+helper still never reverts code. If re-validation leaves no fixable finding to
+start another cycle, the edits stay in the worktree: report them with their
+cycle `diff` under failed attempts instead of reverting them.
+
 Run the smallest relevant checks, then record `fix_done` with a per-finding
 applied/failed result and check evidence. This saves the after snapshot needed by
 `diff`. Prepare the complete focused plan from the actual saved correction delta.
