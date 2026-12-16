@@ -3,7 +3,7 @@ name: autonomous-development
 description: User-invoked only. Prepares an idea or existing artifacts for bounded implementation and review-ready PRs. Never automatically load this skill based on a matching task.
 metadata:
   author: Mark Jubenville
-  tags: [autonomous, pull-requests, planning]
+  tags: "autonomous, pull-requests, planning"
 argument-hint: "[idea, issue, design, plan, or saved run + action]"
 disable-model-invocation: true
 user-invocable: true

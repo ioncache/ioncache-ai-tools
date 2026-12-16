@@ -3,7 +3,7 @@ name: post-pr-review-comments
 description: Use when a human is driving a PR review and wants comments written up, added to a review, replied to in existing published threads, or edited, including authorised wording edits to submitted review comments; never submits the review. Turns verified review findings into brief, natural GitHub PR comments with enough context to act.
 metadata:
   author: Mark Jubenville
-  tags: [pull-requests, review-comments]
+  tags: "pull-requests, review-comments"
 ---
 
 # PR Review Comment Process

@@ -3,7 +3,7 @@ name: answer-questions
 description: Reference for this plugin's answer-only question turns and their tool guard. Use when inspecting or changing that policy, not as a required per-question loading step.
 metadata:
   author: Mark Jubenville
-  tags: [answer-only, tool-guard, policy]
+  tags: "answer-only, tool-guard, policy"
 ---
 
 # Question Response Standards

@@ -3,7 +3,7 @@ name: context-handoff
 description: Use when the user wants to transfer work to another session or prepare a portable context handoff. Writes a self-contained document preserving the current task, decisions and user instructions.
 metadata:
   author: Mark Jubenville
-  tags: [handoff, context]
+  tags: "handoff, context"
 ---
 
 # Context handoff

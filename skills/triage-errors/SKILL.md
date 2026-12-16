@@ -3,7 +3,7 @@ name: triage-errors
 description: Use when many test failures or lint errors need systematic triage. Groups and fixes errors by root cause after a large change.
 metadata:
   author: Mark Jubenville
-  tags: [errors, triage, debugging]
+  tags: "errors, triage, debugging"
 ---
 
 # Triage errors

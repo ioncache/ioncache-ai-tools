@@ -3,7 +3,7 @@ name: verify-unresolved-pr-comments
 description: Use when asked to triage review feedback into severity, validity, and required actions; do not edit project files, resolve threads, post replies, or run tests. Analyzes unresolved review comments and PR-level feedback on the requested or active PR without making changes.
 metadata:
   author: Mark Jubenville
-  tags: [pull-requests, review-comments, read-only]
+  tags: "pull-requests, review-comments, read-only"
 ---
 
 # Verify unresolved PR comments

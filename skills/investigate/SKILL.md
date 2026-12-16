@@ -3,7 +3,7 @@ name: investigate
 description: Use when asked to investigate or explain existing code before making changes. Traces how a feature, workflow, or system works without changing files.
 metadata:
   author: Mark Jubenville
-  tags: [investigation, read-only]
+  tags: "investigation, read-only"
 ---
 
 # Investigate

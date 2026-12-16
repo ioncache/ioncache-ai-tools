@@ -3,7 +3,7 @@ name: create-worktree
 description: Use when asked to create a worktree, including local config, generated caches, and post-create commands. Creates a git worktree and applies the repo's .worktree-setup.json.
 metadata:
   author: Mark Jubenville
-  tags: [git, worktree]
+  tags: "git, worktree"
 ---
 
 # Create a worktree

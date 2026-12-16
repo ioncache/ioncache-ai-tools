@@ -3,7 +3,7 @@ name: review-code
 description: Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Reports findings without applying fixes.
 metadata:
   author: Mark Jubenville
-  tags: [code-review, read-only, pull-requests]
+  tags: "code-review, read-only, pull-requests"
 argument-hint: "[target] [--help] [--depth full|core|solo] [--checks targeted|source] [--strategy auto|sweep-first|specialists] [--run-details] [--post-comments] [--post-sensitive none|private|all] [--model-selection auto|configured] [--fallback configured|fail] [--model MODEL] [--lead-model MODEL] [--reviewer-model MODEL] [--validator-model MODEL] [--effort LEVEL] [--lead-effort LEVEL] [--reviewer-effort LEVEL] [--validator-effort LEVEL]"
 ---
 

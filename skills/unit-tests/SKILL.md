@@ -3,7 +3,7 @@ name: unit-tests
 description: Use when writing or explicitly reviewing unit tests in the target project's language and framework. Apply Vitest conventions only to Vitest tests. Do not activate for an assigned review or validation of another category; supplied category packets need no wrapper load.
 metadata:
   author: Mark Jubenville
-  tags: [testing, unit-tests, code-quality]
+  tags: "testing, unit-tests, code-quality"
 ---
 
 # Unit tests
