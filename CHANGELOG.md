@@ -4,6 +4,24 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.18.4 (2026-12-16)
+
+### New
+
+* **audit:** reject narrative verification that contradicts the ledger ([#229](https://github.com/ioncache/ioncache-ai-tools/issues/229)) ([464c867](https://github.com/ioncache/ioncache-ai-tools/commit/464c8673a4d1250a98673cab936114810e311caf))
+* **review:** record failing-before evidence for correctness fixes ([#225](https://github.com/ioncache/ioncache-ai-tools/issues/225)) ([ed999b1](https://github.com/ioncache/ioncache-ai-tools/commit/ed999b16f76c83c9fe96f52c9cdd0beaf61449fb))
+* **review:** remove a failed attempt's own edits before the next fix ([#226](https://github.com/ioncache/ioncache-ai-tools/issues/226)) ([7336cdc](https://github.com/ioncache/ioncache-ai-tools/commit/7336cdc2b33bede89f1f260def404371cbf38d47))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* **review:** put the review-code trigger first and add skill metadata ([#227](https://github.com/ioncache/ioncache-ai-tools/issues/227)) ([3722bbd](https://github.com/ioncache/ioncache-ai-tools/commit/3722bbdfe3c89fcfdf073978307e7132581c4e4c))
+* **review:** record a check that ran nothing as unavailable, not passed ([#224](https://github.com/ioncache/ioncache-ai-tools/issues/224)) ([e8a4dd0](https://github.com/ioncache/ioncache-ai-tools/commit/e8a4dd0058ad57db38865bb962c353ea927eaa44))
+* **skills:** put triggers first and fix skill metadata and false-positive wording ([#228](https://github.com/ioncache/ioncache-ai-tools/issues/228)) ([5005c35](https://github.com/ioncache/ioncache-ai-tools/commit/5005c35fd1b87212db45a9fc9e66ee946f05e6e8))
+
 ## 1.18.3 (2026-12-15)
 
 ### New
