@@ -244,7 +244,7 @@ symlink files, hardlinks and target-repository/Git-metadata paths are rejected.
 
 On lock contention, retry the same event after the writer finishes. On malformed,
 truncated, moved or changed evidence, preserve the original files and recover
-the original evidence. Never reset history or rerun completed/partial workers.
+the original evidence. Never discard recorded events or rerun completed/partial workers.
 New events after close are rejected; exact duplicate deliveries remain safe.
 Keep genuinely late additional evidence separately without silently changing
 the closed interval. Unavailable bookkeeping does not block other authorized
