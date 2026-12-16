@@ -1,6 +1,9 @@
 ---
 name: prompt-output
 description: Use whenever the task is to produce a prompt file (a .prompt.md file, or any "write me a prompt" request), for the required output format.
+metadata:
+  author: Mark Jubenville
+  tags: "prompts, output-format"
 ---
 
 # Prompt Output Format

@@ -1,6 +1,9 @@
 ---
 name: documentation-writing
 description: Use when writing or updating documentation, READMEs, commit messages or code comments. Do not activate for an already assigned review or validation pass; its supplied instructions define its purpose.
+metadata:
+  author: Mark Jubenville
+  tags: "documentation, commit-messages"
 ---
 
 # Documentation writing

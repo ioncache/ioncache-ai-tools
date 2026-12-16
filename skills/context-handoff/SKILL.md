@@ -1,6 +1,9 @@
 ---
 name: context-handoff
-description: Writes a self-contained handoff document preserving the current task, decisions and user instructions. Use when the user wants to transfer work to another session or prepare a portable context handoff.
+description: Use when the user wants to transfer work to another session or prepare a portable context handoff. Writes a self-contained document preserving the current task, decisions and user instructions.
+metadata:
+  author: Mark Jubenville
+  tags: "handoff, context"
 ---
 
 # Context handoff
@@ -10,8 +13,8 @@ requested destination; without one, return one fenced Markdown block. Do not
 run tests just to populate it: give the receiving worker commands to check the
 current state.
 
-Writing the document does not replace context, stop workers or transfer their
-ownership. Do not clear context or end ongoing work unless the user requested
+Writing the document does not replace the session's context, stop workers or transfer their
+ownership. Do not clear the session or end ongoing work unless the user requested
 that separately. Claude's automatic handoff instructions run independently at
 native compaction boundaries; `/compact` requests that operation manually.
 Copilot and Codex have no automatic context replacement from this feature.
