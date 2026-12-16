@@ -247,9 +247,12 @@ acceptance-check receipt for the PR, must agree with the latest recorded result.
 Ledger results are ordered by their recorded event time across all review ledgers,
 with an unreadable time treated as oldest, independent of how reviews are listed.
 Acceptance-check receipts carry no time. Implementation receipts count as older
-than every ledger result, and review and delivery receipts as newer.
-The claim's leading word (`Passed`, `Failed` or `Unavailable`, any case; trailing
-text is ignored) is compared with the recorded `passed`, `failed` or
+than every ledger result, and review and delivery receipts as newer. Review and
+delivery receipts count only while the PR has an accepted review, because
+reconciliation clears acceptance but keeps them until a later review completes.
+The claim's first word (`Passed`, `Failed` or `Unavailable`, any case; trailing
+text is ignored, and text that starts with anything else, such as a number, is not
+compared) is compared with the recorded `passed`, `failed` or
 `unavailable`. A contradiction fails the export with a correctable error naming
 the check, the narrative claim and the recorded result. Fix the narrative and
 export again. A claim with no leading status word is not compared. Matching is

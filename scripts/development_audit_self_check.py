@@ -428,6 +428,7 @@ class AuditFormatTests(unittest.TestCase):
 
     def test_recorded_checks_combine_ledger_and_manifest_receipts_latest_last(self):
         state = {"prs": {"pr": {
+            "accepted": {"head": "h"},
             "review": {"verification": {"task:T1": {"checks": [{"name": "Suite", "result": "passed"}]}},
                        "acceptance_checks": {"checks": [{"name": "Lint", "result": "passed"}]}},
             "delivery_verification": {"checks": {"pr:P1": {"checks": [{"name": "Suite", "result": "failed"}]}}}}}}
@@ -436,6 +437,33 @@ class AuditFormatTests(unittest.TestCase):
         merged = audit.merge_recorded({"Suite": ["unavailable"]}, manifest)
         self.assertEqual(merged["Suite"], ["unavailable", "passed", "failed"])
         self.assertEqual(audit.manifest_checks({"prs": {"pr": {}}}, "pr"), {})
+
+    def test_receipts_of_a_superseded_review_do_not_decide_claims_without_acceptance(self):
+        progress = {"accepted": None,
+                    "review": {"verification": {"task:T1": {"checks": [{"name": "Unit", "result": "passed"}]}},
+                               "acceptance_checks": {"checks": [{"name": "Lint", "result": "passed"}]}},
+                    "delivery_verification": {"checks": {"pr:P1": {"checks": [{"name": "Unit", "result": "passed"}]}}}}
+        state = {"prs": {"pr": progress}}
+        self.assertEqual(audit.manifest_checks(state, "pr"), {})
+        recorded = audit.merge_recorded(audit.ledger_results(
+            [(audit.event_time("2026-01-02T00:00:00+00:00"), "Unit", "failed")]), audit.manifest_checks(state, "pr"))
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Unit", result="Failed")
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        progress["accepted"] = {"head": "h"}
+        self.assertEqual(audit.manifest_checks(state, "pr")["Unit"], ["passed", "passed"])
+
+    def test_status_is_read_only_from_the_start_of_the_result(self):
+        for text, expected in (("Failed (3 runs)", "failed"), ("  passed; offline", "passed"),
+                               ("Unavailable", "unavailable"), ("3 failed assertions were expected", None),
+                               ("Mostly fine, passed", None), ("", None)):
+            with self.subTest(text=text):
+                self.assertEqual(audit.claimed_status(text), expected)
+        recorded = {"Suite": ["passed"]}
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Suite", result="3 failed assertions were expected")
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [True, False])
 
     def test_implementation_receipts_are_oldest_and_reject_a_contradicting_claim(self):
         state = {"prs": {"pr": {"task_verification": {"T1": {"task:T1": {

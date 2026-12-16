@@ -157,13 +157,19 @@ STATUS_WORDS = {"passed", "failed", "unavailable"}
 
 
 def claimed_status(text):
-    words = re.findall(r"[a-z]+", text.casefold())
-    return words[0] if words and words[0] in STATUS_WORDS else None
+    found = re.match(r"\s*([a-z]+)\b", text.casefold())
+    return found.group(1) if found and found.group(1) in STATUS_WORDS else None
 
 
 def manifest_checks(state, pr):
-    """Names and results of acceptance-check receipts recorded for this PR, oldest first."""
+    """Names and results of review and delivery receipts, counted only while the PR's review is accepted.
+
+    Reconciliation clears acceptance but keeps the earlier receipts until a later review completes, so
+    they must not decide a claim against that later review's ledger results.
+    """
     progress = state["prs"][pr]
+    if progress.get("accepted") is None:
+        return {}
     review_report = progress.get("review") if isinstance(progress.get("review"), dict) else {}
     groups = [review_report.get("verification"), progress.get("delivery_verification", {}).get("checks")]
     recorded = {}
