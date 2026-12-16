@@ -437,6 +437,51 @@ class AuditFormatTests(unittest.TestCase):
         self.assertEqual(merged["Suite"], ["unavailable", "passed", "failed"])
         self.assertEqual(audit.manifest_checks({"prs": {"pr": {}}}, "pr"), {})
 
+    def test_implementation_receipts_are_oldest_and_reject_a_contradicting_claim(self):
+        state = {"prs": {"pr": {"task_verification": {"T1": {"task:T1": {
+            "snapshot": "s", "checks": [{"name": "Unit", "result": "passed"}]}}}}}}
+        implementation = audit.implementation_checks(state, "pr")
+        self.assertEqual(implementation, {"Unit": ["passed"]})
+        self.assertEqual(audit.implementation_checks({"prs": {"pr": {}}}, "pr"), {})
+        merged = audit.merge_recorded(implementation, {"Unit": ["failed"]})
+        self.assertEqual(merged["Unit"], ["passed", "failed"])
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Unit", result="Failed")
+        with self.assertRaises(plan.ManifestError):
+            audit.public_narrative(public, self.bundle["reviews"], implementation)
+        public["verification"][0]["result"] = "Passed"
+        audit.public_narrative(public, self.bundle["reviews"], implementation)
+        self.assertEqual(audit.verification_backing(public, implementation), [True, False])
+
+    def test_ledger_results_follow_recorded_time_not_review_order(self):
+        old, new = (audit.event_time("2026-01-01T00:00:00+00:00"),
+                    audit.event_time("2026-01-02T00:00:00+00:00"))
+        # The later retry is listed first, as when the older ledger has no assignment and sorts last.
+        entries = [(new, "Suite", "passed"), (old, "Suite", "failed"), (old, "Lint", "passed")]
+        self.assertEqual(audit.ledger_results(entries), {"Suite": ["failed", "passed"], "Lint": ["passed"]})
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Suite", result="Passed")
+        audit.public_narrative(public, self.bundle["reviews"], audit.ledger_results(entries))
+        public["verification"][0]["result"] = "Failed"
+        with self.assertRaises(plan.ManifestError):
+            audit.public_narrative(public, self.bundle["reviews"], audit.ledger_results(entries))
+
+    def test_unreadable_event_times_sort_as_oldest_and_naive_times_are_utc(self):
+        unreadable = audit.event_time("not a time")
+        self.assertLess(unreadable, audit.event_time("2026-01-01T00:00:00+00:00"))
+        self.assertEqual(audit.event_time(None), unreadable)
+        self.assertEqual(audit.event_time("2026-01-01T00:00:00"), audit.event_time("2026-01-01T00:00:00+00:00"))
+        entries = [(audit.event_time("2026-01-01T00:00:00+00:00"), "Suite", "passed"),
+                   (unreadable, "Suite", "failed")]
+        self.assertEqual(audit.ledger_results(entries)["Suite"], ["failed", "passed"])
+
+    def test_bundle_without_backing_data_renders_no_ledger_labels(self):
+        bundle = copy.deepcopy(self.bundle)
+        del bundle["verification_backing"]
+        report = audit.render(bundle).decode()
+        self.assertIn("| Targeted tests | Passed (implementer) |", report)
+        self.assertNotIn("not ledger-backed", report)
+
     def test_invalid_public_details_fail_before_output(self):
         public = self.bundle["public"]
         mutations = [

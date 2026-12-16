@@ -66,6 +66,15 @@ def timestamp(value):
         return None
 
 
+def event_time(value):
+    """Sortable instant for a ledger event time; unreadable values sort as the oldest."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
 def identity(value):
     return plan.digest(plan.encode(value))
 
@@ -119,10 +128,8 @@ def review_record(path, root=None, recorded=None):
                   fix_cycles=sum(len(loop["cycles"]) for loop in state["loops"]),
                   findings=[], events=[])
     if recorded is not None:
-        recorded[result["id"]] = {}
-        for event in ledger["events"]:
-            for item in event.get("checks", []):
-                recorded[result["id"]].setdefault(item["name"], []).append(item["result"])
+        recorded[result["id"]] = [(event_time(event["time"]), item["name"], item["result"])
+                                  for event in ledger["events"] for item in event.get("checks", [])]
     result["passes"], event_pass = projection.review_passes(ledger, state)
     result["findings"] = projection.review_findings(state, event_pass)
     for event in ledger["events"]:
@@ -167,6 +174,24 @@ def manifest_checks(state, pr):
     supplemental = review_report.get("acceptance_checks")
     for item in supplemental["checks"] if isinstance(supplemental, dict) else []:
         recorded.setdefault(item["name"], []).append(item["result"])
+    return recorded
+
+
+def implementation_checks(state, pr):
+    """Names and results of implementation acceptance-check receipts recorded for this PR."""
+    recorded = {}
+    for scopes in state["prs"][pr].get("task_verification", {}).values():
+        for scope in scopes.values():
+            for item in scope.get("checks", []):
+                recorded.setdefault(item["name"], []).append(item["result"])
+    return recorded
+
+
+def ledger_results(timed):
+    """Results per check name across review ledgers, oldest first by recorded event time."""
+    recorded = {}
+    for _, name, result in sorted(timed, key=lambda entry: entry[0]):
+        recorded.setdefault(name, []).append(result)
     return recorded
 
 
@@ -318,8 +343,10 @@ def build(state, assignment, public, *, model_snapshot=None, publication_snapsho
         for number, record in enumerate(records, 1):
             for finding in record.get("findings", []):
                 finding["pass"] = f"Review {number}: {finding['pass']}"
-    recorded = merge_recorded(*(ledger_checks.get(item["id"], {}) for item in records),
-                              manifest_checks(state, assignment["pr"]))
+    recorded = merge_recorded(
+        implementation_checks(state, assignment["pr"]),
+        ledger_results([entry for item in records for entry in ledger_checks.get(item["id"], [])]),
+        manifest_checks(state, assignment["pr"]))
     public = public_narrative(public, records, recorded)
     projection.add_public_findings(records, public)
     publication = publication_snapshot or default_publication(state, assignment)
