@@ -127,6 +127,7 @@ def reviewed_fixture(*, extra_review_fixes=False, category_format="token", retry
     return {
         "schema": 2, "run": "c" * 32, "assignment": "A0010", "stage": "audit-final",
         "code_commit": "d" * 40, "reviews": [record], "public": public,
+        "verification_backing": [True, False],
         "models": [{"role": "reviewer", "selected_model": "requested-review",
                     "selected_effort": "high", "actual_model": "actual-private-model"}],
         "requested_models": {
@@ -391,6 +392,123 @@ class AuditFormatTests(unittest.TestCase):
         self.assertEqual(records[0]["findings"][3]["reason"], "Public explanation.")
         self.assertEqual(records[0]["findings"][3]["locations"], [])
         self.assertNotIn("PRIVATE-", report)
+
+    def test_narrative_verification_must_agree_with_the_recorded_result(self):
+        recorded = {"Targeted tests": ["passed", "failed"], "Manifest check": ["passed"]}
+        records = self.bundle["reviews"]
+        public = copy.deepcopy(self.bundle["public"])
+        with self.assertRaises(plan.ManifestError) as caught:
+            audit.public_narrative(public, records, recorded)
+        message = str(caught.exception)
+        for part in ("Targeted tests", "Passed", "failed", "export again"):
+            self.assertIn(part, message)
+        public["verification"][0]["result"] = "Failed (3 runs)"
+        public["verification"][1]["check"] = "Manifest check"
+        audit.public_narrative(public, records, recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [True, True])
+        bundle = {**self.bundle, "public": public, "verification_backing": [True, True]}
+        report = audit.render(bundle).decode()
+        self.assertIn("| Targeted tests | Failed (3 runs) (implementer) |", report)
+        self.assertNotIn("not ledger-backed", report)
+
+    def test_unmatched_or_unreadable_verification_is_not_rejected_and_is_labelled(self):
+        recorded = {"Targeted tests": ["failed"]}
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"] = [
+            {"check": "targeted tests", "result": "Passed", "runner": "implementer"},
+            {"check": "Targeted tests extra", "result": "Passed", "runner": "implementer"},
+            {"check": "Targeted tests", "result": "Mostly fine", "runner": "implementer"}]
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [False, False, True])
+        self.assertEqual(audit.verification_backing({"verification": "Legacy checks."}, recorded), [])
+        report = audit.render({**self.bundle, "public": public,
+                               "verification_backing": [False, False, True]}).decode()
+        self.assertIn("| targeted tests | Passed (implementer), not ledger-backed |", report)
+        self.assertIn("| Targeted tests | Mostly fine (implementer) |", report)
+
+    def test_recorded_checks_combine_ledger_and_manifest_receipts_latest_last(self):
+        state = {"prs": {"pr": {
+            "accepted": {"head": "h"},
+            "review": {"verification": {"task:T1": {"checks": [{"name": "Suite", "result": "passed"}]}},
+                       "acceptance_checks": {"checks": [{"name": "Lint", "result": "passed"}]}},
+            "delivery_verification": {"checks": {"pr:P1": {"checks": [{"name": "Suite", "result": "failed"}]}}}}}}
+        manifest = audit.manifest_checks(state, "pr")
+        self.assertEqual(manifest, {"Suite": ["passed", "failed"], "Lint": ["passed"]})
+        merged = audit.merge_recorded({"Suite": ["unavailable"]}, manifest)
+        self.assertEqual(merged["Suite"], ["unavailable", "passed", "failed"])
+        self.assertEqual(audit.manifest_checks({"prs": {"pr": {}}}, "pr"), {})
+
+    def test_receipts_of_a_superseded_review_do_not_decide_claims_without_acceptance(self):
+        progress = {"accepted": None,
+                    "review": {"verification": {"task:T1": {"checks": [{"name": "Unit", "result": "passed"}]}},
+                               "acceptance_checks": {"checks": [{"name": "Lint", "result": "passed"}]}},
+                    "delivery_verification": {"checks": {"pr:P1": {"checks": [{"name": "Unit", "result": "passed"}]}}}}
+        state = {"prs": {"pr": progress}}
+        self.assertEqual(audit.manifest_checks(state, "pr"), {})
+        recorded = audit.merge_recorded(audit.ledger_results(
+            [(audit.event_time("2026-01-02T00:00:00+00:00"), "Unit", "failed")]), audit.manifest_checks(state, "pr"))
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Unit", result="Failed")
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        progress["accepted"] = {"head": "h"}
+        self.assertEqual(audit.manifest_checks(state, "pr")["Unit"], ["passed", "passed"])
+
+    def test_status_is_read_only_from_the_start_of_the_result(self):
+        for text, expected in (("Failed (3 runs)", "failed"), ("  passed; offline", "passed"),
+                               ("Unavailable", "unavailable"), ("3 failed assertions were expected", None),
+                               ("Mostly fine, passed", None), ("", None)):
+            with self.subTest(text=text):
+                self.assertEqual(audit.claimed_status(text), expected)
+        recorded = {"Suite": ["passed"]}
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Suite", result="3 failed assertions were expected")
+        audit.public_narrative(public, self.bundle["reviews"], recorded)
+        self.assertEqual(audit.verification_backing(public, recorded), [True, False])
+
+    def test_implementation_receipts_are_oldest_and_reject_a_contradicting_claim(self):
+        state = {"prs": {"pr": {"task_verification": {"T1": {"task:T1": {
+            "snapshot": "s", "checks": [{"name": "Unit", "result": "passed"}]}}}}}}
+        implementation = audit.implementation_checks(state, "pr")
+        self.assertEqual(implementation, {"Unit": ["passed"]})
+        self.assertEqual(audit.implementation_checks({"prs": {"pr": {}}}, "pr"), {})
+        merged = audit.merge_recorded(implementation, {"Unit": ["failed"]})
+        self.assertEqual(merged["Unit"], ["passed", "failed"])
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Unit", result="Failed")
+        with self.assertRaises(plan.ManifestError):
+            audit.public_narrative(public, self.bundle["reviews"], implementation)
+        public["verification"][0]["result"] = "Passed"
+        audit.public_narrative(public, self.bundle["reviews"], implementation)
+        self.assertEqual(audit.verification_backing(public, implementation), [True, False])
+
+    def test_ledger_results_follow_recorded_time_not_review_order(self):
+        old, new = (audit.event_time("2026-01-01T00:00:00+00:00"),
+                    audit.event_time("2026-01-02T00:00:00+00:00"))
+        # The later retry is listed first, as when the older ledger has no assignment and sorts last.
+        entries = [(new, "Suite", "passed"), (old, "Suite", "failed"), (old, "Lint", "passed")]
+        self.assertEqual(audit.ledger_results(entries), {"Suite": ["failed", "passed"], "Lint": ["passed"]})
+        public = copy.deepcopy(self.bundle["public"])
+        public["verification"][0].update(check="Suite", result="Passed")
+        audit.public_narrative(public, self.bundle["reviews"], audit.ledger_results(entries))
+        public["verification"][0]["result"] = "Failed"
+        with self.assertRaises(plan.ManifestError):
+            audit.public_narrative(public, self.bundle["reviews"], audit.ledger_results(entries))
+
+    def test_unreadable_event_times_sort_as_oldest_and_naive_times_are_utc(self):
+        unreadable = audit.event_time("not a time")
+        self.assertLess(unreadable, audit.event_time("2026-01-01T00:00:00+00:00"))
+        self.assertEqual(audit.event_time(None), unreadable)
+        self.assertEqual(audit.event_time("2026-01-01T00:00:00"), audit.event_time("2026-01-01T00:00:00+00:00"))
+        entries = [(audit.event_time("2026-01-01T00:00:00+00:00"), "Suite", "passed"),
+                   (unreadable, "Suite", "failed")]
+        self.assertEqual(audit.ledger_results(entries)["Suite"], ["failed", "passed"])
+
+    def test_bundle_without_backing_data_renders_no_ledger_labels(self):
+        bundle = copy.deepcopy(self.bundle)
+        del bundle["verification_backing"]
+        report = audit.render(bundle).decode()
+        self.assertIn("| Targeted tests | Passed (implementer) |", report)
+        self.assertNotIn("not ledger-backed", report)
 
     def test_invalid_public_details_fail_before_output(self):
         public = self.bundle["public"]

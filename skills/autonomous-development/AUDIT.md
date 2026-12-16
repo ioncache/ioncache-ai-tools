@@ -240,7 +240,27 @@ never acquire private locations or decision prose automatically.
 
 Describe effective review coverage, checks and selection choices from
 actual records; do not infer success or observable model identity from defaults.
-The helper validates finding references and completeness, not narrative truth.
+The helper validates finding references and completeness. Beyond that it checks
+only one narrative claim against the record: a `verification` entry whose `check`
+exactly equals a recorded review-ledger check name, or the name of a recorded
+acceptance-check receipt for the PR, must agree with the latest recorded result.
+Ledger results are ordered by their recorded event time across all review ledgers,
+with an unreadable time treated as oldest, independent of how reviews are listed.
+Acceptance-check receipts carry no time. Implementation receipts count as older
+than every ledger result, and review and delivery receipts as newer. Review and
+delivery receipts count only while the PR has an accepted review, because
+reconciliation clears acceptance but keeps them until a later review completes.
+The claim's first word (`Passed`, `Failed` or `Unavailable`, any case; trailing
+text is ignored, and text that starts with anything else, such as a number, is not
+compared) is compared with the recorded `passed`, `failed` or
+`unavailable`. A contradiction fails the export with a correctable error naming
+the check, the narrative claim and the recorded result. Fix the narrative and
+export again. A claim with no leading status word is not compared. Matching is
+exact, so a differently spelled name is never rejected. An entry that matches no
+recorded check is not rejected and renders with ", not ledger-backed". Recorded
+check names stay private; the export keeps only a per-entry backed flag
+(`verification_backing`); an export without that field renders no backing labels.
+Other narrative text is not checked for truth.
 
 ## Human report layout
 
