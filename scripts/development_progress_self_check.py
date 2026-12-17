@@ -337,6 +337,77 @@ def test_summary_cli_is_lock_free_read_only_and_reachable_with_broken_settings(s
         assert files(tmp_path) == before
 
 
+def record(state, assignment, dispatch, role, event, started, updated, category=None):
+    folder = Path(state["store"]) / "progress" / assignment
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{dispatch:06d}.json").write_bytes(manifest.encode({
+        "assignment": assignment, "dispatch": dispatch, "role": role, "category": category,
+        "event": event, "started_at": started, "updated_at": updated}))
+
+
+def earlier_review(state):
+    """Add a finished review assignment ahead of the active one, as a multi-review run has."""
+    earlier = {"id": "assignment-earlier", "pr": "pr-private", "task": None, "role": "review", "attempt": 1}
+    state["history"].insert(-1, earlier)
+    return earlier["id"]
+
+
+def stalled_jobs(monkeypatch, state):
+    code, events, clock = observe(monkeypatch, [state], quiet=False)
+    assert code == 3
+    return events[-1], clock
+
+
+def test_stalled_notice_compares_outstanding_jobs_with_the_longest_completed_job_of_their_role(
+        state, monkeypatch, tmp_path):
+    earlier = earlier_review(state)
+    record(state, earlier, 1, "reviewer", "reported", 10, 70, "correctness")
+    record(state, earlier, 2, "reviewer", "reported", 10, 40, "security")
+    record(state, earlier, 3, "validator", "reported", 10, 20)
+    record(state, "assignment-private", 1, "reviewer", "reported", 20, 35, "design-coherence")
+    record(state, "assignment-private", 2, "reviewer", "started", 50, 50, "correctness")
+    record(state, "assignment-private", 3, "validator", "checkpoint", 60, 60)
+    before = files(tmp_path)
+    event, clock = stalled_jobs(monkeypatch, state)
+    assert files(tmp_path) == before
+    assert event["outstanding_jobs"] == [
+        {"dispatch": 2, "role": "reviewer", "category": "correctness", "elapsed_seconds": clock - 50,
+         "longest_completed_seconds": 60, "slow_for_role": clock - 50 > 60},
+        {"dispatch": 3, "role": "validator", "category": None, "elapsed_seconds": clock - 60,
+         "longest_completed_seconds": 10, "slow_for_role": True},
+    ]
+    assert "does not prove the worker stopped" in event["notice"]
+    assert monitoring.snapshot(state)["outcome"] == "running"
+
+
+def test_stalled_notice_without_history_for_the_role_falls_back_to_the_threshold(state, monkeypatch):
+    record(state, "assignment-private", 1, "reviewer", "reported", 20, 35, "correctness")
+    record(state, "assignment-private", 2, "fixer", "started", 50, 50)
+    event, clock = stalled_jobs(monkeypatch, state)
+    assert event["outstanding_jobs"] == [
+        {"dispatch": 2, "role": "fixer", "category": None, "elapsed_seconds": clock - 50,
+         "longest_completed_seconds": None, "slow_for_role": None}]
+
+
+def test_stalled_notice_lists_nothing_when_every_job_is_reported_or_progress_is_absent(state, monkeypatch):
+    assert stalled_jobs(monkeypatch, copy.deepcopy(state))[0]["outstanding_jobs"] == []
+    record(state, "assignment-private", 1, "reviewer", "reported", 20, 35, "correctness")
+    assert stalled_jobs(monkeypatch, state)[0]["outstanding_jobs"] == []
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_stalled_notice_survives_unreadable_or_clock_skewed_history(state, monkeypatch, quiet):
+    earlier = earlier_review(state)
+    record(state, earlier, 1, "reviewer", "reported", 90, 10, "correctness")
+    (Path(state["store"]) / "progress" / earlier / "000002.json").write_text("not json")
+    record(state, "assignment-private", 1, "reviewer", "started", 50, 50, "correctness")
+    code, events, clock = observe(monkeypatch, [state], quiet=quiet)
+    assert code == 3
+    assert events[-1]["outstanding_jobs"] == [
+        {"dispatch": 1, "role": "reviewer", "category": "correctness", "elapsed_seconds": clock - 50,
+         "longest_completed_seconds": None, "slow_for_role": None}]
+
+
 @pytest.mark.parametrize("quiet", [False, True])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_reconnected_monitor_uses_persisted_age_or_observer_age(state, monkeypatch, quiet, legacy):
