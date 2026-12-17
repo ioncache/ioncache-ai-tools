@@ -345,7 +345,7 @@ Inactivity is an observation, not proof of a dead worker. A `stalled` event
 lists each outstanding job that progress reporting recorded, with its
 `elapsed_seconds` beside `longest_completed_seconds`, the longest completed job
 of the same role in this run, and `slow_for_role` says whether the job has
-exceeded it. Jobs that were never reported are not listed. When no job of that
+exceeded it. Jobs with no progress record are not listed. When no job of that
 role has completed, the last two are `null` and only the threshold applies. The
 comparison is advisory and changes neither when the notice fires nor what you
 may do about it.
