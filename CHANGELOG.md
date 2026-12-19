@@ -4,6 +4,28 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.19.1 (2026-12-19)
+
+### New
+
+* **context-handoff:** record what each check ran against, plus files, links and failed attempts ([#233](https://github.com/ioncache/ioncache-ai-tools/issues/233)) ([5a591f6](https://github.com/ioncache/ioncache-ai-tools/commit/5a591f65a750cd1ef4d6c947ae06801a3efa1692))
+* **investigate:** answer first, read history for why-questions, label inferences ([#234](https://github.com/ioncache/ioncache-ai-tools/issues/234)) ([a72b421](https://github.com/ioncache/ioncache-ai-tools/commit/a72b421cc589fd09a9ae708b7a4e9e2d20b0d578))
+* **review:** flag forwarding layers, synced state, branch chains and hand-kept copies ([#237](https://github.com/ioncache/ioncache-ai-tools/issues/237)) ([03ec491](https://github.com/ioncache/ioncache-ai-tools/commit/03ec4910c19258be104cedd1e9efea30d28318b9))
+* **review:** vet measured numbers a change relies on ([#239](https://github.com/ioncache/ioncache-ai-tools/issues/239)) ([6693c86](https://github.com/ioncache/ioncache-ai-tools/commit/6693c8600086229094f3d7e5342104dce23b507c))
+* **skills:** consider reruns, concurrent writers and alternative shapes ([#238](https://github.com/ioncache/ioncache-ai-tools/issues/238)) ([97222e8](https://github.com/ioncache/ioncache-ai-tools/commit/97222e8d8cda09981635d5bd9fc3ed01578b9508))
+* **skills:** fix the producer, not the symptom, and order bug-fix evidence ([#232](https://github.com/ioncache/ioncache-ai-tools/issues/232)) ([60de742](https://github.com/ioncache/ioncache-ai-tools/commit/60de7426053862856de4f683c652bf6ef36b20e8))
+* **skills:** follow couplings a symbol search misses ([#236](https://github.com/ioncache/ioncache-ai-tools/issues/236)) ([e905883](https://github.com/ioncache/ioncache-ai-tools/commit/e9058837ad04b030f2fb27d7aa9deefa54a7fd3d))
+* **skills:** remove what a change orphans ([#235](https://github.com/ioncache/ioncache-ai-tools/issues/235)) ([44b20ea](https://github.com/ioncache/ioncache-ai-tools/commit/44b20eac56ef6bcb61cdc307a168617ce7c2e92c))
+* **write-pr-descriptions:** cover alternatives, user-visible impact and limits ([#240](https://github.com/ioncache/ioncache-ai-tools/issues/240)) ([17ce597](https://github.com/ioncache/ioncache-ai-tools/commit/17ce5970a54a51a7be4253fc2b0b39df0ecd2213))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* **review:** show each running worker's role and focus in review progress ([#241](https://github.com/ioncache/ioncache-ai-tools/issues/241)) ([ab43ec0](https://github.com/ioncache/ioncache-ai-tools/commit/ab43ec0bc8f635034980af2c2b083c7f138513f4))
+
 ## 1.19.0 (2026-12-19)
 
 ### New
