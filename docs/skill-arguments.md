@@ -222,7 +222,7 @@ Support for newer flags depends on your installed Git version.
 
 | Argument | Default | What it does |
 | --- | --- | --- |
-| `PATH` | Required | Choose the new worktree directory, relative to the current directory or absolute. Quote paths containing spaces. |
+| `PATH` | Required | Choose the new worktree directory, relative to the current directory or absolute. Quote paths containing spaces. When the main worktree's `.worktree-setup.json` sets `worktreeDirectory`, the path must be inside that directory, or the skill refuses it before creating anything and names an accepted path. |
 | `[COMMIT-ISH]` | Git's branch-name inference; `HEAD` when creating an explicitly named branch | Check out an existing branch or commit, or use it as the start point for a new branch. Without an explicit branch option or commit, Git uses the final component of `PATH` as the branch name. `-` means the previous checkout. |
 | `-b BRANCH` | No explicit branch name | Create a new branch at the selected start point. Refuse if the branch already exists. |
 | `-B BRANCH` | Off | Create the branch, or reset an existing branch to the selected start point before using it. |

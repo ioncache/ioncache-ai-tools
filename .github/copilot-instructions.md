@@ -272,7 +272,9 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   Node or correcting `PATH`.
   Setup order is copies, `afterCopy` writes, symlinks, then shell commands.
   Missing config is created with generic defaults. Keep repository-specific
-  setup in that JSON, not in the helper. Preserve lexical and symlink-resolved
+  setup in that JSON, not in the helper. The optional `worktreeDirectory` setting
+  constrains where worktrees are created; a violating destination is refused
+  before Git runs, with an accepted destination in the message. Preserve lexical and symlink-resolved
   path containment checks.
 
 ## Validation commands
