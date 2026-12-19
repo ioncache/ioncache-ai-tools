@@ -4,6 +4,21 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.19.0 (2026-12-19)
+
+### New
+
+* **development:** show role-relative elapsed time in watch stall notices ([#230](https://github.com/ioncache/ioncache-ai-tools/issues/230)) ([92f8127](https://github.com/ioncache/ioncache-ai-tools/commit/92f81271212c0c4ac2408e51fb0272c4f468a00b))
+* **skills:** add human-writing skill and remove the em-dash hook ([#231](https://github.com/ioncache/ioncache-ai-tools/issues/231)) ([6e12ecc](https://github.com/ioncache/ioncache-ai-tools/commit/6e12ecc8c22fc93bcae9797064036bf1e0afac26))
+
+### Updated
+
+* None.
+
+### Fixed
+
+* None.
+
 ## 1.18.4 (2026-12-16)
 
 ### New
