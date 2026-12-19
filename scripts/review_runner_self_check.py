@@ -280,7 +280,7 @@ def test_runner_progress_tracks_native_work_without_changing_canonical_output(
     install_launch(monkeypatch, review)
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     output = capsys.readouterr()
-    assert "running       security" in output.err and "starting" in output.err
+    assert "running       reviewer: security" in output.err and "starting" in output.err
     assert "review (started " in output.err and "elapsed" in output.err
     assert "adjudicators  [##########] 2/2" in output.err
     assert "review: " not in output.out
@@ -310,10 +310,10 @@ def test_runner_heartbeats_and_reports_failure_without_claiming_coverage(
     assert "queued        2" in capsys.readouterr().err
     review.register("security-initial")
     runner.emit_progress()
-    assert "running       security" in capsys.readouterr().err
+    assert "running       reviewer: security" in capsys.readouterr().err
     review.terminal("security-initial", status="failed", failure="runtime", started=True)
     runner.emit_progress()
-    assert "failed        security" in capsys.readouterr().err
+    assert "failed        reviewer: security" in capsys.readouterr().err
     snapshot = runner.progress_snapshot()
     assert snapshot["closed"] is None
     assert next(row for row in snapshot["workers"] if row["category"] == "security")["result"] == "failed"
@@ -1354,10 +1354,10 @@ def check_progress_text():
         "  reviewers     [###-------] 1/3",
         "  adjudicators  [----------] 0/4",
         "  queued        1",
-        "  running       unit-tests  2m 10s",
-        "                privacy     0m 45s",
-        "                comments    starting",
-        "  failed        design  ran 3m 02s",
-        "                perf"])
+        "  running       adjudicator: unit-tests  2m 10s",
+        "                adjudicator: privacy     0m 45s",
+        "                adjudicator: comments    starting",
+        "  failed        reviewer:    design  ran 3m 02s",
+        "                reviewer:    perf"])
     snapshot["closed"] = {"outcome": "complete"}
     assert review_runner.progress_message(snapshot).endswith("\n  ended         complete")

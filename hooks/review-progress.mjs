@@ -29,6 +29,7 @@ function stop($, watch) {
 
 const LABEL_WIDTH = 12;
 const GROUP_COLORS = { reviewers: 'green', adjudicators: 'yellow' };
+const ROLE_COLORS = { reviewer: 'green', adjudicator: 'yellow' };
 
 function clean(value) {
   return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
@@ -49,9 +50,9 @@ function validView(view) {
     && Array.isArray(view.groups) && view.groups.every(group => text(group.label) && count(group.done)
       && count(group.total) && count(group.filled) && count(group.width) && group.filled <= group.width)
     && Array.isArray(view.running)
-    && view.running.every(item => text(item.name) && (item.seconds === null || count(item.seconds)))
+    && view.running.every(item => text(item.role) && text(item.name) && (item.seconds === null || count(item.seconds)))
     && Array.isArray(view.failed)
-    && view.failed.every(item => text(item.name) && (item.seconds === null || count(item.seconds)))
+    && view.failed.every(item => text(item.role) && text(item.name) && (item.seconds === null || count(item.seconds)))
     && names(view.incomplete) && (view.ended === null || text(view.ended));
 }
 
@@ -78,13 +79,17 @@ function bandView($, view) {
     ]));
   }
   if (view.queued) rows.push(bandRow($, 'queued', [Text({ dimColor: true, children: [String(view.queued)] })]));
+  const roleWidth = Math.max(0, ...[...view.running, ...view.failed].map(item => clean(item.role).length)) + 1;
+  const roleText = item => Text({ color: ROLE_COLORS[item.role] ?? 'cyan', children: [`${clean(item.role)}:`.padEnd(roleWidth) + ' '] });
   const width = Math.max(0, ...view.running.map(item => clean(item.name).length));
   view.running.forEach((item, index) => rows.push(bandRow($, index ? '' : 'running', [
-    Text({ color: 'yellow', children: [clean(item.name).padEnd(width)] }),
+    roleText(item),
+    Text({ children: [clean(item.name).padEnd(width)] }),
     Text({ dimColor: true, children: [`  ${item.seconds === null ? 'starting' : duration(item.seconds)}`] }),
   ])));
   const failedWidth = Math.max(0, ...view.failed.map(item => clean(item.name).length));
   view.failed.forEach((item, index) => rows.push(bandRow($, index ? '' : 'failed', [
+    roleText(item),
     Text({ color: 'red', children: [clean(item.name).padEnd(failedWidth)] }),
     ...(item.seconds === null ? [] : [Text({ dimColor: true, children: [`  ran ${duration(item.seconds)}`] })]),
   ])));
