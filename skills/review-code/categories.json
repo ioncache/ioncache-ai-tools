@@ -20,7 +20,7 @@
   },
   "skill_roles": {
     "category": ["security", "code-complexity", "comments", "unit-tests"],
-    "generic": ["engineering-judgment", "documentation-writing"],
+    "generic": ["engineering-judgment", "documentation-writing", "human-writing"],
     "workflow": ["answer-questions", "autonomous-development", "context-handoff", "create-worktree", "investigate", "ioncache-ai-tools-settings", "post-pr-review-comments", "prompt-output", "review", "review-code", "review-dependabot-pr", "review-triage-loop", "review-validate-fix-loop", "triage-errors", "verify-unresolved-pr-comments", "write-pr-descriptions"]
   }
 }

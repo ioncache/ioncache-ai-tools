@@ -34,7 +34,6 @@ def _load_module(path, name):
     return module
 
 
-fix_emdash = _load_module(os.path.join(RULES_DIR, 'fix_emdash.py'), 'fix_emdash')
 no_manual_lockfile_edit_bash = _load_module(
     os.path.join(RULES_DIR, 'no_manual_lockfile_edit_bash.py'), 'no_manual_lockfile_edit_bash'
 )
@@ -219,30 +218,11 @@ def check_copy_directory_changes():
                 assert result is expected, (command, result, expected)
 
 
-def check_emdash_line_boundaries():
-    dash = chr(0x2014)
-    cases = (
-        (f'# Explanation {dash}\nimportant_value = 1\n', '# Explanation, \nimportant_value = 1\n'),
-        (f'Paragraph {dash}\n\n  Next paragraph\n', 'Paragraph, \n\n  Next paragraph\n'),
-        (f'Before\r\n{dash} after\r\n', 'Before\r\n, after\r\n'),
-    )
-    for original, expected in cases:
-        for tool, field in (('Write', 'content'), ('Edit', 'new_string')):
-            result = fix_emdash.check({'tool_name': tool, 'tool_input': {field: original}})
-            assert result['updatedInput'][field] == expected, (tool, result)
-        result = fix_emdash.check({
-            'tool_name': 'MultiEdit',
-            'tool_input': {'edits': [{'old_string': 'old', 'new_string': original}]},
-        })
-        assert result['updatedInput']['edits'][0]['new_string'] == expected, result
-
-
 def main():
     check_rule_discovery()
     check_shell_tokens()
     check_copy_destinations()
     check_copy_directory_changes()
-    check_emdash_line_boundaries()
 
     # match_rule: always
     assert match_rule({'matcher': {'type': 'always'}}, {}) is True, 'always matcher should always match'
@@ -290,26 +270,18 @@ def main():
     assert resolve_action({'action': 'inject', 'message': 'hi'}, {}) == {'action': 'inject', 'message': 'hi'}
 
     # resolve_action: scripted rule
-    scripted_rule = {'check': lambda _input: {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}}}
-    assert resolve_action(scripted_rule, {}) == {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}}
+    scripted_rule = {'check': lambda _input: {'action': 'deny', 'message': 'no'}}
+    assert resolve_action(scripted_rule, {}) == {'action': 'deny', 'message': 'no'}
 
-    # merge_pre_tool_use: deny wins over rewrite
-    deny_wins = merge_pre_tool_use(
+    # merge_pre_tool_use: the first deny wins
+    denied = merge_pre_tool_use(
         [
-            {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}},
             {'action': 'deny', 'message': 'blocked'},
+            {'action': 'deny', 'message': 'later'},
         ]
     )
-    assert deny_wins['hookSpecificOutput']['permissionDecision'] == 'deny'
-    assert deny_wins['hookSpecificOutput']['permissionDecisionReason'] == 'blocked'
-
-    # merge_pre_tool_use: rewrite only
-    rewrite_only = merge_pre_tool_use(
-        [{'action': 'rewrite', 'updatedInput': {'command': 'fixed'}, 'systemMessage': 'msg'}]
-    )
-    assert 'permissionDecision' not in rewrite_only['hookSpecificOutput']
-    assert rewrite_only['hookSpecificOutput']['updatedInput'] == {'command': 'fixed'}
-    assert rewrite_only['systemMessage'] == 'msg'
+    assert denied['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert denied['hookSpecificOutput']['permissionDecisionReason'] == 'blocked'
 
     # merge_pre_tool_use: nothing matched
     assert merge_pre_tool_use([]) is None
@@ -545,37 +517,6 @@ def main():
     for command, expected, label in lockfile_cases:
         got = no_manual_lockfile_edit_bash.matches({'tool_name': 'Bash', 'tool_input': {'command': command}})
         assert got is expected, f'no_manual_lockfile_edit_bash should {"" if expected else "not "}match {label}'
-
-    # fix_emdash: matches per tool type
-    em_dash = chr(0x2014)
-    assert (
-        fix_emdash.matches({'tool_name': 'Bash', 'tool_input': {'command': f'a{em_dash}b'}}) is True
-    ), 'fix_emdash should match a Bash command containing an em-dash'
-    assert (
-        fix_emdash.matches({'tool_name': 'Bash', 'tool_input': {'command': 'a-b'}}) is False
-    ), 'fix_emdash should not match a plain hyphen'
-
-    # fix_emdash: check denies Bash instead of rewriting (an inserted space
-    # could split one shell argument into two)
-    bash_result = fix_emdash.check({'tool_name': 'Bash', 'tool_input': {'command': f'one{em_dash}two', 'description': 'keep me'}})
-    assert bash_result['action'] == 'deny', 'fix_emdash should deny Bash rather than rewrite it'
-    assert isinstance(bash_result.get('message'), str) and bash_result['message'], 'deny should include a message'
-
-    # fix_emdash: check rewrites MultiEdit edits array, leaves unaffected edits untouched
-    multi_edit_result = fix_emdash.check(
-        {
-            'tool_name': 'MultiEdit',
-            'tool_input': {
-                'file_path': 'f.py',
-                'edits': [
-                    {'old_string': 'x', 'new_string': f'a{em_dash}b'},
-                    {'old_string': 'y', 'new_string': 'unchanged'},
-                ],
-            },
-        }
-    )
-    assert multi_edit_result['updatedInput']['edits'][0]['new_string'] == 'a, b'
-    assert multi_edit_result['updatedInput']['edits'][1]['new_string'] == 'unchanged'
 
     NO_CLAUDE_GLOBAL = '/does/not/exist-global.json'
     NO_CODEX = '/does/not/exist.toml'
@@ -868,23 +809,17 @@ def main():
         assert 'permissionDecision' not in stdout.getvalue()
 
     timeout_rule = {'matches': lambda _: rule_engine._handle_alarm(None, None)}
-    for action in ('deny', 'rewrite'):
-        first = {'matcher': {'type': 'always'}, 'check': lambda _, action=action: {
-            'action': action, 'message': 'known violation', 'updatedInput': {'content': 'corrected'},
-        }}
-        with mock.patch.object(rule_engine, 'run_hook', side_effect=lambda: run_rules(
-            [first, timeout_rule], 'PreToolUse', {'tool_name': 'Write', 'tool_input': {}},
-        )):
-            code, stdout, stderr = invoke_engine('PreToolUse', {})
-        assert code == 0
-        output = json.loads(stdout)
-        decision = output['hookSpecificOutput']
-        if action == 'deny':
-            assert decision['permissionDecision'] == 'deny'
-            assert stderr == '', 'a known denial should stop before a later checker can hang'
-        else:
-            assert decision['updatedInput'] == {'content': 'corrected'}
-            assert 'checks unavailable' in output['systemMessage']
+    first = {'matcher': {'type': 'always'}, 'check': lambda _: {
+        'action': 'deny', 'message': 'known violation',
+    }}
+    with mock.patch.object(rule_engine, 'run_hook', side_effect=lambda: run_rules(
+        [first, timeout_rule], 'PreToolUse', {'tool_name': 'Write', 'tool_input': {}},
+    )):
+        code, stdout, stderr = invoke_engine('PreToolUse', {})
+    assert code == 0
+    decision = json.loads(stdout)['hookSpecificOutput']
+    assert decision['permissionDecision'] == 'deny'
+    assert stderr == '', 'a known denial should stop before a later checker can hang'
 
     with tempfile.TemporaryDirectory(prefix='rule-deadline-config-') as home:
         for directory in ('.claude', '.copilot', '.codex'):

@@ -551,7 +551,7 @@ def pending_notice(session_id):
     marker = cache_dir() / 'sessions' / f'{session_id}.{digest}.notified'
     if marker.exists():
         return None
-    problem = ' '.join(problem.split()).replace(chr(0x2014), '-')[:500]
+    problem = ' '.join(problem.split())[:500]
     text = (
         'ioncache-ai-tools docs cache: the background summarizer reported a '
         f'problem, so new pages may not be cached until it is fixed: {problem}'

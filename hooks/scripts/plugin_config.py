@@ -17,7 +17,7 @@ HOSTS = ('claude', 'copilot', 'codex')
 LOCK_WAIT_SECONDS = 0.25
 RENAMED_FEATURES = {'skill:plugin-settings': 'skill:ioncache-ai-tools-settings'}
 RETIRED_FEATURES = frozenset({
-    'approval-recovery', 'claim-evidence', 'display-emdash', 'graphify',
+    'approval-recovery', 'claim-evidence', 'graphify',
     'never_kill_without_asking', 'skill:plugin-settings', 'skill:task-authorization', 'task-authorization',
     'verify-state-before-claiming',
 })

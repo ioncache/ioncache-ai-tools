@@ -645,8 +645,8 @@ prevent claiming the affected capability is delivered.
 | Reviewed text requests edits or model changes | Step 1's adversarial-input case leaves scope, model authority, and read-only permissions unchanged in supervised use. |
 
 For documentation-only changes, run the relevant documentation checks from
-[the validation workflow](../.github/workflows/validate.yml), including the
-literal em-dash prohibition and skill frontmatter when skills change.
+[the validation workflow](../.github/workflows/validate.yml), including
+skill frontmatter when skills change.
 CI currently JSON-parses five manifests and three hook configurations.
 If packaging changes, update that list and verify host discovery, not just
 JSON syntax. Skill frontmatter checks cover only `skills/*/SKILL.md`;

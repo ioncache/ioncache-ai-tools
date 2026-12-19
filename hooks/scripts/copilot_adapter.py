@@ -12,7 +12,7 @@ import copilot_question
 import copilot_question_notice
 import review_source
 from docs_cache import DISTILLER_ENV
-from hook_adapter_common import ADAPTER_TIMEOUT_SECONDS, PATCH_REWRITE_REASON, InvocationDeadline, invocation_deadline, run_shared_hooks, unavailable
+from hook_adapter_common import ADAPTER_TIMEOUT_SECONDS, InvocationDeadline, invocation_deadline, run_shared_hooks, unavailable
 from plugin_config import enabled, synchronize
 
 
@@ -113,7 +113,6 @@ def pre_tool_use(data, completed_outputs=None):
             if question is not None:
                 hook_input['_ioncache_native_question'] = question
                 copilot_question_notice.observe(data, None, user_warning)
-    rewrite = None
     for name, args in normalized_tools(data):
         outputs = run_shared_hooks('PreToolUse', {
             **hook_input, 'tool_name': name, 'tool_input': args,
@@ -126,25 +125,7 @@ def pre_tool_use(data, completed_outputs=None):
                     'permissionDecision': 'deny',
                     'permissionDecisionReason': decision['permissionDecisionReason'],
                 }
-            if 'updatedInput' in decision:
-                rewrite = decision['updatedInput']
-    if rewrite is None:
-        return docs_cache_hook(docs_cache.copilot_pre, data) if completed_outputs is None else None
-    if data['toolName'] == 'apply_patch':
-        return {
-            'permissionDecision': 'deny',
-            'permissionDecisionReason': PATCH_REWRITE_REASON,
-        }
-    original = data['toolArgs']
-    modified = dict(json.loads(original) if isinstance(original, str) else original)
-    if 'content' in rewrite:
-        modified['file_text'] = rewrite['content']
-    elif 'new_string' in rewrite:
-        modified['new_str'] = rewrite['new_string']
-    else:
-        raise ValueError('unsupported rule rewrite for Copilot tool')
-    # A rewrite must not grant permission that the user's normal policy denies.
-    return {'modifiedArgs': modified}
+    return docs_cache_hook(docs_cache.copilot_pre, data) if completed_outputs is None else None
 
 
 def run_hook(event, data):

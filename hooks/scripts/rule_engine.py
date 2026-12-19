@@ -17,7 +17,7 @@ import shlex
 import signal
 import sys
 
-from hook_adapter_common import AmbiguousPatchHeader, PATCH_REWRITE_REASON, patch_inputs, unavailable
+from hook_adapter_common import AmbiguousPatchHeader, patch_inputs, unavailable
 from plugin_config import defaults, synchronize
 
 try:
@@ -315,22 +315,6 @@ def merge_pre_tool_use(results):
                 'permissionDecisionReason': deny.get('message'),
             }
         }
-    rewrites = [r for r in results if r and r.get('action') == 'rewrite']
-    if len(rewrites) > 1:
-        print(
-            f'rule-engine: {len(rewrites)} rules returned a rewrite for the same event; '
-            "only the first is applied, the rest are silently dropped (see spec's known limitation)",
-            file=sys.stderr,
-        )
-    rewrite = rewrites[0] if rewrites else None
-    if rewrite:
-        return {
-            'hookSpecificOutput': {
-                'hookEventName': 'PreToolUse',
-                'updatedInput': rewrite.get('updatedInput'),
-            },
-            'systemMessage': rewrite.get('systemMessage'),
-        }
     return None
 
 
@@ -348,7 +332,7 @@ def merge_user_prompt_submit(results):
 
 def _validated_result(result, rule_name):
     """A scripted rule's check() is arbitrary code; it can return
-    anything, not just the {action, message/updatedInput} shape the
+    anything, not just the {action, message} shape the
     merge functions expect. Validating here, inside the same per-rule
     try/except resolve_action already runs in, means a malformed result
     from one rule degrades to "no action from this rule" instead of
@@ -527,7 +511,7 @@ def load_rules_for_event(rules_dir, event, disabled_rule_ids=None):
 
     Use this to evaluate a rule directory for ``PreToolUse`` or
     ``UserPromptSubmit``. For example, to omit a rule for one evaluation:
-    ``load_rules_for_event('hooks/rules', 'PreToolUse', {'fix_emdash'})``.
+    ``load_rules_for_event('hooks/rules', 'PreToolUse', {'no_broad_process_kill'})``.
     Disabled IDs are filenames without extensions; disabled Python rules
     are not imported. Bundled rules absent from the shipped configuration
     catalog are also excluded. Explicit custom rule directories have no
@@ -563,28 +547,18 @@ def load_rules_for_event(rules_dir, event, disabled_rule_ids=None):
 
 
 def run_patch_rules(rules, hook_input):
-    rewrite_needed = False
     patch = hook_input['tool_input']['command']
     try:
         edits = patch_inputs(patch)
     except AmbiguousPatchHeader as error:
         return merge_pre_tool_use([{'action': 'deny', 'message': str(error)}])
     for item in edits:
-        try:
-            output = run_rules(rules, 'PreToolUse', {
-                **hook_input, 'tool_name': 'Edit', 'tool_input': item,
-            })
-        except RuleDeadline as error:
-            decision = (error.output or {}).get('hookSpecificOutput', {})
-            if rewrite_needed or 'updatedInput' in decision:
-                error.output = merge_pre_tool_use([{'action': 'deny', 'message': PATCH_REWRITE_REASON}])
-            raise
+        output = run_rules(rules, 'PreToolUse', {
+            **hook_input, 'tool_name': 'Edit', 'tool_input': item,
+        })
         decision = (output or {}).get('hookSpecificOutput', {})
         if decision.get('permissionDecision') == 'deny':
             return output
-        rewrite_needed |= 'updatedInput' in decision
-    if rewrite_needed:
-        return merge_pre_tool_use([{'action': 'deny', 'message': PATCH_REWRITE_REASON}])
     return None
 
 

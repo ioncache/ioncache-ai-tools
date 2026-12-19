@@ -10,7 +10,7 @@ import plugin_config as config
 HOOK_SETTINGS = frozenset({
     'answer-questions', 'answer-questions-research', 'answer-questions-warning-deduplication',
     'autonomous-development-explicit-only', 'block_raw_worktree_add',
-    'context-handoff', 'docs-cache', 'fix_emdash', 'no_broad_process_kill', 'no-manual-lockfile-edit',
+    'context-handoff', 'docs-cache', 'no_broad_process_kill', 'no-manual-lockfile-edit',
     'no_manual_lockfile_edit_bash', 'plugin-settings-ui', 'prompt-output-renderer', 'response-validation',
 })
 INSTRUCTION_SETTINGS = frozenset({

@@ -62,7 +62,7 @@ Every skill's inputs, supported flags, defaults, and meanings are listed in
 
 Writing and implementation guidance lives in [../skills/](../skills/):
 `engineering-judgment`, `code-complexity`, `comments`,
-`documentation-writing`, `prompt-output`, `unit-tests`, and `security`.
+`documentation-writing`, `human-writing`, `prompt-output`, `unit-tests`, and `security`.
 Unit-test guidance adapts to the actual language and runner; Vitest conventions
 apply only to Vitest suites. Documentation guidance covers function and API
 documentation in any language, including Python docstrings, Javadoc and

@@ -173,7 +173,7 @@ pull in other categories, directly or through a generic composer.
 | Static source role | Current skills |
 | --- | --- |
 | Category-specific | `security`, `code-complexity`, `comments`, `unit-tests` |
-| Composable generic guidance | `engineering-judgment`, `documentation-writing` |
+| Composable generic guidance | `engineering-judgment`, `documentation-writing`, `human-writing` |
 | Workflow/interaction | `answer-questions`, `create-worktree`, `investigate`, `post-pr-review-comments`, `prompt-output`, `review-code`, `review-dependabot-pr`, `review-triage-loop`, `review-validate-fix-loop`, `triage-errors`, `verify-unresolved-pr-comments`, `write-pr-descriptions` |
 
 Keep this classification as static catalog/test metadata. It is not a runtime

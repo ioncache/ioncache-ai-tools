@@ -179,7 +179,8 @@ test or audit tools.
 | `/ioncache-ai-tools:engineering-judgment` | Enabled | Choose coherent solutions while honoring scope.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#engineering-judgment). |
 | `/ioncache-ai-tools:code-complexity` | Enabled | Keep functions cohesive and control nesting and parameter counts.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#code-complexity). |
 | `/ioncache-ai-tools:comments` | Enabled | Keep implementation comments purposeful and preserve API documentation.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#comments). |
-| `/ioncache-ai-tools:documentation-writing` | Enabled | Write direct documentation with clear sentences and standard punctuation.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#documentation-writing). |
+| `/ioncache-ai-tools:documentation-writing` | Enabled | Keep documentation accurate to its contract and apply the human-writing guidance to its wording.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#documentation-writing). |
+| `/ioncache-ai-tools:human-writing` | Enabled | Write prose that reads as written by a person, avoiding the patterns catalogued in Wikipedia's Signs of AI writing.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#human-writing). |
 | `/ioncache-ai-tools:prompt-output` | Enabled | Format a requested prompt as one copyable Markdown code block.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#prompt-output). |
 | `/ioncache-ai-tools:unit-tests` | Enabled | Write or review tests using the target language and framework.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#unit-tests). |
 | `/ioncache-ai-tools:security` | Enabled | Apply input-validation, authentication, and secret-handling standards.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#security). |
@@ -202,7 +203,6 @@ The names below are settings, not commands to invoke.
 | `hook:no-manual-lockfile-edit` | Enabled | Block direct lockfile edits through file tools; use the package manager instead.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 | `hook:no_manual_lockfile_edit_bash` | Enabled | Block recognized shell commands that directly edit lockfiles.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 | `hook:no_broad_process_kill` | Enabled | Block broad process termination; use an exact owned process target or native stop control.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
-| `hook:fix_emdash` | Enabled | Rewrite em-dashes in structured file edits and reject them in shell input or patch additions.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 
 #### Automatic services
 
@@ -239,7 +239,6 @@ independent of similarly named skills.
 | An action is denied | An attempted command or edit matched a plugin rule. The assistant should use the alternative shown in the rejection message, such as updating a dependency lockfile through the package manager instead of editing it by hand. Repeating the same blocked operation will not help. Your CLI may still ask for permission to run the replacement command. |
 | A checker is unavailable | The plugin could not run a check, for example because its settings could not be read. This is an error, not a verdict that your request is forbidden or safe to perform. The assistant can repair the reported problem or continue other work; remaining checks and normal CLI permissions still apply.<br><br>See [checker failure details](docs/guardrails.md#checker-failures). |
 | Review coordination | Reviews split work among several AI reviewers. Starting those reviewers, selecting their models, and collecting their results have not yet been fully tested together in real sessions on the supported CLIs. A run missing required review results is incomplete, even if none of the finished checks found problems.<br><br>See [review coordination details](docs/workflows.md#review-coordination). |
-| Response punctuation | The em-dash rule checks commands and file edits, not chat replies. Enabling `hook:fix_emdash` therefore does not guarantee that the assistant's answers will be free of em-dashes. |
 | Copilot child `/tmp` writes | A separate AI worker launched by Copilot can refuse to create temporary files under `/tmp`, even when the main assistant can write there. This has also happened with the plugin disabled and all tool permissions allowed, so changing those settings is not a confirmed fix.<br><br>Follow [github/copilot-cli#5441](https://github.com/github/copilot-cli/issues/5441) for updates. |
 
 These guardrails are **not a security boundary**. Unsupported tools and shell

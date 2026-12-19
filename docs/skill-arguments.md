@@ -281,7 +281,6 @@ On a fresh installation, all settings below are enabled except
 | `--hook:autonomous-development:explicit-only=STATE` | Unchanged | Control the tool guard that requires direct user invocation of autonomous development. Native invocation metadata remains separate. |
 | `--hook:block_raw_worktree_add=STATE` | Unchanged | Require worktree creation to use the configured setup helper. |
 | `--hook:docs-cache=STATE` | Unchanged | Control documentation caching, background fact distillation, and cache notices. |
-| `--hook:fix_emdash=STATE` | Unchanged | Control em-dash checks and rewrites for commands and file edits, not chat replies. |
 | `--hook:no-manual-lockfile-edit=STATE` | Unchanged | Block direct dependency-lockfile edits through file tools. |
 | `--hook:no_broad_process_kill=STATE` | Unchanged | Block broad process-termination commands while allowing specific process targets. |
 | `--hook:no_manual_lockfile_edit_bash=STATE` | Unchanged | Block recognized shell commands that directly edit dependency lockfiles. |
@@ -353,6 +352,7 @@ These flags control skill use, not whether the CLI displays the skill in its men
 | `--skill:create-worktree=STATE` | Unchanged | Control use of the configured worktree-creation skill; the setup helper remains available. |
 | `--skill:documentation-writing=STATE` | Unchanged | Control the documentation-writing guidance skill. |
 | `--skill:engineering-judgment=STATE` | Unchanged | Control the engineering-judgment skill and its load reminder. |
+| `--skill:human-writing=STATE` | Unchanged | Control the human-writing guidance skill. |
 | `--skill:investigate=STATE` | Unchanged | Control the read-only investigation skill. |
 | `--skill:ioncache-ai-tools-settings=STATE` | Unchanged | Control the settings skill; the standalone settings helper remains available. |
 | `--skill:post-pr-review-comments=STATE` | Unchanged | Control the PR comment-writing and posting skill. |
@@ -449,6 +449,14 @@ Accepts plain-language input; no fixed flags.
 | Input | Default | What it does |
 | --- | --- | --- |
 | Document, text, or writing task | Current request | Apply documentation standards to the requested README, guide, commit message, or other writing. |
+
+## human-writing
+
+Accepts plain-language input; no fixed flags.
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| Text to draft, edit or check | Current request | Draft or revise the prose so it avoids the patterns catalogued in Wikipedia's Signs of AI writing, repairing each by restoring the specific fact rather than swapping words. |
 
 ## prompt-output
 

@@ -558,15 +558,6 @@ class DocsCacheTests(unittest.TestCase):
         self.assertEqual(sum(output is not None for output in outputs), 1)
         self.assertIsNone(docs_cache.copilot_stop({'sessionId': 'same-session'}))
 
-    def test_notice_does_not_conflict_with_punctuation_guard(self):
-        self.run_distill(returncode=1, stderr=f'Not logged in{chr(0x2014)}sign in again.')
-        notice = self.notice()
-        self.assertNotIn(chr(0x2014), notice)
-        self.assertIn('Not logged in-sign in again.', notice)
-        self.assertIsNone(docs_cache.copilot_stop({
-            'sessionId': 's1', 'last_assistant_message': notice,
-        }))
-
     def test_expiry_warning_on_success_is_reported_then_cleared(self):
         self.run_distill(stderr='Warning: this sign-in ends between 2026-11-09 and 2026-11-12.')
         self.assertTrue(docs_cache.fresh_facts(self.key), 'a warning must not block storing')

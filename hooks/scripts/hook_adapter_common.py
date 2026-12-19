@@ -10,11 +10,6 @@ import time
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 ADAPTER_TIMEOUT_SECONDS = 25
-PATCH_REWRITE_REASON = (
-    'This patch contains added text that a rule would rewrite. '
-    'Remove em-dashes from the added text and resubmit the patch. '
-    'Patch context and removed lines must not be auto-rewritten.'
-)
 
 
 class InvocationDeadline(BaseException):
@@ -106,7 +101,7 @@ class AmbiguousPatchHeader(ValueError):
 
 
 def patch_inputs(patch):
-    """Check patch targets and added text without rewriting matching context."""
+    """Split a patch into one input per target file, with its added text."""
     inputs = []
     current = None
     operation = None
