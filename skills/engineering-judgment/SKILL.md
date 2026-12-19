@@ -79,9 +79,19 @@ Leave unrelated cleanup and speculative redesign out.
 
 ## Complete and check the change
 
+For a bug fix, first decide whether the state that triggered it is legitimate.
+If it is, handle it where the code broke. If it should never exist, fix what
+produced it. Do not add a guard, retry, default or fallback at the symptom.
+When the producer is outside the authorized scope, explain and ask, as "Keep
+the scope honest" requires.
+
 Check the affected behavior end to end at the relevant boundaries, including
 failure cases and compatibility. Use focused tests that distinguish the sound
-solution from the tempting local patch. Keep validation proportional.
+solution from the tempting local patch. Where a practical test path exists, see
+the check fail for the intended reason before the fix and pass after it. Before
+a behavior-preserving refactor, pin the current observable behavior first.
+Report which evidence you obtained, or why you could not. Keep validation
+proportional.
 
 When delegating, pass the relevant contracts, ownership constraints, authorized
 scope, and this decision order explicitly. Do not assume workers inherit the
@@ -99,5 +109,6 @@ produce an architecture report or fixed checklist in every response.
 | Two callers apply the same pricing rule inconsistently | Fix the responsible domain rule and affected callers, not another caller-specific exception. |
 | An event field must change while old consumers remain deployed | Address consumer compatibility and rollout, not just the producer's output. |
 | A cache must coordinate across replicas | Check the actual deployment and consistency needs; process-local state may not solve the task. |
+| A null value crashes a renderer, but the loader should never emit it | Fix the loader and add a check that failed before the fix; do not add a null guard in the renderer. |
 | A helper might support more backends someday | Keep the current implementation unless a concrete boundary or requirement justifies abstraction. |
 | Only one service is authorized for edits, but its contract change needs another | Explain the dependency and request scope approval instead of breaking the consumer or editing it silently. |

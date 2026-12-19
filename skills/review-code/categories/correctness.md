@@ -8,6 +8,11 @@ Check supported behavior and reachable failure paths, recording applicability:
   suppression (such as `eslint-disable`, `@ts-ignore`, or `# type: ignore`)
   silences. Report it when it hides a reachable defect covered by a correctness
   or safety check, not when it suppresses only a style rule.
+- Guards that mask an upstream defect: a guard, default, clamp, retry or catch
+  added where a symptom surfaced, for a state that should never exist. Show from
+  the producer's contract, types or callers that the state is illegitimate, not
+  merely reachable. Anchor the finding at the added guard and name the producer
+  as the code to fix. A redundant check that masks nothing is style only.
 - Races against cached or asynchronous state, stale reads and interrupted work.
 - Cleanup and teardown that stop at the first failure or leave partial state.
 - Changed batching, enumeration, cleanup and retries: pagination, maximum sizes,
