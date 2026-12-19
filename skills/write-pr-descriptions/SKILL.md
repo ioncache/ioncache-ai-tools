@@ -34,6 +34,15 @@ Cover the issue, how it happens, its effect, the fix, and relevant non-code back
 These are content requirements, not mandatory headings. Details is an explanation,
 not a diff specification or file inventory.
 
+Also cover these when a reviewer would otherwise ask:
+
+- the alternative not taken, and why
+- behavior changes that existing users or callers will notice, such as breaking
+  changes, changed defaults, and migrations
+- the deliberate limits of the fix
+
+State them as facts about the code, not as reassurance.
+
 Pair every how-it-works statement with its reason in the same sentence or bullet:
 why the approach is needed or why the behavior matters. Preserve reasoning and
 benefit when shortening. Avoid repetition, but retain necessary explanations
