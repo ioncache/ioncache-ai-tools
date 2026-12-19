@@ -16,6 +16,21 @@ affect it.
 If the topic to investigate wasn't given when this command was invoked, ask for
 it: what feature, workflow, or system should be traced?
 
+## Process
+
+Trace the flow through the code, then follow consumers that reference a name or
+shape without importing the symbol, because a symbol search misses them. Do this
+where the coupling exists:
+
+- serialized field names and API responses read by other services or languages
+- database columns and data persisted by older versions
+- environment variables and feature flags
+- string-keyed or reflective lookups
+- the dependency's source at the pinned version, when behavior depends on it
+
+When such a consumer is outside the readable scope, say so instead of assuming
+there is none.
+
 ## Output Format
 
 Structure your findings as:
