@@ -108,6 +108,7 @@
     "skill:create-worktree": true,
     "skill:documentation-writing": true,
     "skill:engineering-judgment": true,
+    "skill:human-writing": true,
     "skill:investigate": true,
     "skill:ioncache-ai-tools-settings": true,
     "skill:post-pr-review-comments": true,

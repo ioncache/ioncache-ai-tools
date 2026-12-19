@@ -54,6 +54,9 @@ write "This PR updates the code so that...", never "This PR records..." or
 ## Style and exclusions
 
 - Keep prose and bullets brief. Use bullet lists, never comma-separated lists.
+- For word choice and phrasing, also use the enabled
+  [../human-writing/SKILL.md](../human-writing/SKILL.md); this skill's layout
+  rules take precedence.
 - Use natural capitalization and useful punctuation; short forms are fine.
 - Keep each body paragraph and bullet on one unbroken line; do not hand-wrap.
 - Use complete URLs for issues, PRs, and docs, including template references.

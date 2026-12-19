@@ -179,7 +179,8 @@ test or audit tools.
 | `/ioncache-ai-tools:engineering-judgment` | Enabled | Choose coherent solutions while honoring scope.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#engineering-judgment). |
 | `/ioncache-ai-tools:code-complexity` | Enabled | Keep functions cohesive and control nesting and parameter counts.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#code-complexity). |
 | `/ioncache-ai-tools:comments` | Enabled | Keep implementation comments purposeful and preserve API documentation.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#comments). |
-| `/ioncache-ai-tools:documentation-writing` | Enabled | Write direct documentation with clear sentences and standard punctuation.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#documentation-writing). |
+| `/ioncache-ai-tools:documentation-writing` | Enabled | Keep documentation accurate to its contract and apply the human-writing guidance to its wording.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#documentation-writing). |
+| `/ioncache-ai-tools:human-writing` | Enabled | Write prose that reads as written by a person, avoiding the patterns catalogued in Wikipedia's Signs of AI writing.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#human-writing). |
 | `/ioncache-ai-tools:prompt-output` | Enabled | Format a requested prompt as one copyable Markdown code block.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#prompt-output). |
 | `/ioncache-ai-tools:unit-tests` | Enabled | Write or review tests using the target language and framework.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#unit-tests). |
 | `/ioncache-ai-tools:security` | Enabled | Apply input-validation, authentication, and secret-handling standards.<br><br>Task arguments: [Argument details](docs/skill-arguments.md#security). |
