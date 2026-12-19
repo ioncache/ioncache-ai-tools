@@ -72,6 +72,15 @@ Include supporting callers, tests, configuration, and documentation needed
 for the requested outcome. For contract or data changes, account for affected
 consumers and rollout or migration needs.
 
+Remove in the same change whatever the change leaves unused: code, tests,
+configuration, and documentation that nothing references any more. Orphans the
+change creates are part of the requested outcome. Dead code that was already
+unused is unrelated cleanup and stays out. When every consumer of an internal
+interface is in scope, migrate them and delete the old path instead of adding a
+shim. When consumers are external or deployed independently, keep compatibility
+and plan the rollout. Confirm a rename or sweep is complete with a search that
+also covers strings, docs, and examples.
+
 Honor explicit file, service, behavior, and action limits. If the sound solution
 exceeds them, explain the dependency and ask for approval. Do not silently widen
 the work or ship a local workaround that leaves the known problem elsewhere.
