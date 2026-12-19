@@ -16,9 +16,24 @@ affect it.
 If the topic to investigate wasn't given when this command was invoked, ask for
 it: what feature, workflow, or system should be traced?
 
+## Process
+
+When the question asks why code is shaped this way, or its behavior looks
+deliberate or odd, read the change history before answering: `git log -L` or
+`-S` and `git blame` for the lines in question, then the pull request with
+`gh pr view <n> --comments`. Cite what the authors wrote, mark what you infer,
+and say what the record does not settle. Without `gh`, say so and use `git`
+alone. Skip history for questions about how the code works today, so `gh` is
+called only when the question needs it.
+
 ## Output Format
 
 Structure your findings as:
+
+### Summary
+
+Two to four bullets that answer the question. State the interpreted scope when
+the request was ambiguous, and correct a wrong premise in the question.
 
 ### Entry Point
 
@@ -47,3 +62,10 @@ occur as part of this flow.
 
 Anything notable, non-obvious behavior, potential issues, coupling between
 systems, undocumented assumptions.
+
+### Claims
+
+A claim with no tag was read at a cited `file:line`. Tag only the exceptions:
+`inferred` for a claim reasoned from code rather than read (dynamic dispatch,
+code not read in full), and `unverified` for a claim not checked at all. Report
+an empty search as a finding, such as "no other callers found searching X".
