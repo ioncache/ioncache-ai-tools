@@ -1361,3 +1361,14 @@ def check_progress_text():
         "                reviewer:    perf"])
     snapshot["closed"] = {"outcome": "complete"}
     assert review_runner.progress_message(snapshot).endswith("\n  ended         complete")
+    assert set(review_runner.ROLE_NAMES) == set(review_run.ROLES)
+    others = [worker("finding-validator", "claims", "registered", "2026-12-14T14:51:12+00:00"),
+              worker("merge-adjudicator", "merge", "registered", "2026-12-14T14:51:12+00:00"),
+              worker("publication-inspector", "posting", "registered", "2026-12-14T14:51:12+00:00"),
+              worker("coordinator", "run", "registered", "2026-12-14T14:51:12+00:00")]
+    lines = review_runner.progress_message({**snapshot, "closed": None, "workers": others}).splitlines()
+    assert lines[-4:] == [
+        "  running       validator:         claims   0m 00s",
+        "                merge adjudicator: merge    0m 00s",
+        "                inspector:         posting  0m 00s",
+        "                coordinator:       run      0m 00s"]
