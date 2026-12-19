@@ -26,6 +26,9 @@ ROLE_GROUPS = (
     ("category-reviewer", "reviewers"), ("report-adjudicator", "adjudicators"),
     ("finding-validator", "validators"), ("merge-adjudicator", "merge"),
     ("publication-inspector", "inspectors"), ("coordinator", "coordinators"))
+ROLE_NAMES = {
+    "category-reviewer": "reviewer", "report-adjudicator": "adjudicator", "finding-validator": "validator",
+    "merge-adjudicator": "merge adjudicator", "publication-inspector": "inspector", "coordinator": "coordinator"}
 ACTIVE = ("registered", "launching")
 BAR_WIDTH = 10
 
@@ -62,10 +65,10 @@ def progress_view(snapshot, label=None):
         "title": label or "", "started": started.strftime("%H:%M"), "elapsed": snapshot["elapsed_seconds"],
         "groups": groups,
         "queued": sum(row["status"] == "reserved" for row in workers),
-        "running": [{"name": worker_name(row),
+        "running": [{"role": ROLE_NAMES[row["role"]], "name": worker_name(row),
                      "seconds": None if row["since"] is None else max(0, int(observed - review_run.instant(row["since"])))}
                     for row in workers if row["status"] in ACTIVE],
-        "failed": [{"name": worker_name(row), "seconds": run_seconds(row)}
+        "failed": [{"role": ROLE_NAMES[row["role"]], "name": worker_name(row), "seconds": run_seconds(row)}
                    for row in workers if row["status"] in ("failed", "cancelled")],
         "incomplete": [worker_name(row) for row in workers if row["result"] == "incomplete"],
         "ended": None if snapshot["closed"] is None else snapshot["closed"]["outcome"],
@@ -79,14 +82,17 @@ def progress_message(snapshot, label=None):
              f"{group['done']}/{group['total']}") for group in view["groups"]]
     if view["queued"]:
         rows.append(("queued", str(view["queued"])))
+    role_width = max([len(item["role"]) for item in view["running"] + view["failed"]], default=0) + 1
     width = max([len(item["name"]) for item in view["running"]], default=0)
     for index, item in enumerate(view["running"]):
         seconds = "starting" if item["seconds"] is None else duration(item["seconds"])
-        rows.append(("running" if index == 0 else "", f"{item['name'].ljust(width)}  {seconds}"))
+        rows.append(("running" if index == 0 else "",
+                     f"{(item['role'] + ':').ljust(role_width)} {item['name'].ljust(width)}  {seconds}"))
     failed_width = max([len(item["name"]) for item in view["failed"]], default=0)
     for index, item in enumerate(view["failed"]):
         ran = "" if item["seconds"] is None else f"  ran {duration(item['seconds'])}"
-        rows.append(("failed" if index == 0 else "", item["name"].ljust(failed_width) + ran))
+        rows.append(("failed" if index == 0 else "",
+                     f"{(item['role'] + ':').ljust(role_width)} {item['name'].ljust(failed_width)}{ran}"))
     rows += [("incomplete" if index == 0 else "", name) for index, name in enumerate(view["incomplete"])]
     if view["ended"] is not None:
         rows.append(("ended", view["ended"]))

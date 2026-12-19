@@ -5,7 +5,7 @@ const MANIFEST = '/private/reports/launches.json';
 const VIEW = {
   title: 'project (target)', started: '13:38', elapsed: 5, queued: 1, failed: [], incomplete: [], ended: null,
   groups: [{ label: 'reviewers', done: 0, total: 2, filled: 0, width: 10 }],
-  running: [{ name: 'security', seconds: 3 }],
+  running: [{ role: 'reviewer', name: 'security', seconds: 3 }],
 };
 const RUNNING = { enabled: true, done: false, view: VIEW };
 
@@ -426,7 +426,7 @@ test('foreground work shows changed progress without repeating unchanged heartbe
   await state.clock.advance(5000);
   expect(await band($)).toContain('0m 30s');
   expect(returned).toBe(false);
-  state.snapshot = viewOf({ running: [{ name: 'assessment', seconds: 1 }] });
+  state.snapshot = viewOf({ running: [{ role: 'adjudicator', name: 'assessment', seconds: 1 }] });
   await state.clock.advance(5000);
   expect(await band($)).toContain('assessment');
   expect(state.notices).toEqual([]);
@@ -509,7 +509,7 @@ test('concurrent calls for the same manifest do not duplicate or stop an existin
   state.result = { result: { stdout: '', stderr: 'Controller already running', interrupted: false }, isError: true };
   expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
   expect(await band($)).toContain('security');
-  state.snapshot = viewOf({ running: [{ name: 'assessment', seconds: 1 }] });
+  state.snapshot = viewOf({ running: [{ role: 'adjudicator', name: 'assessment', seconds: 1 }] });
   await state.clock.advance(30000);
   expect(await band($)).toContain('assessment');
   expect(state.notices).toEqual([]);
@@ -582,13 +582,13 @@ test('the band lists each running worker with its time, the run totals and any f
       { label: 'reviewers', done: 11, total: 12, filled: 9, width: 10 },
       { label: 'adjudicators', done: 0, total: 4, filled: 0, width: 10 },
     ],
-    running: [{ name: 'unit-tests', seconds: 130 }, { name: 'privacy', seconds: 45 }, { name: 'comments', seconds: null }],
-    failed: [{ name: 'security', seconds: 182 }, { name: 'design', seconds: null }], ended: null,
+    running: [{ role: 'adjudicator', name: 'unit-tests', seconds: 130 }, { role: 'reviewer', name: 'privacy', seconds: 45 }, { role: 'adjudicator', name: 'comments', seconds: null }],
+    failed: [{ role: 'reviewer', name: 'security', seconds: 182 }, { role: 'adjudicator', name: 'design', seconds: null }], ended: null,
   });
   await run($);
   const drawn = await band($);
   for (const text of ['started 13:38', '1h 13m 12s', 'reviewers', '█████████', '░', ' 11/12', 'adjudicators',
-    'queued', 'unit-tests', '2m 10s', 'privacy', '0m 45s', 'comments', 'starting', 'failed', 'security', 'ran 3m 02s', 'design']) {
+    'queued', 'adjudicator:', 'reviewer:', 'unit-tests', '2m 10s', 'privacy', '0m 45s', 'comments', 'starting', 'failed', 'security', 'ran 3m 02s', 'design']) {
     expect(drawn).toContain(text);
   }
   expect(drawn).not.toContain('\\u001b');
