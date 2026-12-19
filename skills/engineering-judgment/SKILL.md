@@ -39,12 +39,21 @@ composer. Reading source does not add review purposes.
    or services when the change reaches them, not every service by default.
 3. Identify who owns each affected responsibility and what must remain true.
    Consider deployment topology, failure behavior, and compatibility when
-   relevant. A fix that works in one process may fail across replicas.
+   relevant. A fix that works in one process may fail across replicas. For an
+   operation that changes persistent state, ask what happens if it runs twice or
+   crashes partway: derive the work from current state and make leftovers
+   recognizable as stale. Ask whether concurrent actors write the same target,
+   and give each its own target before adding a lock.
 4. Use actual consumers, supported behavior, and documented load as evidence.
    Do not invent another service's contract or requirements. If missing context
    changes the choice materially, ask or report the limitation.
 
 ## Choose the solution
+
+When a change crosses a function or module boundary, name at least two
+candidate shapes before applying the order below. Include the one you would
+build if the new requirement had existed from the start. This is reasoning, not
+a report to produce.
 
 Evaluate choices in this order:
 
