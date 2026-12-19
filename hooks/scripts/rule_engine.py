@@ -527,7 +527,7 @@ def load_rules_for_event(rules_dir, event, disabled_rule_ids=None):
 
     Use this to evaluate a rule directory for ``PreToolUse`` or
     ``UserPromptSubmit``. For example, to omit a rule for one evaluation:
-    ``load_rules_for_event('hooks/rules', 'PreToolUse', {'fix_emdash'})``.
+    ``load_rules_for_event('hooks/rules', 'PreToolUse', {'no_broad_process_kill'})``.
     Disabled IDs are filenames without extensions; disabled Python rules
     are not imported. Bundled rules absent from the shipped configuration
     catalog are also excluded. Explicit custom rule directories have no

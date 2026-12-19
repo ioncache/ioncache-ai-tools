@@ -210,7 +210,7 @@ async function releaseEntry(root, version, range) {
     })
   let entry = ''
   for await (const chunk of generator.write()) entry += chunk
-  return entry.trimEnd().replaceAll('\u2014', ', ') + '\n\n'
+  return entry.trimEnd() + '\n\n'
 }
 
 /**

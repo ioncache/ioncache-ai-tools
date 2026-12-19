@@ -18,7 +18,6 @@ import uuid
 import pytest
 
 from classify_question import QUESTION_CONTRACT, marker_path
-import block_emdash_turn
 import docs_cache
 import scope_review
 import turn_guard as guard
@@ -761,33 +760,6 @@ class TurnGuardTests(unittest.TestCase):
                 except ProcessLookupError:
                     pass
             process.communicate(timeout=5)
-
-    def test_emdash_block_survives_unavailable_turn_state(self):
-        cache = Path(self.env['HOME']) / '.cache'
-        cache.mkdir(parents=True)
-        (cache / 'ioncache-ai-tools').write_text('not a directory')
-        result = subprocess.run(
-            [sys.executable, block_emdash_turn.__file__],
-            input=json.dumps({**self.data, 'last_assistant_message': f'Bad{chr(0x2014)}punctuation'}),
-            capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)['decision'], 'block')
-        self.assertEqual(result.stderr, '')
-
-    def test_emdash_correction_preserves_the_question_turn(self):
-        self.prompt('Why does this happen?')
-        identity = self.state()['id']
-        result = subprocess.run(
-            [sys.executable, block_emdash_turn.__file__],
-            input=json.dumps({**self.data, 'last_assistant_message': f'Bad{chr(0x2014)}punctuation'}),
-            capture_output=True, text=True, check=True,
-        )
-        reason = json.loads(result.stdout)['reason']
-        guard.remember_continuation(self.data, reason)
-        self.assertIsNone(self.prompt(reason))
-        self.assertEqual(self.state()['id'], identity)
-        self.assertTrue(self.state()['question'])
 
     def test_hyphenated_mcp_mutation_cannot_bypass_question_or_scope_checks(self):
         fields = {'tool_name': 'mcp__issues__create-issue', 'tool_input': {'title': 'Unrequested'}}

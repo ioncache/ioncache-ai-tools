@@ -247,15 +247,8 @@ live-host gaps above.
 | Lockfiles | Direct edits through file tools or recognized shell commands | Edit the dependency manifest and run the package manager |
 | Broad process termination | Name-based commands and recognized process-group signals | Use an exact positive PID or native stop control for an owned or explicitly assigned process |
 | Worktrees | Raw `git worktree add` or `gwta` | Run the setup launcher at the path supplied in the denial; no skill load is required |
-| File punctuation | Shell input or added patch text containing em-dashes | Correct the command or added text; preserve patch context and literal filenames/data |
 | Skill opt-outs | Explicitly loading a disabled plugin skill | Continue the task with other available tools |
 
-Structured file edits containing em-dashes are rewritten without bypassing
-normal host permissions. For literal paths or search patterns containing that
-character, use structured file/search tools instead of changing the literal.
-For literal data writes or shell paths, use an ASCII-only command that constructs
-the character, for example Python `chr(0x2014)`. Write/Edit/MultiEdit content
-rewrites do not preserve literal em-dashes.
 Ambiguous patch-header whitespace is rejected; resubmit unpadded headers.
 
 These checks recognize common actions, not every shell construct or tool.
@@ -329,11 +322,8 @@ invoked review skills can also use model agents.
 
 ## Host coverage and limits
 
-The punctuation guard does not rewrite or block assistant display or
-final-response text. Stop hooks deliver cache notices, not punctuation
-correction loops. The `fix_emdash` file protections remain independent of
-assistant output. Separately, opt-in Claude response validation checks and
-rewrites supported responses before delivery:
+Stop hooks deliver cache notices, not correction loops. Opt-in Claude response
+validation checks and rewrites supported responses before delivery:
 [response-validation.md](response-validation.md).
 
 Copilot general-purpose workers can refuse `/tmp` writes before invoking tools,

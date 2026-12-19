@@ -81,22 +81,3 @@ jobs:
             grep -q '^description:' "$f" || { echo "missing description: $f"; exit 1; }
             echo "$f OK"
           done
-
-      - name: Check for literal em-dash
-        run: |
-          python3 -c "
-          import pathlib, sys
-          em_dash = chr(0x2014)
-          hits = []
-          for pattern in ('**/*.py', '**/*.md', '**/*.json', '**/*.js', '**/*.mjs', '**/*.ts'):
-              for path in pathlib.Path('.').glob(pattern):
-                  if any(part in {'.git', 'node_modules', '.venv', '.pytest_cache'} for part in path.parts):
-                      continue
-                  text = path.read_text(errors='ignore')
-                  if em_dash in text:
-                      hits.append(str(path))
-          if hits:
-              print('Literal em-dash found in:', *hits, sep='\n  ')
-              sys.exit(1)
-          print('No em-dash found')
-          "

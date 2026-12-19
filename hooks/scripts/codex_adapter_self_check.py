@@ -31,7 +31,6 @@ import pytest
 import yaml
 from self_check_support import inprocess_hooks, run_main, uses_process
 
-EM_DASH = chr(0x2014)
 CLEAN_PATCH = '*** Begin Patch\n*** Add File: safe.txt\n+clean\n*** End Patch'
 
 
@@ -269,12 +268,12 @@ class CodexAdapterTests(unittest.TestCase):
     def test_lifecycle_and_stop_preserve_question_state_until_next_instruction(self):
         self.assertIn('documentation-backed', str(self.invoke('SessionStart', source='startup')))
         self.assertIn('Question turn:', str(self.verified_question('Why does this happen?')))
-        output = self.invoke('Stop', last_assistant_message=f'Bad{EM_DASH}punctuation.')[0]
+        output = self.invoke('Stop', last_assistant_message='First response.')[0]
         self.assertEqual(output, {})
         self.assertTrue(self.marker.exists())
         self.invoke('PreCompact')
         self.assertIn('documentation-backed', str(self.invoke('SessionStart', source='compact')))
-        output = self.invoke('Stop', last_assistant_message='Corrected punctuation.', stop_hook_active=True)[0]
+        output = self.invoke('Stop', last_assistant_message='Second response.', stop_hook_active=True)[0]
         self.assertEqual(output, {})
         self.assertEqual(self.tool('apply_patch', {'command': CLEAN_PATCH}).get('permissionDecision'), 'deny')
         self.prompt('Apply the patch')
@@ -350,7 +349,7 @@ class CodexAdapterTests(unittest.TestCase):
                 ):
                     output = codex_adapter.run_hook('PreToolUse', {
                         **self.payload, 'tool_name': 'Write',
-                        'tool_input': {'file_path': 'x', 'content': f'a{EM_DASH}b'},
+                        'tool_input': {'file_path': 'x', 'content': 'a b'},
                     })
                 self.assertEqual(run.call_count, 2, 'No handler may start after invocation expiry')
                 cache.assert_not_called()
@@ -478,22 +477,9 @@ class CodexAdapterTests(unittest.TestCase):
                 self.assertIn('lockfile', output['permissionDecisionReason'])
                 self.assertNotIn('updatedInput', output)
 
-    def test_patch_checks_added_text_without_rewriting_context(self):
+    def test_later_file_denial_applies_after_an_earlier_clean_file(self):
         patch = (
-            f'*** Begin Patch\n*** Update File: safe.txt\n@@\n context{EM_DASH}text\n'
-            f'-old{EM_DASH}text\n+clean\n*** End Patch'
-        )
-        outputs = self.invoke('PreToolUse', tool_name='apply_patch', tool_input={'command': patch})
-        self.assertTrue(all(output == {} for output in outputs), outputs)
-        for added in (f'+new{EM_DASH}text', f'+prefix\n+later{EM_DASH}text'):
-            with self.subTest(added=added):
-                output = self.tool('apply_patch', {'command': patch.replace('+clean', added)})
-                self.assertEqual(output.get('permissionDecision'), 'deny', output)
-                self.assertNotIn('updatedInput', output)
-
-    def test_later_file_denial_wins_over_earlier_rewrite(self):
-        patch = (
-            f'*** Begin Patch\n*** Add File: safe.txt\n+new{EM_DASH}text\n'
+            '*** Begin Patch\n*** Add File: safe.txt\n+new text\n'
             '*** Delete File: yarn.lock\n*** End Patch'
         )
         output = self.tool('apply_patch', {'command': patch})
@@ -738,7 +724,7 @@ class CodexAdapterTests(unittest.TestCase):
                         'kill -TERM 00', 'kill -TERM +0',
                         'exec pkill worker', 'exec kill -TERM +0', "exec sed -i 's/a/b/' package-lock.json",
                         'MODE=review pkill worker', "if true; then sed -i 's/a/b/' package-lock.json; fi",
-                        f'echo a{EM_DASH}b', 'echo ready # status\npkill worker',
+                        'echo ready # status\npkill worker',
                         "echo ready; pkill worker\nprintf 'unfinished"):
             with self.subTest(command=command):
                 output = self.tool('Bash', {'command': command})
@@ -752,25 +738,6 @@ class CodexAdapterTests(unittest.TestCase):
                                      tool_input={'command': 'exec npm install --package-lock-only --ignore-scripts'}), [{}])
         self.assertEqual(self.invoke('PreToolUse', tool_name='Bash',
                                      tool_input={'command': 'kill -TERM 12345'}), [{}])
-
-    def test_literal_data_recovers_without_rewriting_paths_or_content(self):
-        original = f"printf 'a{EM_DASH}b' > 'literal{EM_DASH}.txt'"
-        denied = self.tool('Bash', {'command': original})
-        self.assertEqual(denied['permissionDecision'], 'deny')
-        script = (
-            'from pathlib import Path; '
-            'Path("literal" + chr(0x2014) + ".txt").write_text('
-            '"a" + chr(0x2014) + "b", encoding="utf-8")'
-        )
-        command = shlex.join([sys.executable, '-c', script])
-        self.assertNotIn(EM_DASH, command)
-        self.assertEqual(self.invoke('PreToolUse', tool_name='Bash',
-                                     tool_input={'command': command}), [{}])
-        subprocess.run(command, shell=True, check=True, cwd=self.project, env=self.env, timeout=5)
-        self.assertEqual((self.project / f'literal{EM_DASH}.txt').read_bytes(),
-                         f'a{EM_DASH}b'.encode('utf-8'))
-        self.assertEqual(self.tool('Bash', {'command': original})['permissionDecision'], 'deny')
-        self.assertIn('chr(0x2014)', denied['permissionDecisionReason'])
 
     @pytest.mark.process
     def test_process_denial_recovers_with_owned_pid_and_continued_work(self):
@@ -812,34 +779,19 @@ class CodexAdapterTests(unittest.TestCase):
                 self.assertIn('header whitespace', output['permissionDecisionReason'])
                 self.assertNotIn('updatedInput', output)
 
-    def test_patch_checks_text_after_non_lf_separators(self):
-        for separator in ('\f', chr(0x2028), chr(0x2029)):
-            with self.subTest(separator=repr(separator)):
-                patch = CLEAN_PATCH.replace('clean', f'before{separator}after{EM_DASH}text')
-                output = self.tool('apply_patch', {'command': patch})
-                self.assertEqual(output.get('permissionDecision'), 'deny', output)
-                self.assertNotIn('updatedInput', output)
-                self.assertEqual(self.tool('apply_patch', {'command': patch.replace(EM_DASH, ',')}), {})
-
     def test_codex_config_overrides_apply_to_normalized_patches(self):
         path = self.home / '.codex/config.toml'
         path.parent.mkdir()
-        global_config = '[ioncache-ai-tools]\ndisabled_rules = ["no-manual-lockfile-edit", "fix_emdash"]\n'
+        global_config = '[ioncache-ai-tools]\ndisabled_rules = ["no-manual-lockfile-edit"]\n'
         path.write_text(global_config)
-        patch = CLEAN_PATCH.replace('safe.txt', 'yarn.lock').replace('clean', EM_DASH)
+        patch = CLEAN_PATCH.replace('safe.txt', 'yarn.lock')
         self.assertEqual(self.tool('apply_patch', {'command': patch}), {})
         project_config = self.project / '.codex/ioncache-ai-tools.local.json'
         project_config.parent.mkdir()
-        project_config.write_text(json.dumps({'features': {'no-manual-lockfile-edit': True, 'fix_emdash': True}}))
+        project_config.write_text(json.dumps({'features': {'no-manual-lockfile-edit': True}}))
         output = self.tool('apply_patch', {'command': patch})
         self.assertEqual(output.get('permissionDecision'), 'deny', output)
         self.assertIn('lockfile', output['permissionDecisionReason'])
-
-    def test_stop_does_not_retry_already_visible_responses(self):
-        self.assertEqual(self.invoke('Stop', last_assistant_message='clean response'), [{}])
-        outputs = self.invoke('Stop', last_assistant_message=f'bad{EM_DASH}text')
-        self.assertEqual(outputs, [{}])
-        self.assertEqual(self.invoke('Stop', last_assistant_message='corrected', stop_hook_active=True), [{}])
 
     @pytest.mark.process
     def test_invalid_payloads_report_unavailability_without_granting_permission(self):

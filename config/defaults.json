@@ -39,7 +39,6 @@
     "docs-cache": true,
     "documentation-first": true,
     "engineering-judgment": true,
-    "fix_emdash": true,
     "no_broad_process_kill": true,
     "no-manual-lockfile-edit": true,
     "no_manual_lockfile_edit_bash": true,

@@ -203,7 +203,6 @@ The names below are settings, not commands to invoke.
 | `hook:no-manual-lockfile-edit` | Enabled | Block direct lockfile edits through file tools; use the package manager instead.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 | `hook:no_manual_lockfile_edit_bash` | Enabled | Block recognized shell commands that directly edit lockfiles.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 | `hook:no_broad_process_kill` | Enabled | Block broad process termination; use an exact owned process target or native stop control.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
-| `hook:fix_emdash` | Enabled | Rewrite em-dashes in structured file edits and reject them in shell input or patch additions.<br><br>[Documentation details](docs/guardrails.md#action-checks-and-autonomous-recovery) |
 
 #### Automatic services
 
@@ -240,7 +239,6 @@ independent of similarly named skills.
 | An action is denied | An attempted command or edit matched a plugin rule. The assistant should use the alternative shown in the rejection message, such as updating a dependency lockfile through the package manager instead of editing it by hand. Repeating the same blocked operation will not help. Your CLI may still ask for permission to run the replacement command. |
 | A checker is unavailable | The plugin could not run a check, for example because its settings could not be read. This is an error, not a verdict that your request is forbidden or safe to perform. The assistant can repair the reported problem or continue other work; remaining checks and normal CLI permissions still apply.<br><br>See [checker failure details](docs/guardrails.md#checker-failures). |
 | Review coordination | Reviews split work among several AI reviewers. Starting those reviewers, selecting their models, and collecting their results have not yet been fully tested together in real sessions on the supported CLIs. A run missing required review results is incomplete, even if none of the finished checks found problems.<br><br>See [review coordination details](docs/workflows.md#review-coordination). |
-| Response punctuation | The em-dash rule checks commands and file edits, not chat replies. Enabling `hook:fix_emdash` therefore does not guarantee that the assistant's answers will be free of em-dashes. |
 | Copilot child `/tmp` writes | A separate AI worker launched by Copilot can refuse to create temporary files under `/tmp`, even when the main assistant can write there. This has also happened with the plugin disabled and all tool permissions allowed, so changing those settings is not a confirmed fix.<br><br>Follow [github/copilot-cli#5441](https://github.com/github/copilot-cli/issues/5441) for updates. |
 
 These guardrails are **not a security boundary**. Unsupported tools and shell

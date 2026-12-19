@@ -12,7 +12,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 ADAPTER_TIMEOUT_SECONDS = 25
 PATCH_REWRITE_REASON = (
     'This patch contains added text that a rule would rewrite. '
-    'Remove em-dashes from the added text and resubmit the patch. '
+    'Resubmit the patch without the text the rule would rewrite. '
     'Patch context and removed lines must not be auto-rewritten.'
 )
 

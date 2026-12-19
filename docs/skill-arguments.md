@@ -281,7 +281,6 @@ On a fresh installation, all settings below are enabled except
 | `--hook:autonomous-development:explicit-only=STATE` | Unchanged | Control the tool guard that requires direct user invocation of autonomous development. Native invocation metadata remains separate. |
 | `--hook:block_raw_worktree_add=STATE` | Unchanged | Require worktree creation to use the configured setup helper. |
 | `--hook:docs-cache=STATE` | Unchanged | Control documentation caching, background fact distillation, and cache notices. |
-| `--hook:fix_emdash=STATE` | Unchanged | Control em-dash checks and rewrites for commands and file edits, not chat replies. |
 | `--hook:no-manual-lockfile-edit=STATE` | Unchanged | Block direct dependency-lockfile edits through file tools. |
 | `--hook:no_broad_process_kill=STATE` | Unchanged | Block broad process-termination commands while allowing specific process targets. |
 | `--hook:no_manual_lockfile_edit_bash=STATE` | Unchanged | Block recognized shell commands that directly edit dependency lockfiles. |

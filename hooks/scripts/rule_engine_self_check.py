@@ -34,7 +34,6 @@ def _load_module(path, name):
     return module
 
 
-fix_emdash = _load_module(os.path.join(RULES_DIR, 'fix_emdash.py'), 'fix_emdash')
 no_manual_lockfile_edit_bash = _load_module(
     os.path.join(RULES_DIR, 'no_manual_lockfile_edit_bash.py'), 'no_manual_lockfile_edit_bash'
 )
@@ -219,30 +218,11 @@ def check_copy_directory_changes():
                 assert result is expected, (command, result, expected)
 
 
-def check_emdash_line_boundaries():
-    dash = chr(0x2014)
-    cases = (
-        (f'# Explanation {dash}\nimportant_value = 1\n', '# Explanation, \nimportant_value = 1\n'),
-        (f'Paragraph {dash}\n\n  Next paragraph\n', 'Paragraph, \n\n  Next paragraph\n'),
-        (f'Before\r\n{dash} after\r\n', 'Before\r\n, after\r\n'),
-    )
-    for original, expected in cases:
-        for tool, field in (('Write', 'content'), ('Edit', 'new_string')):
-            result = fix_emdash.check({'tool_name': tool, 'tool_input': {field: original}})
-            assert result['updatedInput'][field] == expected, (tool, result)
-        result = fix_emdash.check({
-            'tool_name': 'MultiEdit',
-            'tool_input': {'edits': [{'old_string': 'old', 'new_string': original}]},
-        })
-        assert result['updatedInput']['edits'][0]['new_string'] == expected, result
-
-
 def main():
     check_rule_discovery()
     check_shell_tokens()
     check_copy_destinations()
     check_copy_directory_changes()
-    check_emdash_line_boundaries()
 
     # match_rule: always
     assert match_rule({'matcher': {'type': 'always'}}, {}) is True, 'always matcher should always match'
@@ -545,37 +525,6 @@ def main():
     for command, expected, label in lockfile_cases:
         got = no_manual_lockfile_edit_bash.matches({'tool_name': 'Bash', 'tool_input': {'command': command}})
         assert got is expected, f'no_manual_lockfile_edit_bash should {"" if expected else "not "}match {label}'
-
-    # fix_emdash: matches per tool type
-    em_dash = chr(0x2014)
-    assert (
-        fix_emdash.matches({'tool_name': 'Bash', 'tool_input': {'command': f'a{em_dash}b'}}) is True
-    ), 'fix_emdash should match a Bash command containing an em-dash'
-    assert (
-        fix_emdash.matches({'tool_name': 'Bash', 'tool_input': {'command': 'a-b'}}) is False
-    ), 'fix_emdash should not match a plain hyphen'
-
-    # fix_emdash: check denies Bash instead of rewriting (an inserted space
-    # could split one shell argument into two)
-    bash_result = fix_emdash.check({'tool_name': 'Bash', 'tool_input': {'command': f'one{em_dash}two', 'description': 'keep me'}})
-    assert bash_result['action'] == 'deny', 'fix_emdash should deny Bash rather than rewrite it'
-    assert isinstance(bash_result.get('message'), str) and bash_result['message'], 'deny should include a message'
-
-    # fix_emdash: check rewrites MultiEdit edits array, leaves unaffected edits untouched
-    multi_edit_result = fix_emdash.check(
-        {
-            'tool_name': 'MultiEdit',
-            'tool_input': {
-                'file_path': 'f.py',
-                'edits': [
-                    {'old_string': 'x', 'new_string': f'a{em_dash}b'},
-                    {'old_string': 'y', 'new_string': 'unchanged'},
-                ],
-            },
-        }
-    )
-    assert multi_edit_result['updatedInput']['edits'][0]['new_string'] == 'a, b'
-    assert multi_edit_result['updatedInput']['edits'][1]['new_string'] == 'unchanged'
 
     NO_CLAUDE_GLOBAL = '/does/not/exist-global.json'
     NO_CODEX = '/does/not/exist.toml'

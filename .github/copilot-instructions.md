@@ -83,7 +83,6 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   threshold and continuation. Child compactions are untouched; failures retain
   native recovery. Do not restore the old status-line/pending-file workflow
   or make `/clear` a continuation requirement.
-  `block_emdash_turn.py` is retained inactive source.
   Question markers (`classify_question.marker_path`) are keyed by session and
   agent identity. A marker requires a positively identified root-user prompt.
   The shared boundary uses `_ioncache_prompt_origin: "user"`; this is an
@@ -334,9 +333,7 @@ done
 ```
 
 [`.github/workflows/validate.yml`](workflows/validate.yml) also checks skill
-frontmatter and rejects literal U+2014 characters in Python,
-Markdown, JSON, and JavaScript files. Em-dash detection code and fixtures
-construct the character with `chr(0x2014)` to pass this source check.
+frontmatter.
 
 ## Hook and rule conventions
 
@@ -436,8 +433,6 @@ construct the character with `chr(0x2014)` to pass this source check.
   output, never repeated `additionalContext` or mandatory final-answer prose.
   Keep progress parsing at the Copilot boundary; shared handlers emit one JSON
   object. Never call the retained claim-evidence receipt path from cache delivery.
-- `fix_emdash.py` rewrites edit/write content but denies
-  Bash input: inserting whitespace could change shell arguments.
 
 ## Prompts, documentation, and local development
 

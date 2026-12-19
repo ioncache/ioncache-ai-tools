@@ -34,7 +34,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 import pytest
 from self_check_support import inprocess_hooks, run_main, uses_process
 
-EM_DASH = chr(0x2014)
 NATIVE_QUESTION_EVENTS = json.loads((ROOT / 'hooks/fixtures/copilot-question-events.json').read_text())
 
 
@@ -1018,7 +1017,7 @@ class CopilotAdapterTests(unittest.TestCase):
                     mock.patch.object(sys, 'stderr', io.StringIO()),
                 ):
                     output = copilot_adapter.run_hook('preToolUse', {
-                        **self.payload, 'toolName': 'create', 'toolArgs': {'path': 'x', 'file_text': f'a{EM_DASH}b'},
+                        **self.payload, 'toolName': 'create', 'toolArgs': {'path': 'x', 'file_text': 'a b'},
                     })
                 self.assertEqual(run.call_count, 2, 'No handler may start after invocation expiry')
                 cache.assert_not_called()
@@ -1200,12 +1199,12 @@ class CopilotAdapterTests(unittest.TestCase):
 
     def test_stop_does_not_retry_visible_text_or_clear_question_state(self):
         self.verified_question('Why is this different?')
-        path = self.write_events(self.transcript_events(f'Bad{EM_DASH}punctuation.'))
+        path = self.write_events(self.transcript_events('First response.'))
         output = self.invoke('agentStop', transcriptPath=str(path))[0]
         self.assertEqual(output, {})
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.tool('create', {'path': 'x', 'file_text': 'y'})['permissionDecision'], 'deny')
-        self.write_events(self.transcript_events('Corrected punctuation.'))
+        self.write_events(self.transcript_events('Second response.'))
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path), stop_hook_active=True)[0], {})
         self.prompt('Create the file')
         self.assertEqual(self.tool('create', {'path': 'x', 'file_text': 'y'}), {})
@@ -1307,15 +1306,14 @@ class CopilotAdapterTests(unittest.TestCase):
                 }))
         self.assertIsNotNone(docs_cache.pending_notice(self.payload['sessionId']))
 
-    def test_docs_cache_warning_does_not_depend_on_response_punctuation(self):
+    def test_docs_cache_warning_is_not_repeated_by_stop(self):
         status = self.home / '.cache/ioncache-ai-tools/docs-cache/distill-status.json'
         status.parent.mkdir(parents=True)
-        status.write_text(json.dumps({'problem': f'Not logged in{EM_DASH}retry', 'ts': time.time()}))
+        status.write_text(json.dumps({'problem': 'Not logged in, retry', 'ts': time.time()}))
         self.invoke('postToolUse', toolName='bash', toolArgs={'command': 'true'},
                     toolResult={'resultType': 'success', 'textResultForLlm': ''})
         notice = self.progress[-1]
-        self.assertNotIn(EM_DASH, notice)
-        path = self.write_events(self.transcript_events(f'{notice}\nBad{EM_DASH}punctuation'))
+        path = self.write_events(self.transcript_events(f'{notice}\nFirst response.'))
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
         path = self.write_events(self.transcript_events('Clean requested answer.'))
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
@@ -1352,41 +1350,10 @@ class CopilotAdapterTests(unittest.TestCase):
                 self.assertIn('header whitespace', output['permissionDecisionReason'])
                 self.assertNotIn('modifiedArgs', output)
 
-    def test_edits_and_writes_rewrite_only_new_text_without_granting_permission(self):
-        cases = [
-            ('create', {'path': 'x', 'file_text': f'a{EM_DASH}b'}, 'file_text'),
-            ('edit', {'path': 'x', 'old_str': f'old{EM_DASH}text', 'new_str': f'a{EM_DASH}b'}, 'new_str'),
-            ('str_replace_editor', {'command': 'insert', 'path': 'x', 'insert_line': 2, 'new_str': f'a{EM_DASH}b'}, 'new_str'),
-        ]
-        for name, args, field in cases:
-            with self.subTest(name=name):
-                output = self.tool(name, args)
-                self.assertEqual(output, {'modifiedArgs': {**args, field: 'a, b'}})
-        args = {'path': 'x', 'old_str': f'old{EM_DASH}text', 'new_str': 'clean'}
-        self.assertEqual(self.tool('edit', args), {})
-
-    def test_literal_data_recovers_without_rewriting_paths_or_content(self):
-        original = f"printf 'a{EM_DASH}b' > 'literal{EM_DASH}.txt'"
-        denied = self.tool('bash', {'command': original})
-        self.assertEqual(denied['permissionDecision'], 'deny')
-        script = (
-            'from pathlib import Path; '
-            'Path("literal" + chr(0x2014) + ".txt").write_text('
-            '"a" + chr(0x2014) + "b", encoding="utf-8")'
-        )
-        command = shlex.join([sys.executable, '-c', script])
-        self.assertNotIn(EM_DASH, command)
-        self.assertEqual(self.tool('bash', {'command': command}), {})
-        subprocess.run(command, shell=True, check=True, cwd=self.project, env=self.env, timeout=5)
-        self.assertEqual((self.project / f'literal{EM_DASH}.txt').read_bytes(),
-                         f'a{EM_DASH}b'.encode('utf-8'))
-        self.assertEqual(self.tool('bash', {'command': original})['permissionDecision'], 'deny')
-        self.assertIn('chr(0x2014)', denied['permissionDecisionReason'])
-
-    def test_lockfile_denial_wins_over_rewrite(self):
+    def test_lockfile_denial_covers_create_and_edit(self):
         for name, args in [
-            ('create', {'path': 'package-lock.json', 'file_text': EM_DASH}),
-            ('edit', {'path': 'pnpm-lock.yaml', 'old_str': 'x', 'new_str': EM_DASH}),
+            ('create', {'path': 'package-lock.json', 'file_text': 'x'}),
+            ('edit', {'path': 'pnpm-lock.yaml', 'old_str': 'x', 'new_str': 'y'}),
         ]:
             output = self.tool(name, args)
             self.assertEqual(output['permissionDecision'], 'deny')
@@ -1401,13 +1368,6 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertEqual(self.tool('apply_patch', patch), {})
         self.assertEqual(self.tool('apply_patch', {'input': patch}), {})
 
-    def test_patch_preserves_context_and_denies_only_added_emdashes(self):
-        patch = f'*** Begin Patch\n*** Update File: x\n@@\n context{EM_DASH}text\n-old{EM_DASH}text\n+clean\n*** End Patch'
-        self.assertEqual(self.tool('apply_patch', patch), {})
-        output = self.tool('apply_patch', patch.replace('+clean', f'+new{EM_DASH}text'))
-        self.assertEqual(output['permissionDecision'], 'deny')
-        self.assertNotIn('modifiedArgs', output)
-
     def test_large_patch_checks_last_target_within_hook_budget(self):
         patch = '*** Begin Patch\n' + ''.join(
             f'*** Add File: safe-{index}.txt\n+x\n' for index in range(1000)
@@ -1417,15 +1377,6 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(output['permissionDecision'], 'deny')
         self.assertIn('lockfile', output['permissionDecisionReason'])
-
-    def test_patch_checks_text_after_non_lf_separators(self):
-        for separator in ('\f', chr(0x2028), chr(0x2029)):
-            with self.subTest(separator=repr(separator)):
-                patch = f'*** Begin Patch\n*** Add File: safe.txt\n+before{separator}after{EM_DASH}text\n*** End Patch'
-                output = self.tool('apply_patch', patch)
-                self.assertEqual(output.get('permissionDecision'), 'deny', output)
-                self.assertNotIn('modifiedArgs', output)
-                self.assertEqual(self.tool('apply_patch', patch.replace(EM_DASH, ',')), {})
 
     def test_copilot_config_overrides_and_cross_host_union(self):
         global_path = self.home / '.copilot/ioncache-ai-tools.local.json'
@@ -1437,8 +1388,6 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'})['permissionDecision'], 'deny')
         self.write_config(self.project / '.claude/ioncache-ai-tools.local.json', {'disabledRules': [rule]})
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'}), {})
-        self.write_config(local_path, {'disabledRules': ['fix_emdash']})
-        self.assertEqual(self.tool('create', {'path': 'x', 'file_text': EM_DASH}), {})
 
     def test_malformed_copilot_config_pauses_features_without_replacing_preferences(self):
         config = self.home / '.copilot/ioncache-ai-tools.local.json'
@@ -1452,12 +1401,12 @@ class CopilotAdapterTests(unittest.TestCase):
 
     def test_stop_does_not_require_a_readable_transcript(self):
         events = self.transcript_events('clean')
-        events.insert(0, {'type': 'assistant.message', 'data': {'content': EM_DASH}})
-        events.insert(-1, {'type': 'assistant.message', 'agentId': 'child', 'data': {'content': EM_DASH}})
-        events.insert(-1, {'type': 'assistant.message', 'data': {'parentToolCallId': 'child', 'content': EM_DASH}})
+        events.insert(0, {'type': 'assistant.message', 'data': {'content': 'x'}})
+        events.insert(-1, {'type': 'assistant.message', 'agentId': 'child', 'data': {'content': 'x'}})
+        events.insert(-1, {'type': 'assistant.message', 'data': {'parentToolCallId': 'child', 'content': 'x'}})
         path = self.write_events(events)
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
-        path = self.write_events(self.transcript_events(f'bad{EM_DASH}text'))
+        path = self.write_events(self.transcript_events('second'))
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
         path.write_text('{invalid transcript')
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
@@ -1477,7 +1426,7 @@ class CopilotAdapterTests(unittest.TestCase):
 
     def test_completion_summary_does_not_trigger_a_visible_rewrite(self):
         self.prompt('Implement the requested change')
-        path = self.write_events(self.completion_events(f'Bad{EM_DASH}punctuation.'))
+        path = self.write_events(self.completion_events('Summary of the change.'))
         output = self.invoke('agentStop', transcriptPath=str(path))[0]
         self.assertEqual(output, {})
         events = self.completion_events('Only the observed result is reported.')
@@ -1486,7 +1435,7 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
 
     def test_stop_accepts_corrected_response_after_a_block(self):
-        old_events = self.transcript_events(EM_DASH)
+        old_events = self.transcript_events('first text')
         old_events[-1]['data']['input'] = {**self.payload, 'timestamp': 123455}
         corrected = [
             {'type': 'assistant.turn_start', 'data': {'turnId': 'correction'}},

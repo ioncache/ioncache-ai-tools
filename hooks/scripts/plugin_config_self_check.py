@@ -856,7 +856,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_invalid_model_restrictions_preserve_settings_for_repair(self):
         path = config.paths(self.project)['copilot'][1]
-        document = {'features': {'fix_emdash': False}, 'development_models': {'disallowed': 'fable'}}
+        document = {'features': {'no_broad_process_kill': False}, 'development_models': {'disallowed': 'fable'}}
         self.write(path, document)
         before = path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'lists'):
@@ -864,7 +864,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.write(path, {**document, 'development_models': {'disallowed': ['fable']}})
         settings = config.feature_settings(self.data)
-        self.assertIn('fix_emdash', settings.disabled)
+        self.assertIn('no_broad_process_kill', settings.disabled)
         self.assertNotIn('autonomous-development-model-policy', settings.disabled)
 
     def test_settings_skill_rename_migrates_all_hosts_and_scopes_without_losing_opt_outs(self):
@@ -943,7 +943,7 @@ class ConfigurationTests(unittest.TestCase):
         for complete, document in documents:
             with self.subTest(complete=complete, document=document):
                 self.write(path, document)
-                config.sync_file(path, older, complete=complete, updates={'fix_emdash': False})
+                config.sync_file(path, older, complete=complete, updates={'no_broad_process_kill': False})
                 stored = json.loads(path.read_text())
                 scope = stored['projects'][str(self.project)] if 'projects' in document else stored
                 self.assertIs(scope['features'].get(name), False)
@@ -951,7 +951,7 @@ class ConfigurationTests(unittest.TestCase):
                 stored = json.loads(path.read_text())
                 scope = stored['projects'][str(self.project)] if 'projects' in document else stored
                 self.assertFalse(scope['features'][name])
-                self.assertFalse(stored['features']['fix_emdash'])
+                self.assertFalse(stored['features']['no_broad_process_kill'])
                 stamp = path.stat().st_mtime_ns
                 config.sync_file(path, older, complete=complete)
                 self.assertEqual(path.stat().st_mtime_ns, stamp)
@@ -965,14 +965,14 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(scope=scope, enabled=enabled):
                 self.write(global_path, {'features': {}})
                 project_path.unlink(missing_ok=True)
-                document = {'features': {name: enabled, 'fix_emdash': False}}
+                document = {'features': {name: enabled, 'no_broad_process_kill': False}}
                 if scope == 'embedded':
                     document = {'features': {}, 'projects': {str(self.project): document}}
                 path = project_path if scope == 'project' else global_path
                 self.write(path, document)
 
                 snapshot = config.feature_settings(self.data)
-                self.assertEqual(snapshot.disabled, {'fix_emdash'} | DEFAULT_OFF)
+                self.assertEqual(snapshot.disabled, {'no_broad_process_kill'} | DEFAULT_OFF)
                 self.assertNotIn(name, snapshot.catalog)
                 self.assertFalse(config.enabled(name, self.data))
                 self.assertIsNone(guidance.run_hook('PreToolUse', tool))
@@ -996,43 +996,43 @@ class ConfigurationTests(unittest.TestCase):
         for stored, current in product(spellings, repeat=2):
             with self.subTest(stored=stored, current=current):
                 self.write(path, {'features': {}, 'projects': {
-                    str(stored): {'features': {'fix_emdash': False}},
+                    str(stored): {'features': {'no_broad_process_kill': False}},
                 }})
-                self.assertFalse(config.enabled('fix_emdash', {**self.data, 'cwd': str(current)}))
+                self.assertFalse(config.enabled('no_broad_process_kill', {**self.data, 'cwd': str(current)}))
                 with mock.patch.object(sys, 'argv', [
-                    'plugin_config.py', 'claude', '--project', str(current), '--feature', 'fix_emdash',
+                    'plugin_config.py', 'claude', '--project', str(current), '--feature', 'no_broad_process_kill',
                 ]), mock.patch.object(sys, 'stdout', io.StringIO()) as stdout:
                     config.main()
                 self.assertEqual(json.loads(stdout.getvalue()), {'enabled': False})
                 code, output, error = self.settings_command('--project', str(current), '--json', raw=True)
                 self.assertEqual(code, 0, error)
                 rows = {row['name']: row for group in json.loads(output)['groups'] for row in group['settings']}
-                self.assertFalse(rows['hook:fix_emdash']['effective'])
+                self.assertFalse(rows['hook:no_broad_process_kill']['effective'])
 
     def test_conflicting_project_aliases_keep_opt_outs_and_project_file_precedence(self):
         link = self.root / 'project-link'
         link.symlink_to(self.project, target_is_directory=True)
         path, local = config.paths(self.project)['claude']
-        entries = [(str(self.project), {'features': {'fix_emdash': True}}),
-                   (str(link), {'features': {'fix_emdash': False}})]
+        entries = [(str(self.project), {'features': {'no_broad_process_kill': True}}),
+                   (str(link), {'features': {'no_broad_process_kill': False}})]
         for ordered in (entries, list(reversed(entries))):
             with self.subTest(ordered=ordered):
                 self.write(path, {'features': {}, 'projects': dict(ordered)})
-                self.assertIn('fix_emdash', config.synchronize(str(self.project), persist=False, strict=True))
-                self.assertIn('fix_emdash', config.synchronize(str(link), persist=False, strict=True))
-                self.write(local, {'features': {'fix_emdash': True}})
-                self.assertNotIn('fix_emdash', config.synchronize(str(link), persist=False, strict=True))
+                self.assertIn('no_broad_process_kill', config.synchronize(str(self.project), persist=False, strict=True))
+                self.assertIn('no_broad_process_kill', config.synchronize(str(link), persist=False, strict=True))
+                self.write(local, {'features': {'no_broad_process_kill': True}})
+                self.assertNotIn('no_broad_process_kill', config.synchronize(str(link), persist=False, strict=True))
                 local.unlink()
 
     def test_unrelated_project_alias_failure_preserves_effective_settings(self):
         unrelated = self.root / 'unrelated-loop'
         unrelated.symlink_to(unrelated.name)
         path, local = config.paths(self.project)['claude']
-        self.write(path, {'features': {'fix_emdash': False}, 'projects': {
+        self.write(path, {'features': {'no-manual-lockfile-edit': False}, 'projects': {
             str(unrelated): {'features': {'no_broad_process_kill': False}},
-            str(self.project): {'features': {'fix_emdash': True, 'docs-cache': False}},
+            str(self.project): {'features': {'no-manual-lockfile-edit': True, 'docs-cache': False}},
         }})
-        self.write(local, {'features': {'fix_emdash': False}})
+        self.write(local, {'features': {'no-manual-lockfile-edit': False}})
         resolve = Path.resolve
 
         def fail_unrelated(target, *args, **kwargs):
@@ -1045,13 +1045,13 @@ class ConfigurationTests(unittest.TestCase):
                     mock.patch.object(Path, 'resolve', autospec=True, side_effect=fail_unrelated), \
                     mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
                 before = self.tree_state()
-                expected = {'fix_emdash', 'docs-cache'} | DEFAULT_OFF
+                expected = {'no-manual-lockfile-edit', 'docs-cache'} | DEFAULT_OFF
                 self.assertEqual(config.synchronize(str(self.project), strict=True, persist=False), expected)
                 code, output, error = self.settings_command('--json')
                 self.assertEqual(code, 0, error)
                 rows = {row['name']: row for group in json.loads(output)['groups'] for row in group['settings']}
                 self.assertTrue(rows['hook:no_broad_process_kill']['effective'])
-                self.assertFalse(rows['hook:fix_emdash']['effective'])
+                self.assertFalse(rows['hook:no-manual-lockfile-edit']['effective'])
                 self.assertEqual(self.tree_state(), before)
                 self.assertEqual(config.feature_settings(self.data).disabled, expected)
                 self.assertIn(str(unrelated), stderr.getvalue())
@@ -1141,17 +1141,17 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_project_overrides_inherit_defaults_and_cross_host_disables(self):
         paths = config.paths(self.project)
-        self.write(paths['copilot'][0], {'features': {'fix_emdash': False}})
-        self.write(paths['copilot'][1], {'features': {'fix_emdash': True, 'graphify': False}})
-        self.assertNotIn('fix_emdash', config.synchronize(str(self.project), 'copilot'))
-        self.assertEqual(json.loads(paths['copilot'][1].read_text()), {'features': {'fix_emdash': True}})
-        self.write(paths['claude'][1], {'features': {'fix_emdash': False}})
-        self.assertIn('fix_emdash', config.synchronize(str(self.project), 'copilot'))
+        self.write(paths['copilot'][0], {'features': {'no_broad_process_kill': False}})
+        self.write(paths['copilot'][1], {'features': {'no_broad_process_kill': True, 'graphify': False}})
+        self.assertNotIn('no_broad_process_kill', config.synchronize(str(self.project), 'copilot'))
+        self.assertEqual(json.loads(paths['copilot'][1].read_text()), {'features': {'no_broad_process_kill': True}})
+        self.write(paths['claude'][1], {'features': {'no_broad_process_kill': False}})
+        self.assertIn('no_broad_process_kill', config.synchronize(str(self.project), 'copilot'))
         self.assertEqual(set(json.loads(paths['copilot'][0].read_text())['features']), set(config.defaults()))
 
     def test_invalid_configuration_is_not_replaced_or_silently_enabled(self):
         path = self.root / 'invalid.json'
-        for text in ('{bad', '[]', '{"features":{"fix_emdash":"false"}}',
+        for text in ('{bad', '[]', '{"features":{"no_broad_process_kill":"false"}}',
                      '{"features":{"future-feature":"false"}}'):
             path.write_text(text)
             with self.subTest(text=text), self.assertRaises(ValueError):
@@ -1161,18 +1161,18 @@ class ConfigurationTests(unittest.TestCase):
     @pytest.mark.process
     def test_sync_preserves_symlinks_and_serializes_concurrent_writers(self):
         target = self.root / 'main.json'
-        self.write(target, {'features': {'fix_emdash': False, 'removed': True}})
+        self.write(target, {'features': {'no_broad_process_kill': False, 'removed': True}})
         link = self.root / 'worktree.json'
         link.symlink_to(target)
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _: config.sync_file(link, config.defaults()), range(8)))
         self.assertTrue(link.is_symlink())
         self.assertTrue(all(result == results[0] for result in results))
-        self.assertFalse(json.loads(target.read_text())['features']['fix_emdash'])
+        self.assertFalse(json.loads(target.read_text())['features']['no_broad_process_kill'])
 
     def test_failed_replace_preserves_the_original_file(self):
         path = self.root / 'settings.json'
-        original = '{"features":{"fix_emdash":false}}'
+        original = '{"features":{"no_broad_process_kill":false}}'
         path.write_text(original)
         with mock.patch.object(config.os, 'replace', side_effect=OSError('unavailable')):
             with self.assertRaises(OSError):
@@ -1196,17 +1196,17 @@ class ConfigurationTests(unittest.TestCase):
             ('replace', mock.patch.object(config.os, 'replace', side_effect=PermissionError('read-only directory'))),
         )
         for boundary, failure in failures:
-            self.write(path, {'features': {'fix_emdash': False}})
+            self.write(path, {'features': {'no_broad_process_kill': False}})
             original = path.read_text()
             with self.subTest(boundary=boundary), failure, mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
-                self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash'} | DEFAULT_OFF)
+                self.assertEqual(config.synchronize(str(self.project), 'claude'), {'no_broad_process_kill'} | DEFAULT_OFF)
                 self.assertIn('could not persist', stderr.getvalue())
                 self.assertNotIn('features paused', stderr.getvalue())
             self.assertEqual(path.read_text(), original)
 
     def test_unreadable_preferences_still_pause_features(self):
         path = config.paths(self.project)['claude'][0]
-        self.write(path, {'features': {'fix_emdash': False}})
+        self.write(path, {'features': {'no_broad_process_kill': False}})
         read_text = Path.read_text
 
         def unreadable(target, *args, **kwargs):
@@ -1222,7 +1222,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_explicit_sync_exits_nonzero_for_read_and_write_failures(self):
         path = config.paths(self.project)['claude'][0]
         for failure in ('parse', 'persist'):
-            self.write(path, {'features': {'fix_emdash': False}})
+            self.write(path, {'features': {'no_broad_process_kill': False}})
             if failure == 'parse':
                 path.write_text('{bad')
             original = path.read_text()
@@ -1244,7 +1244,7 @@ class ConfigurationTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), str(path))
-        self.assertFalse(json.loads(path.read_text())['features']['fix_emdash'])
+        self.assertFalse(json.loads(path.read_text())['features']['no_broad_process_kill'])
 
     def test_unchanged_settings_do_not_acquire_a_writer_lock(self):
         path = self.root / 'settings.json'
@@ -1257,7 +1257,7 @@ class ConfigurationTests(unittest.TestCase):
     @pytest.mark.process
     def test_contended_configuration_lock_is_bounded_and_preserves_preferences(self):
         path = self.root / 'settings.json'
-        self.write(path, {'features': {'fix_emdash': False}})
+        self.write(path, {'features': {'no_broad_process_kill': False}})
         original = path.read_text()
         lock_path = path.with_name('.' + path.name + '.lock')
         with lock_path.open('a') as lock, mock.patch.object(config, 'LOCK_WAIT_SECONDS', 0.02):
@@ -1266,23 +1266,23 @@ class ConfigurationTests(unittest.TestCase):
                 config.sync_file(path, config.defaults())
             with mock.patch.object(sys, 'stderr', io.StringIO()) as stderr:
                 stored = config.sync_file(path, config.defaults(), strict=False)
-            self.assertFalse(stored['features']['fix_emdash'])
+            self.assertFalse(stored['features']['no_broad_process_kill'])
             self.assertIn('could not persist', stderr.getvalue())
             self.assertEqual(path.read_text(), original)
-        self.assertFalse(config.sync_file(path, config.defaults())['features']['fix_emdash'])
+        self.assertFalse(config.sync_file(path, config.defaults())['features']['no_broad_process_kill'])
 
     def test_sync_rereads_preferences_after_acquiring_the_writer_lock(self):
         path = self.root / 'settings.json'
-        self.write(path, {'features': {'fix_emdash': True}})
+        self.write(path, {'features': {'no-manual-lockfile-edit': True}})
         flock = config.fcntl.flock
 
         def concurrent_edit(descriptor, operation):
             flock(descriptor, operation)
-            path.write_text('{"features":{"fix_emdash":false}}')
+            path.write_text('{"features":{"no-manual-lockfile-edit":false}}')
 
         with mock.patch.object(config.fcntl, 'flock', side_effect=concurrent_edit):
             stored = config.sync_file(path, config.defaults())
-        self.assertFalse(stored['features']['fix_emdash'])
+        self.assertFalse(stored['features']['no-manual-lockfile-edit'])
         self.assertEqual(json.loads(path.read_text()), stored)
 
     def test_feature_lookup_reads_the_catalog_once(self):
@@ -1325,24 +1325,9 @@ class ConfigurationTests(unittest.TestCase):
             **self.data, 'tool_name': 'Bash', 'tool_input': {'command': 'pkill worker'},
         }), [])
         self.assertEqual(run_shared_hooks('Stop', {
-            **self.data, 'last_assistant_message': chr(0x2014),
+            **self.data, 'last_assistant_message': 'Done.',
         }), [])
 
-
-    def test_response_punctuation_does_not_gate_completion_or_disable_file_checks(self):
-        dash = chr(0x2014)
-        self.assertEqual(run_shared_hooks('Stop', {
-            **self.data, 'last_assistant_message': f'Already visible{dash}text',
-        }), [])
-        output = run_shared_hooks('PreToolUse', {
-            **self.data, 'tool_name': 'Write', 'tool_input': {'file_path': 'x', 'content': dash},
-        })
-        self.assertIn('updatedInput', str(output))
-        path = config.paths(self.project)['claude'][0]
-        self.write(path, {'features': {'fix_emdash': False}})
-        self.assertEqual(run_shared_hooks('PreToolUse', {
-            **self.data, 'tool_name': 'Write', 'tool_input': {'file_path': 'x', 'content': dash},
-        }), [])
 
     def test_review_alias_is_packaged_only_for_copilot(self):
         for host, manifest in (
@@ -1414,8 +1399,8 @@ class ConfigurationTests(unittest.TestCase):
         legacy = paths['codex'][0].with_name('config.toml')
         legacy.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_text('[ioncache-ai-tools]\ndisabled_rules = ["review-auto-model-selection"]\n')
-        self.write(paths['claude'][0], {'features': {'fix_emdash': False}})
-        self.write(paths['claude'][1], {'features': {'fix_emdash': True}})
+        self.write(paths['claude'][0], {'features': {'no_broad_process_kill': False}})
+        self.write(paths['claude'][1], {'features': {'no_broad_process_kill': True}})
         before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
         with mock.patch.object(config, 'write_atomic', side_effect=AssertionError('unexpected write')):
             disabled = config.synchronize(str(self.project), 'copilot', strict=True, persist=False)
@@ -1746,8 +1731,8 @@ class ConfigurationTests(unittest.TestCase):
         with mock.patch.object(sys, 'stderr'):
             self.assertEqual(config.synchronize(str(self.project), 'claude'), set(config.defaults()))
         self.assertEqual(path.read_text(), '{bad')
-        self.write(path, {'features': {'fix_emdash': False}})
-        self.assertEqual(config.synchronize(str(self.project), 'claude'), {'fix_emdash'} | DEFAULT_OFF)
+        self.write(path, {'features': {'no_broad_process_kill': False}})
+        self.assertEqual(config.synchronize(str(self.project), 'claude'), {'no_broad_process_kill'} | DEFAULT_OFF)
 
     def test_question_and_scope_opt_out_do_not_disable_process_guard(self):
         guidance.run_hook('UserPromptSubmit', {**self.data, 'prompt': 'Why?'})
@@ -1768,7 +1753,7 @@ class ConfigurationTests(unittest.TestCase):
             'import importlib.abc,json,sys\n'
             'class NoClaims(importlib.abc.MetaPathFinder):\n'
             ' def find_spec(self,name,*args):\n'
-            '  if name in {"scope_guard","task_authorization","turn_guard","turn_review","scope_review","copilot_history","claim_evidence","evidence_review","evidence_source","block_emdash_turn"}:\n'
+            '  if name in {"scope_guard","task_authorization","turn_guard","turn_review","scope_review","copilot_history","claim_evidence","evidence_review","evidence_source"}:\n'
             '   raise AssertionError("Retired module loaded: "+name)\n'
             'sys.meta_path.insert(0,NoClaims())\n'
             'import block_pending_question,copilot_adapter,codex_adapter,guidance,docs_cache\n'
@@ -1794,7 +1779,6 @@ class ConfigurationTests(unittest.TestCase):
             ('block_raw_worktree_add', 'Bash', {'command': 'git worktree add ../feature -b feature'}),
             ('no-manual-lockfile-edit', 'Write', {'file_path': 'yarn.lock', 'content': 'edited'}),
             ('no_manual_lockfile_edit_bash', 'Bash', {'command': 'echo edited > yarn.lock'}),
-            ('fix_emdash', 'Write', {'file_path': 'note.md', 'content': chr(0x2014)}),
         )
         path = config.paths(self.project)['claude'][0]
         for name, tool, args in cases:
@@ -1847,20 +1831,19 @@ class ConfigurationTests(unittest.TestCase):
                 self.write(path, {
                     'features': {'graphify': True, 'approval-recovery': True, 'answer-questions': False,
                                  'task-authorization': True, 'skill:task-authorization': True,
-                                 'never_kill_without_asking': True, 'display-emdash': True},
-                    'projects': {str(self.project): {'features': {'graphify': False, 'fix_emdash': False}}},
+                                 'never_kill_without_asking': True},
+                    'projects': {str(self.project): {'features': {'graphify': False, 'no_broad_process_kill': False}}},
                 })
                 self.write(project_path, {'features': {'graphify': True, 'docs-cache': False}})
                 config.synchronize(str(self.project), host)
                 stored = json.loads(path.read_text())
                 self.assertNotIn('graphify', path.read_text())
                 self.assertNotIn('approval-recovery', stored['features'])
-                for retired in ('task-authorization', 'skill:task-authorization', 'never_kill_without_asking',
-                                'display-emdash'):
+                for retired in ('task-authorization', 'skill:task-authorization', 'never_kill_without_asking'):
                     self.assertNotIn(retired, stored['features'])
                 self.assertFalse(stored['features']['answer-questions'])
-                self.assertTrue(stored['features']['fix_emdash'])
-                self.assertEqual(stored['projects'][str(self.project)], {'features': {'fix_emdash': False}})
+                self.assertTrue(stored['features']['no_broad_process_kill'])
+                self.assertEqual(stored['projects'][str(self.project)], {'features': {'no_broad_process_kill': False}})
                 self.assertEqual(json.loads(project_path.read_text()), {'features': {'docs-cache': False}})
 
 

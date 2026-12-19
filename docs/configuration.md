@@ -217,7 +217,6 @@ remain after synchronization finishes.
 | `docs-cache` | Documentation cache, distillation, and diagnostics |
 | `documentation-first` | Documentation-first startup guidance |
 | `engineering-judgment` | Startup engineering policy and skill guidance |
-| `fix_emdash` | Em-dashes in edits and shell input |
 | `no_broad_process_kill` | Name-based and process-group termination commands |
 | `no-manual-lockfile-edit` | Lockfile edits through file tools |
 | `no_manual_lockfile_edit_bash` | Lockfile edits through shell commands |

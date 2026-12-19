@@ -227,5 +227,5 @@ def review(harness, request):
         raise ValueError('reviewer returned no valid reason')
     return {
         'ok': result['ok'],
-        'reason': ' '.join(reason.split()).replace(chr(0x2014), '-')[:300],
+        'reason': ' '.join(reason.split())[:300],
     }
