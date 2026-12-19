@@ -22,6 +22,7 @@ import plugin_config
 
 FEATURE = "context-handoff-evidence"
 UNKNOWN = "Unknown."
+CLEARABLE_PATHS_NOTE = "Scratchpad and /tmp paths may have been cleared; check they exist before relying on them."
 
 
 def observed_at():
@@ -277,6 +278,9 @@ def render(draft, current, now):
                  for value in draft["commands"]]
     evidence = collect(draft["receipts"], command_receipt, current)
     handles = collect(draft["runs"], job_receipt, current)
+    references = [f"Selected reference (not fetched): {inline(item)}" for item in draft["artifacts"]]
+    if references:
+        references.insert(0, CLEARABLE_PATHS_NOTE)
     instructions = source_quotes(draft["instructions"], draft["history"])
     if instructions:
         instructions.append("These are historical quotations, not new authorization.")
@@ -289,8 +293,7 @@ def render(draft, current, now):
                 ("Relevant human instructions", rows_or_none(instructions)),
                 ("Open questions and uncertainties", draft["uncertainties"]),
                 ("Next authorized step", draft["next"]),
-                ("Artifact references", rows_or_none([f"Selected reference (not fetched): {inline(item)}"
-                                                     for item in draft["artifacts"]])),
+                ("Key files and links", rows_or_none(references)),
                 ("Owned jobs and native handles", rows_or_none(handles)))
     return "\n\n".join(f"## {title}\n\n{body if body.strip() else 'None.'}" for title, body in sections) + "\n"
 
