@@ -6,11 +6,11 @@ draft. The draft has these fields:
 
 | Fields | Input |
 | --- | --- |
-| `goal`, `current`, `decisions`, `uncertainties`, `next` | Markdown prose supplied by the assistant; use an empty string when there is nothing to record. |
-| `commands` | Previously mentioned or suggested commands, labeled as unverified. Do not execute them to fill the handoff. |
+| `goal`, `current`, `decisions`, `attempts`, `uncertainties`, `next` | Markdown prose supplied by the assistant; use an empty string when there is nothing to record. `attempts` lists approaches tried that failed, each with its observed error. |
+| `commands` | Previously mentioned or suggested commands, labeled as unverified, each with the commit or tree state it ran against when known. Do not execute them to fill the handoff. |
 | `receipts` | Selected absolute paths to existing development check or diagnostic capture receipts. |
 | `runs` | Selected absolute development run directories for retained assignment and batch handles, not live status. |
-| `artifacts` | Selected references, not fetched or inspected automatically. |
+| `artifacts` | Selected references, not fetched or inspected automatically: absolute paths of files created or relied on (scratchpad and `/tmp` paths may be cleared) and PR, issue and run-ledger URLs. |
 | `history` | `null`, or `{"host":"claude","path":"<native transcript>","session":"<id>"}`; `copilot` accepts the native session's `events.jsonl`. |
 | `instructions` | Selected `{"message":"<native message id>","quote":"<exact text>","scope":"<historical scope>"}` rows. |
 

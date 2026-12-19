@@ -55,6 +55,9 @@ test('native compaction gets task handoff instructions without changing messages
   expect(state.compactions[0].messages).toEqual(MESSAGES);
   expect(state.compactions[0].instructions).toStartWith('Keep the release target.');
   expect(state.compactions[0].instructions).toMatch('User instructions: quote');
+  expect(state.compactions[0].instructions).toMatch('the commit or tree state it ran against');
+  expect(state.compactions[0].instructions).toMatch('Key files and links: absolute paths');
+  expect(state.compactions[0].instructions).toMatch('Failed attempts: approaches tried that failed');
   expect(state.compactions[0].instructions).toMatch('A question remains answer-only');
   expect(result).toEqual(state.result);
 });
