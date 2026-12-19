@@ -45,6 +45,18 @@ line.
 Step-by-step trace through the code, what calls what, in order. Include file
 paths and function names.
 
+Where the coupling exists, also follow consumers that reference a name or shape
+without importing the symbol, because a symbol search misses them:
+
+- serialized field names and API responses read by other services or languages
+- database columns and data persisted by older versions
+- environment variables and feature flags
+- string-keyed or reflective lookups
+- the dependency's source at the pinned version, when behavior depends on it
+
+When such a consumer is outside the readable scope, say so instead of assuming
+there is none.
+
 ### Files Involved
 
 List every file touched by this flow.
