@@ -7,7 +7,7 @@ import sys
 
 import docs_cache
 from docs_cache import DISTILLER_ENV
-from hook_adapter_common import ADAPTER_TIMEOUT_SECONDS, PATCH_REWRITE_REASON, InvocationDeadline, invocation_deadline, run_shared_hooks, unavailable
+from hook_adapter_common import ADAPTER_TIMEOUT_SECONDS, InvocationDeadline, invocation_deadline, run_shared_hooks, unavailable
 from plugin_config import synchronize
 
 
@@ -41,7 +41,6 @@ def pre_tool_use(data, completed_outputs=None):
     if name in ('Bash', 'apply_patch'):
         if not isinstance(args, dict) or not isinstance(args.get('command'), str):
             raise ValueError(f'{name} tool_input.command must be a string')
-    rewrite = None
     warnings = []
     outputs = run_shared_hooks('PreToolUse', data) if completed_outputs is None else completed_outputs
     for output in outputs:
@@ -52,20 +51,6 @@ def pre_tool_use(data, completed_outputs=None):
             if warnings:
                 output = {**output, 'systemMessage': '\n\n'.join(warnings)}
             return output
-        if 'updatedInput' in decision and rewrite is None:
-            rewrite = output
-    if rewrite is not None:
-        if name == 'apply_patch':
-            return {'hookSpecificOutput': {
-                'hookEventName': 'PreToolUse',
-                'permissionDecision': 'deny',
-                'permissionDecisionReason': PATCH_REWRITE_REASON,
-            }}
-        # Codex requires allow with updatedInput, unlike Claude's rewrite-only protocol.
-        rewrite['hookSpecificOutput']['permissionDecision'] = 'allow'
-        if warnings:
-            rewrite['systemMessage'] = '\n\n'.join(warnings)
-        return rewrite
     output = docs_cache.native_hook('codex', 'PreToolUse', data) if completed_outputs is None else None
     if warnings:
         return {**(output or {}), 'systemMessage': '\n\n'.join(warnings)}

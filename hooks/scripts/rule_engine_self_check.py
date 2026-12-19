@@ -270,26 +270,18 @@ def main():
     assert resolve_action({'action': 'inject', 'message': 'hi'}, {}) == {'action': 'inject', 'message': 'hi'}
 
     # resolve_action: scripted rule
-    scripted_rule = {'check': lambda _input: {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}}}
-    assert resolve_action(scripted_rule, {}) == {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}}
+    scripted_rule = {'check': lambda _input: {'action': 'deny', 'message': 'no'}}
+    assert resolve_action(scripted_rule, {}) == {'action': 'deny', 'message': 'no'}
 
-    # merge_pre_tool_use: deny wins over rewrite
-    deny_wins = merge_pre_tool_use(
+    # merge_pre_tool_use: the first deny wins
+    denied = merge_pre_tool_use(
         [
-            {'action': 'rewrite', 'updatedInput': {'command': 'fixed'}},
             {'action': 'deny', 'message': 'blocked'},
+            {'action': 'deny', 'message': 'later'},
         ]
     )
-    assert deny_wins['hookSpecificOutput']['permissionDecision'] == 'deny'
-    assert deny_wins['hookSpecificOutput']['permissionDecisionReason'] == 'blocked'
-
-    # merge_pre_tool_use: rewrite only
-    rewrite_only = merge_pre_tool_use(
-        [{'action': 'rewrite', 'updatedInput': {'command': 'fixed'}, 'systemMessage': 'msg'}]
-    )
-    assert 'permissionDecision' not in rewrite_only['hookSpecificOutput']
-    assert rewrite_only['hookSpecificOutput']['updatedInput'] == {'command': 'fixed'}
-    assert rewrite_only['systemMessage'] == 'msg'
+    assert denied['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert denied['hookSpecificOutput']['permissionDecisionReason'] == 'blocked'
 
     # merge_pre_tool_use: nothing matched
     assert merge_pre_tool_use([]) is None
@@ -817,23 +809,17 @@ def main():
         assert 'permissionDecision' not in stdout.getvalue()
 
     timeout_rule = {'matches': lambda _: rule_engine._handle_alarm(None, None)}
-    for action in ('deny', 'rewrite'):
-        first = {'matcher': {'type': 'always'}, 'check': lambda _, action=action: {
-            'action': action, 'message': 'known violation', 'updatedInput': {'content': 'corrected'},
-        }}
-        with mock.patch.object(rule_engine, 'run_hook', side_effect=lambda: run_rules(
-            [first, timeout_rule], 'PreToolUse', {'tool_name': 'Write', 'tool_input': {}},
-        )):
-            code, stdout, stderr = invoke_engine('PreToolUse', {})
-        assert code == 0
-        output = json.loads(stdout)
-        decision = output['hookSpecificOutput']
-        if action == 'deny':
-            assert decision['permissionDecision'] == 'deny'
-            assert stderr == '', 'a known denial should stop before a later checker can hang'
-        else:
-            assert decision['updatedInput'] == {'content': 'corrected'}
-            assert 'checks unavailable' in output['systemMessage']
+    first = {'matcher': {'type': 'always'}, 'check': lambda _: {
+        'action': 'deny', 'message': 'known violation',
+    }}
+    with mock.patch.object(rule_engine, 'run_hook', side_effect=lambda: run_rules(
+        [first, timeout_rule], 'PreToolUse', {'tool_name': 'Write', 'tool_input': {}},
+    )):
+        code, stdout, stderr = invoke_engine('PreToolUse', {})
+    assert code == 0
+    decision = json.loads(stdout)['hookSpecificOutput']
+    assert decision['permissionDecision'] == 'deny'
+    assert stderr == '', 'a known denial should stop before a later checker can hang'
 
     with tempfile.TemporaryDirectory(prefix='rule-deadline-config-') as home:
         for directory in ('.claude', '.copilot', '.codex'):

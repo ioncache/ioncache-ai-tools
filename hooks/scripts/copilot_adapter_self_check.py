@@ -997,11 +997,8 @@ class CopilotAdapterTests(unittest.TestCase):
         delayed_hooks.assert_called_once()
         self.assertEqual(self.tool('create', {'path': 'x', 'file_text': 'y'}), {})
 
-    def test_invocation_deadline_stops_handlers_and_preserves_completed_rewrites(self):
-        rewrite = {'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'updatedInput': {'content': 'a, b'},
-        }}
-        for completed, expected in (({}, None), (rewrite, {'modifiedArgs': {'path': 'x', 'file_text': 'a, b'}})):
+    def test_invocation_deadline_stops_handlers_after_expiry(self):
+        for completed, expected in (({}, None),):
             with self.subTest(completed=completed):
                 def handler(*args, **kwargs):
                     if run.call_count == 1:
@@ -1348,7 +1345,6 @@ class CopilotAdapterTests(unittest.TestCase):
                 output = self.tool('apply_patch', patch)
                 self.assertEqual(output.get('permissionDecision'), 'deny')
                 self.assertIn('header whitespace', output['permissionDecisionReason'])
-                self.assertNotIn('modifiedArgs', output)
 
     def test_lockfile_denial_covers_create_and_edit(self):
         for name, args in [
@@ -1357,7 +1353,6 @@ class CopilotAdapterTests(unittest.TestCase):
         ]:
             output = self.tool(name, args)
             self.assertEqual(output['permissionDecision'], 'deny')
-            self.assertNotIn('modifiedArgs', output)
 
     def test_patch_checks_all_files_and_move_destinations(self):
         for header in ('Add File', 'Update File', 'Delete File', 'Move to'):

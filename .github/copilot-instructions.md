@@ -43,8 +43,7 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   contract and records or clears the root identity's question marker.
   Codex registers one adapter per prompt/tool event. Both adapters pass
   `apply_patch` to the shared hooks once using `tool_input.command`; the
-  engine checks all targets and added lines with one rules/config load.
-  Deny required rewrites instead of altering patch context.
+  engine checks all targets with one rules/config load.
   Adapter errors report unavailability without blocking or granting host permission.
 - `hooks/scripts/rule_engine.py` owns rule discovery, matching, and output
   merging. `plugin_config.py` reconciles and resolves the shipped catalog.
@@ -354,14 +353,11 @@ frontmatter.
   A bare top-level `additionalContext` is ignored. Tool decisions similarly
   belong inside `hookSpecificOutput` with `hookEventName: "PreToolUse"`.
   Stop hooks use top-level `decision`/`reason`.
-- Copilot adapter output uses native `modifiedTransformedPrompt`,
-  `permissionDecision`/`permissionDecisionReason`, or `modifiedArgs`.
-  A rewrite must not include `permissionDecision: "allow"`: preserve normal
-  permission checks. Raw `apply_patch` checks all targets and added lines;
-  deny required rewrites rather than altering patch context.
-- Shared text rewrites emit `updatedInput` without a permission decision,
-  preserving Claude's normal approval flow. Only the Codex adapter adds the
-  `allow` field required by its rewrite protocol.
+- Copilot adapter output uses native `modifiedTransformedPrompt` or
+  `permissionDecision`/`permissionDecisionReason`. Raw `apply_patch` checks
+  all targets. Rules only deny or inject; none rewrites tool input. Only the
+  Claude question guard rewrites a research launch, with `updatedInput` and no
+  permission decision, preserving Claude's normal approval flow.
 - Resolve shipped files relative to the script or the host's plugin-root
   variable (`${CLAUDE_PLUGIN_ROOT}`, `${PLUGIN_ROOT}`, or `${COPILOT_PLUGIN_ROOT}`).
   The process working directory is the consuming project, used for project
@@ -374,8 +370,7 @@ frontmatter.
 - Rule filenames determine both sorted evaluation order and public config IDs
   (filename without extension). Disabled rules are excluded before importing
   Python modules. Bundled rules absent from the shipped catalog never load,
-  even if stale settings try to enable them. A deny beats every rewrite; otherwise only the first rewrite
-  is applied, with a warning for multiple rewrites. Prompt injections are
+  even if stale settings try to enable them. The first deny wins. Prompt injections are
   concatenated with blank lines. Preserve per-rule error isolation and the
   engine's five-second watchdog. Missing, non-directory, or unlistable rule
   paths are discovery failures, not empty rule sets. Discovery exceptions

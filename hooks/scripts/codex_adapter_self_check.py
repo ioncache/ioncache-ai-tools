@@ -329,11 +329,8 @@ class CodexAdapterTests(unittest.TestCase):
         self.assertEqual((self.project / 'shutdown-recovery.txt').read_text(), 'continued')
         self.assertEqual(self.tool('Bash', {'command': 'pkill worker'})['permissionDecision'], 'deny')
 
-    def test_invocation_deadline_stops_handlers_and_preserves_completed_rewrites(self):
-        rewrite = {'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'updatedInput': {'content': 'a, b'},
-        }}
-        for completed in ({}, rewrite):
+    def test_invocation_deadline_stops_handlers_after_expiry(self):
+        for completed in ({},):
             with self.subTest(completed=completed):
                 def handler(*args, **kwargs):
                     if run.call_count == 1:
@@ -354,10 +351,7 @@ class CodexAdapterTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 2, 'No handler may start after invocation expiry')
                 cache.assert_not_called()
                 self.assertIn('invocation deadline', output.pop('systemMessage'))
-                expected = {'hookSpecificOutput': {
-                    **rewrite['hookSpecificOutput'], 'permissionDecision': 'allow',
-                }} if completed else {}
-                self.assertEqual(output, expected)
+                self.assertEqual(output, completed)
         self.assertEqual(self.invoke('PreToolUse', tool_name='apply_patch',
                                      tool_input={'command': CLEAN_PATCH}), [{}])
         self.assertEqual(self.tool('Bash', {'command': 'pkill worker'})['permissionDecision'], 'deny')
@@ -475,7 +469,6 @@ class CodexAdapterTests(unittest.TestCase):
                 output = self.tool('apply_patch', {'command': patch})
                 self.assertEqual(output.get('permissionDecision'), 'deny', output)
                 self.assertIn('lockfile', output['permissionDecisionReason'])
-                self.assertNotIn('updatedInput', output)
 
     def test_later_file_denial_applies_after_an_earlier_clean_file(self):
         patch = (
@@ -485,7 +478,6 @@ class CodexAdapterTests(unittest.TestCase):
         output = self.tool('apply_patch', {'command': patch})
         self.assertEqual(output.get('permissionDecision'), 'deny', output)
         self.assertIn('lockfile', output['permissionDecisionReason'])
-        self.assertNotIn('updatedInput', output)
 
     def test_large_patch_checks_last_target_within_hook_budget(self):
         patch = '*** Begin Patch\n' + ''.join(
@@ -697,28 +689,6 @@ class CodexAdapterTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.invoke('PreToolUse', tool_name=name, tool_input=args), [{}])
 
-    def test_patch_rewrite_from_any_shared_hook_is_denied(self):
-        rewrite = {'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'updatedInput': {'command': CLEAN_PATCH},
-        }}
-        with mock.patch.object(codex_adapter, 'run_shared_hooks', return_value=[rewrite]):
-            output = codex_adapter.pre_tool_use({
-                **self.payload, 'tool_name': 'apply_patch', 'tool_input': {'command': CLEAN_PATCH},
-            })
-        self.assertEqual(output['hookSpecificOutput']['permissionDecision'], 'deny')
-        self.assertNotIn('updatedInput', output['hookSpecificOutput'])
-
-    def test_codex_non_patch_rewrite_uses_required_protocol(self):
-        rewrite = {'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'updatedInput': {'command': 'echo rewritten'},
-        }}
-        with mock.patch.object(codex_adapter, 'run_shared_hooks', return_value=[rewrite]):
-            output = codex_adapter.pre_tool_use({
-                **self.payload, 'tool_name': 'Bash', 'tool_input': {'command': 'echo original'},
-            })
-        self.assertEqual(output['hookSpecificOutput']['permissionDecision'], 'allow')
-        self.assertEqual(output['hookSpecificOutput']['updatedInput'], {'command': 'echo rewritten'})
-
     def test_native_shell_rules(self):
         for command in ('pkill worker', 'git worktree add /tmp/new', 'printf x > package-lock.json',
                         'kill -TERM 00', 'kill -TERM +0',
@@ -777,7 +747,6 @@ class CodexAdapterTests(unittest.TestCase):
                 output = self.tool('apply_patch', {'command': patch})
                 self.assertEqual(output.get('permissionDecision'), 'deny')
                 self.assertIn('header whitespace', output['permissionDecisionReason'])
-                self.assertNotIn('updatedInput', output)
 
     def test_codex_config_overrides_apply_to_normalized_patches(self):
         path = self.home / '.codex/config.toml'
