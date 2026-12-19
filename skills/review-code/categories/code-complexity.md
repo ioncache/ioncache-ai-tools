@@ -71,10 +71,21 @@ notifications as one cohesive operation. Extract a helper when it isolates a
 meaningful rule or boundary, not just to shorten the caller. Preserve every
 required step, its ordering, and its error and side-effect contracts.
 
+**Remove structure that adds reader load without adding meaning:**
+
+- Collapse a layer that only forwards calls to another layer.
+- Derive a value from its source instead of keeping a copy of state that must
+  be updated by hand to stay in sync.
+- Replace a growing branch chain or paired flags with a table, union or state
+  machine, only when that removes branches or invalid states.
+
+Boring code is fine when its shape is local and clear.
+
 ## Review Checklist
 
 - [ ] Single responsibility
 - [ ] Parameters express meaningful inputs without hiding dependencies
 - [ ] Control flow is clear; metric exceptions preserve cohesion
+- [ ] No layer that only forwards calls, and no hand-synchronized copy of state
 - [ ] Clear, descriptive names
 - [ ] No global state dependencies
