@@ -14,6 +14,17 @@ normalization, persistence, delivery and resumed consumption. Preserve evidence
 and authority at handoffs. Do not assume metadata causes behavior without an
 actual consumer implementing it.
 
+Where the coupling exists, also find consumers that reference a changed name or
+shape without importing the symbol, because a symbol search misses them:
+
+- serialized field names and API responses read by other services or languages
+- database columns and data persisted by older versions
+- environment variables and feature flags
+- string-keyed or reflective lookups
+
+When such a consumer is outside the readable scope, say so instead of assuming
+there is none.
+
 Record the boundaries traced and any missing endpoint or prerequisite evidence.
 Source/file union alone does not prove end-to-end semantic coverage.
 
