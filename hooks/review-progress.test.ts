@@ -583,7 +583,7 @@ test('the band lists each running worker with its time, the run totals and any f
       { label: 'adjudicators', done: 0, total: 4, filled: 0, width: 10 },
     ],
     running: [{ role: 'adjudicator', name: 'unit-tests', seconds: 130 }, { role: 'reviewer', name: 'privacy', seconds: 45 }, { role: 'adjudicator', name: 'comments', seconds: null }],
-    failed: [{ role: 'reviewer', name: 'security', seconds: 182 }, { role: 'adjudicator', name: 'design', seconds: null }], ended: null,
+    failed: [{ role: 'reviewer', name: 'security', seconds: 182 }, { role: 'merge adjudicator', name: 'design', seconds: null }], ended: null,
   });
   await run($);
   const drawn = await band($);
@@ -593,7 +593,24 @@ test('the band lists each running worker with its time, the run totals and any f
   }
   expect(drawn).not.toContain('\\u001b');
   expect(drawn).not.toContain('ended');
+  const failedRow = (role, name) => new RegExp(
+    `"children":\\["${role}: +"\\]\\},\\{"type":"Text","props":\\{"color":"red"\\},"children":\\["${name}`);
+  expect(drawn).toMatch(failedRow('reviewer', 'security'));
+  expect(drawn).toMatch(failedRow('merge adjudicator', 'design'));
 });
+
+for (const rows of [
+  { running: [{ name: 'assessment', seconds: 1 }] },
+  { running: [], failed: [{ name: 'assessment', seconds: null }] },
+]) {
+  test('a view with a row that has no role is withheld and reported as unavailable', async ($, on) => {
+    const state = backend(on);
+    state.snapshot = viewOf(rows);
+    await run($);
+    expect(state.notices.at(-1).text).toMatch('unavailable');
+    expect(await band($)).not.toContain('assessment');
+  });
+}
 
 test('a finished review leaves one permanent summary row before its report', async ($, on) => {
   const state = backend(on);
