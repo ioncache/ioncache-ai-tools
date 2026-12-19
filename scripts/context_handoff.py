@@ -22,6 +22,7 @@ import plugin_config
 
 FEATURE = "context-handoff-evidence"
 UNKNOWN = "Unknown."
+CLEARABLE_PATHS_NOTE = "Scratchpad and /tmp paths may have been cleared; check they exist before relying on them."
 
 
 def observed_at():
@@ -263,8 +264,8 @@ def collect(paths, read, current):
 
 
 def render(draft, current, now):
-    plan.fields(draft, "goal current decisions uncertainties next commands instructions history receipts runs artifacts")
-    for key in ("goal", "current", "decisions", "uncertainties", "next"):
+    plan.fields(draft, "goal current decisions attempts uncertainties next commands instructions history receipts runs artifacts")
+    for key in ("goal", "current", "decisions", "attempts", "uncertainties", "next"):
         plan.require(isinstance(draft[key], str), f"{key} must be text")
     for key in ("commands", "receipts", "runs", "artifacts"):
         plan.strings(draft[key], empty=True)
@@ -277,6 +278,9 @@ def render(draft, current, now):
                  for value in draft["commands"]]
     evidence = collect(draft["receipts"], command_receipt, current)
     handles = collect(draft["runs"], job_receipt, current)
+    references = [f"Selected reference (not fetched): {inline(item)}" for item in draft["artifacts"]]
+    if references:
+        references.insert(0, CLEARABLE_PATHS_NOTE)
     instructions = source_quotes(draft["instructions"], draft["history"])
     if instructions:
         instructions.append("These are historical quotations, not new authorization.")
@@ -285,11 +289,11 @@ def render(draft, current, now):
                 ("Current unfinished work", draft["current"]),
                 ("Commands and recorded evidence", rows_or_none(commands + evidence)),
                 ("Decisions and rejected alternatives", draft["decisions"]),
+                ("Approaches tried that failed", draft["attempts"]),
                 ("Relevant human instructions", rows_or_none(instructions)),
                 ("Open questions and uncertainties", draft["uncertainties"]),
                 ("Next authorized step", draft["next"]),
-                ("Artifact references", rows_or_none([f"Selected reference (not fetched): {inline(item)}"
-                                                     for item in draft["artifacts"]])),
+                ("Key files and links", rows_or_none(references)),
                 ("Owned jobs and native handles", rows_or_none(handles)))
     return "\n\n".join(f"## {title}\n\n{body if body.strip() else 'None.'}" for title, body in sections) + "\n"
 

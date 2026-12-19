@@ -13,7 +13,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "hooks" / "fixtures"
 
 
 def draft(**values):
-    return {"goal": "Finish the owned change.", "current": "", "decisions": "", "uncertainties": "",
+    return {"goal": "Finish the owned change.", "current": "", "decisions": "", "attempts": "", "uncertainties": "",
             "next": "", "commands": ["pytest previously mentioned by an assistant"], "instructions": [],
             "history": None, "receipts": [], "runs": [], "artifacts": [], **values}
 
@@ -145,7 +145,9 @@ def test_explicit_output_and_manual_fallback(source, tmp_path, monkeypatch, caps
     monkeypatch.setattr(handoff, "observed_at", lambda: "unchanged time")
     request = tmp_path / "draft.json"
     args = ["--workspace", str(source), "--input", str(request)]
-    request.write_bytes(handoff.plan.encode(draft(goal="Nested example:\n\n```py\nprint('hi')\n```")))
+    request.write_bytes(handoff.plan.encode(draft(
+        goal="Nested example:\n\n```py\nprint('hi')\n```", attempts="Retry with --force: ENOENT.",
+        artifacts=["/tmp/draft-review.md"])))
     assert handoff.main(args) == 0
     visible = capsys.readouterr().out
     assert visible.startswith("````markdown\n") and visible.endswith("````\n")
@@ -153,8 +155,30 @@ def test_explicit_output_and_manual_fallback(source, tmp_path, monkeypatch, caps
     assert handoff.main([*args, "--destination", str(path)]) == 0
     assert path.read_text() == visible.removeprefix("````markdown\n").removesuffix("````\n")
     assert "## Current unfinished work\n\nNone." in path.read_text()
+    assert "## Approaches tried that failed\n\nRetry with --force: ENOENT." in path.read_text()
+    assert f"## Key files and links\n\n{handoff.CLEARABLE_PATHS_NOTE}\n\n" in path.read_text()
+    assert "/tmp/draft-review.md" in path.read_text()
     assert handoff.main([*args, "--destination", str(path)]) == 2
     assert "manual handoff" in capsys.readouterr().err
     monkeypatch.setattr(handoff.plugin_config, "enabled", lambda *_: False)
     assert handoff.main(args) == 2
     assert "disabled" in capsys.readouterr().err
+
+
+def test_attempts_is_required_text_and_artifacts_note_needs_an_artifact(source, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(handoff.plugin_config, "enabled", lambda *_: True)
+    monkeypatch.setattr(handoff, "observed_at", lambda: "unchanged time")
+    request = tmp_path / "draft.json"
+    args = ["--workspace", str(source), "--input", str(request)]
+    missing = draft()
+    del missing["attempts"]
+    for bad, message in ((missing, "manual handoff"), (draft(attempts=["tried X"]), "attempts must be text"),
+                         (draft(attempts=None), "attempts must be text")):
+        request.write_bytes(handoff.plan.encode(bad))
+        assert handoff.main(args) == 2
+        assert message in capsys.readouterr().err
+    request.write_bytes(handoff.plan.encode(draft()))
+    assert handoff.main(args) == 0
+    visible = capsys.readouterr().out
+    assert "## Key files and links\n\nNone." in visible
+    assert handoff.CLEARABLE_PATHS_NOTE not in visible
