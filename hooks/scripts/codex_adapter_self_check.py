@@ -542,7 +542,7 @@ class CodexAdapterTests(unittest.TestCase):
                 self.assertIn('Node.js', result.stderr)
                 self.assertIn('PATH', result.stderr)
                 self.assertIn('retry', result.stderr)
-                self.assertFalse((self.root / 'feature worktree').exists())
+                self.assertFalse((self.project / '.worktrees/feature worktree').exists())
                 self.assertFalse((self.project / '.worktree-setup.json').exists())
         node = runtime / 'node'
         node.write_text(
@@ -560,14 +560,14 @@ class CodexAdapterTests(unittest.TestCase):
         self.assertIn('22.11.9', result.stderr)
         self.assertIn('22.12.0', result.stderr)
         self.assertIn('retry', result.stderr)
-        self.assertFalse((self.root / 'feature worktree').exists())
+        self.assertFalse((self.project / '.worktrees/feature worktree').exists())
         self.assertFalse((self.project / '.worktree-setup.json').exists())
         result = subprocess.run(
             [bash, '-c', command], cwd=self.project, env=env,
             text=True, capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        copied_config = self.root / 'feature worktree/.claude/ioncache-ai-tools.local.json'
+        copied_config = self.project / '.worktrees/feature worktree/.claude/ioncache-ai-tools.local.json'
         self.assertTrue(copied_config.is_symlink())
         self.assertEqual(copied_config.read_text(), config.read_text())
 
