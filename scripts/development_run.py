@@ -276,11 +276,11 @@ def overlaps(left, right):
     return left.is_relative_to(right) or right.is_relative_to(left)
 
 
-def worktree_targets(root, manifest, *, strict=True):
+def worktree_targets(root, manifest):
     targets = {}
     metadata = Path(common_directory(root))
     for item in manifest["prs"]:
-        (plan.executable_worktree if strict else plan.relative)(item["worktree"])
+        plan.executable_worktree(item["worktree"])
         target = (root / item["worktree"]).resolve()
         plan.require(not root.is_relative_to(target), "Worktree cannot contain the launch repository")
         plan.require(not any(part in (".git", ".review-loop") for part in target.parts) and
@@ -300,13 +300,9 @@ def separate_store(folder, root, targets):
 
 def roots(state, pr_id):
     root = Path(state["root"])
-    targets = worktree_targets(root, state["manifest"], strict="worktree_roots" in state)
-    pinned = state.get("worktree_roots")
-    if pinned is not None:
-        plan.require(pinned == {key: str(path) for key, path in targets.items()}, "Worktree path changed")
-    else:
-        plan.require(all(path.is_relative_to(root) and path != root for path in targets.values()),
-                     "Legacy run worktree path changed")
+    targets = worktree_targets(root, state["manifest"])
+    plan.require(state["worktree_roots"] == {key: str(path) for key, path in targets.items()},
+                 "Worktree path changed")
     separate_store(Path(state["store"]), root, targets)
     return root if pr_id is None else targets[pr_id]
 
@@ -374,7 +370,7 @@ def require_cached_review_usable(state, pr_id, root):
         retained_revocation = cached_revocation(state, reviewed)
         plan.require(retained_revocation is None, retained_revocation)
         plan.require(path.is_absolute() and path.parent.parent.name == review.root_key(root),
-                     "Cached review lacks a pinned external store; migrate any retained legacy ledgers first")
+                     "Cached review lacks a pinned external store")
         for retained in chain((path,), recovered_ledgers(root, path.parent.name)):
             require_unreleased(root, retained.parent.parent)
             invalidation = review.cached_invalidation(root, retained, reviewed)
@@ -1355,12 +1351,10 @@ def mutate(args, folder):
             return summary(state, settings)
         plan.require(args.revision == state["revision"], "Stale revision; inspect status before retrying")
         if args.command == "next":
-            plan.require_provider(state["manifest"], args.provider,
-                                  strict_worktrees="worktree_roots" in state)
+            plan.require_provider(state["manifest"], args.provider)
             reserve(state, settings, args.models)
         elif args.command == "claim-dispatch":
-            plan.require_provider(state["manifest"], args.provider,
-                                  strict_worktrees="worktree_roots" in state)
+            plan.require_provider(state["manifest"], args.provider)
             guards.enter_context(claim_dispatch(state, args, settings))
         elif args.command == "record":
             feature(Path(state["root"]), settings)
@@ -1411,8 +1405,7 @@ def mutate(args, folder):
             elif args.command == "resume-review":
                 dispatches.resume(state, args)
             else:
-                plan.require_provider(state["manifest"], args.provider,
-                                      strict_worktrees="worktree_roots" in state)
+                plan.require_provider(state["manifest"], args.provider)
                 check_worktree(state, active["pr"])
                 dispatches.claim(state)
         elif args.command == "review-checkpoint":

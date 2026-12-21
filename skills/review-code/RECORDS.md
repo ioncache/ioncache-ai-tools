@@ -121,8 +121,6 @@ All hosts use
 defaulting to `~/.local/state/ioncache-ai-tools/reviews/records/`.
 Repository keys group common HTTP(S)/SSH/Git origin spellings by host and
 repository path, omitting credentials and applying Git's `insteadOf` rewrites.
-`list` also checks the current raw-origin key for older records, marking those
-rows `legacy_repository_key: true`; that older grouping may have been ambiguous.
 Run `list` from the reviewed project, or pass its path with `--root`.
 Repositories without such an origin use
 their shared Git directory; non-Git scopes use their resolved root.

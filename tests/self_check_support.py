@@ -30,6 +30,18 @@ def language_gated_catalog(assignments):
     return patch.object(assignments, "catalog", catalog)
 
 
+def install_model_cli_stubs(root):
+    """Return a PATH whose claude, codex and copilot are inert stubs, so no test reaches a real model CLI."""
+    directory = root / "model-cli-stubs"
+    directory.mkdir()
+    stub = directory / "stub"
+    stub.write_text(f'#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint(\'{{"ok": true, "reason": ""}}\')\n')
+    stub.chmod(0o700)
+    for name in ("claude", "codex", "copilot"):
+        (directory / name).symlink_to(stub)
+    return str(directory) + os.pathsep + os.environ.get("PATH", "")
+
+
 def uses_process(test):
     method = getattr(test, test._testMethodName, None)
     return any(

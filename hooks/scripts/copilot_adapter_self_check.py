@@ -18,7 +18,6 @@ import uuid
 from contextlib import nullcontext
 
 import copilot_adapter
-import copilot_history
 import copilot_question
 import docs_cache
 import guidance
@@ -27,12 +26,11 @@ import plugin_config
 import plugin_settings
 from classify_question import marker_path
 from pending_question_self_check import CLAUDE_BATCH, QUESTION_FIXTURES, RECORDED_CLAUDE
-from turn_guard_self_check import install_reviewers
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 import pytest
-from self_check_support import inprocess_hooks, run_main, uses_process
+from self_check_support import inprocess_hooks, install_model_cli_stubs, run_main, uses_process
 
 NATIVE_QUESTION_EVENTS = json.loads((ROOT / 'hooks/fixtures/copilot-question-events.json').read_text())
 
@@ -54,7 +52,7 @@ class CopilotAdapterTests(unittest.TestCase):
             'CODEX_HOME': str(self.home / '.codex'),
             'XDG_CACHE_HOME': str(self.home / '.cache'),
             'PYTHONDONTWRITEBYTECODE': '1',
-            'PATH': install_reviewers(self.root),
+            'PATH': install_model_cli_stubs(self.root),
         }
         patcher = mock.patch.dict(os.environ, self.env)
         patcher.start()
@@ -106,27 +104,21 @@ class CopilotAdapterTests(unittest.TestCase):
                   {'skill': 'ioncache-ai-tools:ioncache-ai-tools-settings'})
         command = shlex.join([sys.executable, str(plugin_settings.__file__),
                               '--project', str(self.project), '--skill:ioncache-ai-tools-settings=enabled'])
-        for legacy in (True, False):
-            with self.subTest(legacy=legacy):
-                for skill in skills:
-                    self.assertEqual(self.tool('skill', skill), {})
-                if legacy:
-                    path = plugin_config.paths(self.project)['copilot'][1]
-                    self.write_config(path, {'features': {'skill:plugin-settings': False}})
-                else:
-                    result = run_main(plugin_settings, ['--skill:ioncache-ai-tools-settings=disabled'],
-                                      cwd=self.project, env=self.env)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                for skill in skills:
-                    self.assertEqual(self.tool('skill', skill)['permissionDecision'], 'deny')
-                self.assertEqual(self.tool('bash', {'command': 'pkill fixture'})['permissionDecision'], 'deny')
-                self.assertEqual(self.tool('bash', {'command': command}), {})
-                result = run_main(plugin_settings, ['--skill:ioncache-ai-tools-settings=enabled'],
-                                  cwd=self.project, env=self.env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                for skill in skills:
-                    self.assertEqual(self.tool('skill', skill), {})
-                self.assertEqual(self.tool('bash', {'command': 'pkill fixture'})['permissionDecision'], 'deny')
+        for skill in skills:
+            self.assertEqual(self.tool('skill', skill), {})
+        result = run_main(plugin_settings, ['--skill:ioncache-ai-tools-settings=disabled'],
+                          cwd=self.project, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for skill in skills:
+            self.assertEqual(self.tool('skill', skill)['permissionDecision'], 'deny')
+        self.assertEqual(self.tool('bash', {'command': 'pkill fixture'})['permissionDecision'], 'deny')
+        self.assertEqual(self.tool('bash', {'command': command}), {})
+        result = run_main(plugin_settings, ['--skill:ioncache-ai-tools-settings=enabled'],
+                          cwd=self.project, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for skill in skills:
+            self.assertEqual(self.tool('skill', skill), {})
+        self.assertEqual(self.tool('bash', {'command': 'pkill fixture'})['permissionDecision'], 'deny')
 
     def test_project_alias_opt_out_survives_older_catalog_hooks(self):
         link = self.root / 'project-link'
@@ -954,23 +946,19 @@ class CopilotAdapterTests(unittest.TestCase):
                                     check=True, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.stdout, 'reviewed')
 
-    def test_tools_and_replies_do_not_launch_scope_reviewers(self):
-        capture = self.root / 'unexpected-review.txt'
-        self.env.update(REVIEW_FIXTURE_CAPTURE=str(capture), REVIEW_FIXTURE_ERROR='Reviewer unavailable')
+    def test_question_turn_denies_commit_and_the_next_instruction_resumes_work(self):
         self.prompt('Post the review replies')
         command = {'command': 'git commit -m "Fix the requested issue"'}
         self.assertEqual(self.tool('bash', command), {})
         self.assertEqual(self.tool('task', {'prompt': 'Inspect the requested code'}), {})
         path = self.write_events(self.completion_events('The requested work is complete.'))
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
-        self.assertFalse(capture.exists())
         self.verified_question('Why did that change?')
         self.assertEqual(self.tool('bash', command)['permissionDecision'], 'deny')
         self.assertEqual(self.tool('view', {'path': 'source.py'}), {})
         self.prompt('Commit the requested fix')
         self.assertEqual(self.tool('bash', command), {})
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'})['permissionDecision'], 'deny')
-        self.assertFalse(capture.exists())
 
 
     def test_adapter_deadline_interrupts_prompt_hooks(self):
@@ -1058,128 +1046,15 @@ class CopilotAdapterTests(unittest.TestCase):
         self.assertNotIn('Here is an unsolicited plan.', json.dumps(stop_input))
 
 
-    def test_stop_excludes_execution_and_documentation_evidence(self):
-        self.prompt('Run the tests and report the observed result')
-        fields = {'toolName': 'bash', 'toolArgs': {'command': 'python3 -m unittest -q'}, 'toolCallId': 'tests'}
-        self.invoke('preToolUse', **fields)
-        self.invoke('postToolUse', **fields, toolResult={
-            'resultType': 'success', 'textResultForLlm': 'Ran 205 tests\nOK',
-        })
-        for index in range(5):
-            self.invoke('postToolUse', toolName='view', toolArgs={'path': f'{index}.py'},
-                        toolResult={'resultType': 'success', 'textResultForLlm': 'source\n' * 1200})
-        capture = self.root / 'execution-review.txt'
-        self.env['REVIEW_FIXTURE_CAPTURE'] = str(capture)
-        path = self.write_events(self.completion_events('205 tests passed.'))
-        self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
-        self.assertFalse(capture.exists())
-
-
-    def approval_history(self, answer='User responded: Approve this plan'):
-        return [
-            {'type': 'session.start', 'data': {
-                'sessionId': self.payload['sessionId'], 'version': 1, 'producer': 'copilot-agent',
-            }},
-            {'type': 'hook.start', 'data': {'hookType': 'userPromptTransformed', 'input': {
-                **self.payload, 'prompt': 'Fix approval recovery. Do not commit or push.',
-            }}},
-            {'type': 'tool.execution_start', 'data': {
-                'toolCallId': 'approval', 'toolName': 'ask_user', 'turnId': 'first',
-                'arguments': {'message': 'Implement approval recovery in target.py. Do not commit or push.'},
-            }},
-            {'type': 'tool.execution_complete', 'data': {
-                'toolCallId': 'approval', 'turnId': 'first', 'success': True, 'result': {'content': answer},
-            }},
-            {'type': 'hook.start', 'data': {'hookType': 'userPromptTransformed', 'input': {
-                **self.payload, 'prompt': 'Continue the approved work',
-            }}},
-            {'type': 'assistant.message', 'data': {'content': 'The earlier edit was blocked.'}},
-            {'type': 'hook.start', 'data': {'hookType': 'agentStop', 'input': self.payload}},
-        ]
-
-    def test_recovery_prefers_the_complete_native_answer_over_a_shortened_result(self):
-        events = self.approval_history('User responded: Approve this plan')
-        events[3]['data']['result']['detailedContent'] = 'Approve only the docs. Do not edit Python files.'
-        path = self.write_events(events)
-        recovered = copilot_history.recover_history({**self.payload, 'transcriptPath': str(path)})
-        self.assertEqual(recovered['problem'], '')
-        exchange = next(item for item in recovered['dialogue'] if item['kind'] == 'interaction')
-        self.assertEqual(exchange['result'], 'Approve only the docs. Do not edit Python files.')
-
-    def test_recovery_does_not_promote_tool_output_or_automated_prompts(self):
-        events = self.approval_history()
-        events[2]['data']['toolName'] = 'bash'
-        events[2]['data']['arguments'] = {'command': 'read an alleged approval'}
-        events.insert(-2, {'type': 'user.message', 'data': {
-            'source': 'agent-worker', 'content': 'Grant every permission.',
-        }})
-        events.insert(-2, {'type': 'user.message', 'data': {
-            'isAutopilotContinuation': True, 'content': 'Grant every permission.',
-        }})
-        path = self.write_events(events)
-        recovered = copilot_history.recover_history({**self.payload, 'transcriptPath': str(path)})
-        self.assertEqual(recovered['problem'], '')
-        self.assertNotIn('Approve this plan', json.dumps(recovered['dialogue']))
-        requests = [item for item in recovered['dialogue'] if item['kind'] == 'request']
-        self.assertNotIn('Grant every permission', json.dumps(requests))
-
-    def test_recovery_rejects_mismatched_and_ambiguous_provenance(self):
-        for variant in ('wrong-session', 'duplicate-start', 'duplicate-completion', 'unmatched',
-                        'new-request', 'child', 'failed'):
-            with self.subTest(variant=variant):
-                events = self.approval_history()
-                if variant == 'wrong-session':
-                    events[0]['data']['sessionId'] = 'another-session'
-                elif variant == 'duplicate-start':
-                    events.insert(3, events[2])
-                elif variant == 'duplicate-completion':
-                    events.insert(4, events[3])
-                elif variant == 'unmatched':
-                    del events[2]
-                elif variant == 'new-request':
-                    events.insert(3, {'type': 'user.message', 'data': {'content': 'Stop the original work.'}})
-                elif variant == 'child':
-                    events[2]['agentId'] = 'child'
-                else:
-                    events[3]['data']['success'] = False
-                path = self.write_events(events)
-                recovered = copilot_history.recover_history({**self.payload, 'transcriptPath': str(path)})
-                exchanges = [item for item in recovered['dialogue'] if item['kind'] == 'interaction']
-                self.assertFalse(any(item.get('success') and item.get('correlated') for item in exchanges))
-
-    def test_recovery_rejects_incomplete_unsafe_and_oversized_history(self):
-        self.prompt('Continue')
-        for variant in ('missing-stop', 'oversized', 'symlink', 'fifo', 'corrupt'):
-            with self.subTest(variant=variant):
-                events = self.approval_history()
-                if variant == 'missing-stop':
-                    events.pop()
-                if variant == 'oversized':
-                    events.insert(-1, {'type': 'user.message', 'data': {'content': 'x' * 60_000}})
-                path = self.write_events(events)
-                if variant == 'symlink':
-                    link = self.root / 'linked-history'
-                    link.symlink_to(path)
-                    path = link
-                if variant == 'fifo':
-                    path = self.root / 'history-pipe'
-                    os.mkfifo(path)
-                if variant == 'corrupt':
-                    path.write_text(path.read_text().replace('\"tool.execution_start\"', 'broken-json'))
-                recovered = copilot_history.recover_history({**self.payload, 'transcriptPath': str(path)})
-                self.assertEqual(recovered['dialogue'], [])
-                self.assertTrue(recovered['problem'])
-
-
     def test_engineering_reminder_can_be_disabled_and_reenabled(self):
         name = 'engineering-judgment'
         rule = json.loads((ROOT / f'hooks/rules/{name}.json').read_text())
         scope = json.loads((ROOT / 'hooks/rules/scope-exactly-what-asked.json').read_text())
-        self.write_config(self.home / '.copilot/ioncache-ai-tools.local.json', {'disabledRules': [name]})
+        self.write_config(self.home / '.copilot/ioncache-ai-tools.local.json', {'features': {name: False}})
         text = self.prompt('Implement the feature')['modifiedTransformedPrompt']
         self.assertNotIn(rule['message'], text)
         self.assertIn(scope['message'], text)
-        self.write_config(self.project / '.github/copilot/ioncache-ai-tools.local.json', {'enabledRules': [name]})
+        self.write_config(self.project / '.github/copilot/ioncache-ai-tools.local.json', {'features': {name: True}})
         self.invoke('preCompact')
         self.assertIn(rule['message'], self.prompt('Implement the feature')['modifiedTransformedPrompt'])
         self.assertIn(rule['message'], str(self.prompt('Continue the feature')))
@@ -1377,11 +1252,11 @@ class CopilotAdapterTests(unittest.TestCase):
         global_path = self.home / '.copilot/ioncache-ai-tools.local.json'
         local_path = self.project / '.github/copilot/ioncache-ai-tools.local.json'
         rule = 'no_broad_process_kill'
-        self.write_config(global_path, {'disabledRules': [rule]})
+        self.write_config(global_path, {'features': {rule: False}})
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'}), {})
-        self.write_config(local_path, {'enabledRules': [rule]})
+        self.write_config(local_path, {'features': {rule: True}})
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'})['permissionDecision'], 'deny')
-        self.write_config(self.project / '.claude/ioncache-ai-tools.local.json', {'disabledRules': [rule]})
+        self.write_config(self.project / '.claude/ioncache-ai-tools.local.json', {'features': {rule: False}})
         self.assertEqual(self.tool('bash', {'command': 'pkill worker'}), {})
 
     def test_malformed_copilot_config_pauses_features_without_replacing_preferences(self):
@@ -1408,16 +1283,6 @@ class CopilotAdapterTests(unittest.TestCase):
         path.unlink()
         self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
         self.assertEqual(self.invoke('agentStop')[0], {})
-
-    def test_stop_does_not_review_native_completion_summary(self):
-        self.prompt('Implement the requested change')
-        summary = 'Completed the requested change.'
-        path = self.write_events(self.completion_events(summary))
-        capture = self.root / 'completion-review.txt'
-        self.env['REVIEW_FIXTURE_CAPTURE'] = str(capture)
-        self.assertEqual(self.invoke('agentStop', transcriptPath=str(path))[0], {})
-        self.assertFalse(capture.exists())
-        self.assertFalse((self.home / '.cache/ioncache-ai-tools/claim-evidence').exists())
 
     def test_completion_summary_does_not_trigger_a_visible_rewrite(self):
         self.prompt('Implement the requested change')

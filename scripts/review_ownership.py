@@ -224,7 +224,7 @@ def guard(root, bases, args):
         if previous is not None and not closing and args.command != "recover-ownership":
             ledger.require(previous.is_dir(), unavailable(previous))
         for location in dict.fromkeys((*bases, *((previous,) if previous and previous.is_dir() else ()))):
-            if args.command in ("init", "migrate"):
+            if args.command == "init":
                 location.mkdir(parents=True, exist_ok=True, mode=0o700)
             ledger.require(location.is_dir(), f"Review storage unavailable: {location}; restore retained history")
             handle = locks.enter_context(ledger.safe_path(location, ".lock").open("a"))

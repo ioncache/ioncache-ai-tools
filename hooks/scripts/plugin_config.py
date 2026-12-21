@@ -9,18 +9,11 @@ import re
 import sys
 import tempfile
 import time
-import tomllib
 
 DEFAULTS = Path(__file__).resolve().parents[2] / 'config/defaults.json'
 FILENAME = 'ioncache-ai-tools.local.json'
 HOSTS = ('claude', 'copilot', 'codex')
 LOCK_WAIT_SECONDS = 0.25
-RENAMED_FEATURES = {'skill:plugin-settings': 'skill:ioncache-ai-tools-settings'}
-RETIRED_FEATURES = frozenset({
-    'approval-recovery', 'claim-evidence', 'graphify',
-    'never_kill_without_asking', 'skill:plugin-settings', 'skill:task-authorization', 'task-authorization',
-    'verify-state-before-claiming',
-})
 
 
 @dataclass(frozen=True)
@@ -55,25 +48,10 @@ def paths(project):
 def settings(document, catalog, *, preserve_unknown=False):
     if not isinstance(document, dict):
         raise ValueError('plugin configuration must be an object')
-    values = {}
-    for key, enabled in (('disabledRules', False), ('enabledRules', True),
-                         ('disabled_rules', False), ('enabled_rules', True)):
-        names = document.get(key, [])
-        if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
-            raise ValueError(f'{key} must be a list of setting IDs')
-        values.update({name: enabled for name in names})
-    features = document.get('features', {})
-    if not isinstance(features, dict):
+    values = document.get('features', {})
+    if not isinstance(values, dict):
         raise ValueError('features must be an object')
-    values.update(features)
-    for old, new in RENAMED_FEATURES.items():
-        if old in values and old not in catalog and new in catalog:
-            value = values.pop(old)
-            if type(value) is not bool:
-                raise ValueError(f'feature {old!r} must be true or false')
-            values.setdefault(new, value)
-    retained = {name: value for name, value in values.items()
-                if name in catalog or (preserve_unknown and name not in RETIRED_FEATURES)}
+    retained = {name: value for name, value in values.items() if name in catalog or preserve_unknown}
     for name, value in retained.items():
         if type(value) is not bool:
             raise ValueError(f'feature {name!r} must be true or false')
@@ -132,26 +110,6 @@ def project_settings(document, project, catalog, *, model_overrides=None):
     return values
 
 
-def legacy_codex(path):
-    if not path.exists():
-        return {}
-    config = tomllib.loads(path.read_text(encoding='utf-8'))
-    section = config.get('ioncache-ai-tools', {})
-    projects = config.get('projects', {})
-    if not isinstance(section, dict) or not isinstance(projects, dict):
-        raise ValueError('Codex plugin settings and projects must be tables')
-    overrides = {}
-    for root, data in projects.items():
-        if not isinstance(data, dict):
-            raise ValueError('Codex project settings must be tables')
-        if 'ioncache-ai-tools' in data:
-            overrides[root] = data['ioncache-ai-tools']
-    result = dict(section)
-    if overrides:
-        result['projects'] = overrides
-    return result
-
-
 def write_atomic(path, text):
     descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
     try:
@@ -164,12 +122,12 @@ def write_atomic(path, text):
         Path(temporary).unlink(missing_ok=True)
 
 
-def read_settings(path, catalog, complete, legacy, *, updates=None):
+def read_settings(path, catalog, complete, *, updates=None):
     try:
         original = path.read_text(encoding='utf-8')
     except FileNotFoundError:
         original = None
-    document = json.loads(original) if original is not None else (legacy or {})
+    document = json.loads(original) if original is not None else {}
     result = reconcile(document, catalog, complete)
     if updates:
         result['features'].update(updates)
@@ -189,26 +147,26 @@ def acquire_lock(lock):
             time.sleep(min(0.02, remaining))
 
 
-def sync_file(path, catalog, complete=True, legacy=None, *, strict=True, updates=None):
+def sync_file(path, catalog, complete=True, *, strict=True, updates=None):
     if updates and any(name not in catalog or type(value) is not bool for name, value in updates.items()):
         raise ValueError('updates must use shipped feature IDs and boolean values')
     # Worktree-local settings may intentionally symlink to the main worktree.
     path = path.resolve()
-    original, result, text = read_settings(path, catalog, complete, legacy, updates=updates)
+    original, result, text = read_settings(path, catalog, complete, updates=updates)
     if text == original:
         return result
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with (path.parent / ('.' + path.name + '.lock')).open('a', encoding='utf-8') as lock:
             acquire_lock(lock)
-            original, result, text = read_settings(path, catalog, complete, legacy, updates=updates)
+            original, result, text = read_settings(path, catalog, complete, updates=updates)
             if text != original:
                 write_atomic(path, text)
     except OSError as error:
         if strict:
             raise
         # A persistence failure must not mask unreadable or concurrently changed preferences.
-        _, result, _ = read_settings(path, catalog, complete, legacy)
+        _, result, _ = read_settings(path, catalog, complete)
         print(f'plugin-config: could not persist {path}: {error}', file=sys.stderr)
     return result
 
@@ -218,17 +176,13 @@ def synchronize(project, harness=None, *, strict=False, catalog=None, persist=Tr
     catalog = defaults() if catalog is None else catalog
     disabled = set()
     for host, (global_path, project_path) in paths(project).items():
-        legacy_path = global_path.with_name('config.toml')
-        legacy = {}
         try:
-            if host == 'codex' and not global_path.exists():
-                legacy = legacy_codex(legacy_path)
-            if host == harness or global_path.exists() or legacy:
+            if host == harness or global_path.exists():
                 if persist:
-                    global_config = sync_file(global_path, catalog, legacy=legacy, strict=strict)
+                    global_config = sync_file(global_path, catalog, strict=strict)
                 else:
                     path = global_path.resolve()
-                    original, global_config, _ = read_settings(path, catalog, True, legacy)
+                    original, global_config, _ = read_settings(path, catalog, True)
                     if read_observer is not None:
                         read_observer(path, original, global_config, True)
             else:
@@ -246,7 +200,7 @@ def synchronize(project, harness=None, *, strict=False, catalog=None, persist=Tr
                     project_config = sync_file(project_path, catalog, complete=False, strict=strict)
                 else:
                     path = project_path.resolve()
-                    original, project_config, _ = read_settings(path, catalog, False, None)
+                    original, project_config, _ = read_settings(path, catalog, False)
                     if read_observer is not None:
                         read_observer(path, original, project_config, False)
                 values.update(settings(project_config, catalog))

@@ -220,8 +220,6 @@ column.
 | `hooks/scripts/pending_question_self_check.py` | 9 | 1.19 |
 | `hooks/scripts/plugin_config_self_check.py` | 6 | 2.54 |
 | `scripts/release_self_check.py` | 4 | 1.55 |
-| `hooks/scripts/turn_guard_self_check.py` | 4 | 2.24 |
-| `hooks/scripts/claim_evidence_self_check.py` | 3 | 2.46 |
 | `scripts/review_options_self_check.py` | 3 | 1.60 |
 | `scripts/review_assignments_self_check.py` | 2 | 1.44 |
 | `scripts/review_comments_self_check.py` | 1 | 1.33 |
@@ -279,10 +277,8 @@ Category-isolation acceptance needs fresh host sessions using this source,
 including child workers. A source self-check does not replace native instruction
 delivery evidence. Do not treat an old cached session as testing the new guidance.
 Refresh catalog writers together: copies predating unknown-setting preservation
-can erase any newer feature's opt-out. Retire a setting by removing it from the
-active catalog and adding its ID to `RETIRED_FEATURES` in
-`hooks/scripts/plugin_config.py`; absence from one copy's catalog does not mean
-a setting is retired.
+can erase any newer feature's opt-out. A setting absent from one copy's catalog
+is preserved, never removed.
 See [review-evaluation.md](review-evaluation.md) for the separate offline/native
 acceptance paths and [configuration.md](configuration.md) for rollout limitations.
 

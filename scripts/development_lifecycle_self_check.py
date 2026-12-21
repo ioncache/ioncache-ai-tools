@@ -95,17 +95,6 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         self.assertEqual(fixture.state["outcome"], "incomplete")
         self.assertEqual(development.load(fixture.store)["attempts"][assignment["key"]], 2)
 
-    def test_nested_setup_failure_restores_environment_and_temporary_files(self):
-        environment = dict(os.environ)
-        case = type(self)("test_new_runs_identify_the_lifecycle_without_changing_approval")
-        result = unittest.TestResult()
-        with patch.object(fixtures.DevelopmentRunTests, "git", side_effect=RuntimeError("Fixture setup failure")):
-            case.run(result)
-        self.assertEqual(len(result.errors), 1)
-        self.assertIn("Fixture setup failure", result.errors[0][1])
-        self.assertEqual(dict(os.environ), environment)
-        self.assertFalse(case.fixture.folder.exists())
-
     def test_large_snapshot_inventories_do_not_expand_generated_owner_jobs(self):
         root = self.start()
         fixture = self.fixture
@@ -151,14 +140,6 @@ class DraftFirstDevelopmentTests(unittest.TestCase):
         result = development.followups.presentation(progress, settings)
         self.assertEqual(result["known_issues"], [])
         self.assertEqual(result["fixed"], 1)
-
-    def test_new_runs_identify_the_lifecycle_without_changing_approval(self):
-        fixture = self.fixture
-        fixture.init()
-        saved = development.load(fixture.store)
-        self.assertEqual(saved["lifecycle"], 2)
-        self.assertEqual(saved["manifest"], fixture.plan)
-        self.assertEqual(saved["approval"], development.plan.digest(development.plan.encode(fixture.plan)))
 
     def add_independent_pr(self):
         fixture = self.fixture

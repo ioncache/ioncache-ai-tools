@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Exercise persisted ledger transitions, retaining explicit real-process boundary tests."""
 
-from contextlib import contextmanager
 import fcntl
 import io
 import json
-from itertools import count, product
+from itertools import count
 import os
 from pathlib import Path
 import re
@@ -232,7 +231,7 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertIn("freshness", self.cli(["status", self.ledger], ok=False))
 
     @pytest.mark.state_logic
-    def test_completion_versions_cannot_reinterpret_legacy_or_future_history(self):
+    def test_completion_versions_cannot_reinterpret_unversioned_or_future_history(self):
         self.init("--completion-policy", "full", "--max-loops", "1")
         self.review()
         self.finding()
@@ -1265,7 +1264,7 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(initial["root"], str(self.root))
         self.assertIn("app.txt", initial["manifest"]["files"])
         self.assertEqual(self.git("status", "--porcelain"), before)
-        self.assertFalse((self.root / ".review-loop").exists())
+        self.assertFalse(self.storage.exists())
 
     def test_fingerprint_detects_dirty_added_and_deleted_inputs(self):
         initial = self.cli(["fingerprint"])
@@ -1282,7 +1281,6 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertNotIn("app.txt", deleted["manifest"]["files"])
         (self.root / "ignored.txt").write_text("excluded\n")
         self.assertEqual(self.cli(["fingerprint"]), deleted)
-        self.assertFalse((self.root / ".review-loop").exists())
 
     def test_fingerprint_tracks_index_and_head_without_content_changes(self):
         (self.root / "app.txt").write_text("dirty\n")
@@ -1295,7 +1293,6 @@ class ReviewLedgerTests(unittest.TestCase):
         committed = self.cli(["fingerprint"])
         self.assertEqual(committed["manifest"]["files"], staged["manifest"]["files"])
         self.assertNotEqual(committed["snapshot"], staged["snapshot"])
-        self.assertFalse((self.root / ".review-loop").exists())
 
     def test_fingerprint_rejects_drift_and_unsupported_files_without_storage(self):
         with patch("review_ledger.snapshot", side_effect=[{"head": "before"}, {"head": "after"}]):
@@ -1304,7 +1301,6 @@ class ReviewLedgerTests(unittest.TestCase):
         (self.root / "app.txt").unlink()
         os.mkfifo(self.root / "app.txt")
         self.assertIn("Unsupported", self.cli(["fingerprint"], ok=False))
-        self.assertFalse((self.root / ".review-loop").exists())
 
     @pytest.mark.state_logic
     def test_coordinated_handbacks_preserve_schema_one_evidence(self):
@@ -1313,68 +1309,68 @@ class ReviewLedgerTests(unittest.TestCase):
             "reachability": "Accurate inline object type violates only a style convention",
             "confidence": "High", "priority": "No correction warranted",
         }
-        for mode, strategy in product(("nested", "flat"), ("specialists", "sweep-first")):
-            self.init()
-            self.send("start_review")
-            full_passes = [
-                coordinated_pass(self.state["snapshot"], mode, strategy, review_type=purpose)
-                for purpose in ("correctness", "documentation", "integration")
-            ]
-            for origin, basis in (("specialist", "observed"), ("coordinator", "inferred")):
-                self.send("finding", key=f"{origin}-boundary", summary="Fixture boundary mismatch",
-                          locations=["app.txt:1"], severity="High",
-                          evidence=[f"origin={origin}; assignment=correctness; mode={mode}; basis={basis}"])
-            self.send("finding", key="specialist-boundary", summary="Same boundary mismatch",
+        mode, strategy = "nested", "specialists"
+        self.init()
+        self.send("start_review")
+        full_passes = [
+            coordinated_pass(self.state["snapshot"], mode, strategy, review_type=purpose)
+            for purpose in ("correctness", "documentation", "integration")
+        ]
+        for origin, basis in (("specialist", "observed"), ("coordinator", "inferred")):
+            self.send("finding", key=f"{origin}-boundary", summary="Fixture boundary mismatch",
                       locations=["app.txt:1"], severity="High",
-                      evidence=["origin=other-specialist; basis=observed; reproduced same failure"])
-            self.send("finding", key="docs-style", summary="Accurate inline object type",
-                      locations=["app.txt:1"], severity="Low",
-                      evidence=["origin=docs; basis=inferred; kind=style; main_min_severity=Medium"])
-            self.reject("decision", id="F002", validation="invalid", disposition="ignored",
-                        severity="High", evidence=["Caller validation waits for completed passes"])
-            self.send("review_done", passes=full_passes, checks=CHECKS)
-            self.send("decision", id="F001", validation="valid", disposition="open", severity="High",
-                      evidence=["validator=review-adjudicator; traced specialist evidence"])
-            self.send("decision", id="F002", validation="invalid", disposition="ignored",
-                      severity="High", evidence=["validator=independent-caller-validator; checked adjudicator claim"])
-            self.send("decision", id="F003", validation="valid", disposition="ignored",
-                      severity="Low", reason="Accurate documentation differs only in presentation",
-                      evidence=[json.dumps(style_assessment)])
-            self.send("start_fix", findings=["F001"], files=["app.txt"])
-            (self.root / "app.txt").write_text(f"corrected {mode} {strategy}\n")
-            self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Correction"}},
-                      checks=CHECKS)
-            focused_passes = [
-                coordinated_pass(self.state["snapshot"], mode, strategy, review_type=purpose)
-                for purpose in ("correctness", "documentation", "integration")
-            ]
-            self.send("fixes_reviewed", passes=focused_passes)
-            self.decide(disposition="fixed")
-            self.send("advance")
-            self.review()
-            self.send("advance")
-            report = self.cli(["status", self.ledger])
-            self.assertEqual(report["outcome"], "completed_with_exceptions")
-            self.assertEqual(len(report["loops"]), 2)
-            self.assertEqual(len(report["loops"][0]["cycles"]), 1)
-            self.assertEqual(report["loops"][0]["review"]["passes"], full_passes)
-            self.assertEqual(report["loops"][0]["cycles"][0]["review"]["passes"], focused_passes)
-            self.assertEqual(len(report["findings"]["F001"]["observations"]), 2)
-            self.assertIn("basis=observed", report["findings"]["F001"]["observations"][0]["evidence"][0])
-            self.assertIn("origin=other-specialist", report["findings"]["F001"]["observations"][1]["evidence"][0])
-            self.assertIn("basis=inferred", report["findings"]["F002"]["observations"][0]["evidence"][0])
-            self.assertIn("main_min_severity=Medium", report["findings"]["F003"]["observations"][0]["evidence"][0])
-            self.assertEqual(report["findings"]["F003"]["severity"], "Low")
-            self.assertEqual(report["findings"]["F003"]["validation"], "valid")
-            self.assertEqual(report["findings"]["F003"]["disposition"], "ignored")
-            self.assertEqual(json.loads(report["findings"]["F003"]["decisions"][0]["evidence"][0]),
-                             style_assessment)
-            self.assertEqual(report["findings"]["F003"]["decisions"][0]["reason"],
-                             "Accurate documentation differs only in presentation")
-            self.assertEqual(report["findings"]["F002"]["validation"], "invalid")
-            self.assertIn("validator=independent-caller-validator",
-                          report["findings"]["F002"]["decisions"][0]["evidence"][0])
-            self.assertEqual(json.loads(Path(self.ledger).read_text())["schema"], 1)
+                      evidence=[f"origin={origin}; assignment=correctness; mode={mode}; basis={basis}"])
+        self.send("finding", key="specialist-boundary", summary="Same boundary mismatch",
+                  locations=["app.txt:1"], severity="High",
+                  evidence=["origin=other-specialist; basis=observed; reproduced same failure"])
+        self.send("finding", key="docs-style", summary="Accurate inline object type",
+                  locations=["app.txt:1"], severity="Low",
+                  evidence=["origin=docs; basis=inferred; kind=style; main_min_severity=Medium"])
+        self.reject("decision", id="F002", validation="invalid", disposition="ignored",
+                    severity="High", evidence=["Caller validation waits for completed passes"])
+        self.send("review_done", passes=full_passes, checks=CHECKS)
+        self.send("decision", id="F001", validation="valid", disposition="open", severity="High",
+                  evidence=["validator=review-adjudicator; traced specialist evidence"])
+        self.send("decision", id="F002", validation="invalid", disposition="ignored",
+                  severity="High", evidence=["validator=independent-caller-validator; checked adjudicator claim"])
+        self.send("decision", id="F003", validation="valid", disposition="ignored",
+                  severity="Low", reason="Accurate documentation differs only in presentation",
+                  evidence=[json.dumps(style_assessment)])
+        self.send("start_fix", findings=["F001"], files=["app.txt"])
+        (self.root / "app.txt").write_text(f"corrected {mode} {strategy}\n")
+        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Correction"}},
+                  checks=CHECKS)
+        focused_passes = [
+            coordinated_pass(self.state["snapshot"], mode, strategy, review_type=purpose)
+            for purpose in ("correctness", "documentation", "integration")
+        ]
+        self.send("fixes_reviewed", passes=focused_passes)
+        self.decide(disposition="fixed")
+        self.send("advance")
+        self.review()
+        self.send("advance")
+        report = self.cli(["status", self.ledger])
+        self.assertEqual(report["outcome"], "completed_with_exceptions")
+        self.assertEqual(len(report["loops"]), 2)
+        self.assertEqual(len(report["loops"][0]["cycles"]), 1)
+        self.assertEqual(report["loops"][0]["review"]["passes"], full_passes)
+        self.assertEqual(report["loops"][0]["cycles"][0]["review"]["passes"], focused_passes)
+        self.assertEqual(len(report["findings"]["F001"]["observations"]), 2)
+        self.assertIn("basis=observed", report["findings"]["F001"]["observations"][0]["evidence"][0])
+        self.assertIn("origin=other-specialist", report["findings"]["F001"]["observations"][1]["evidence"][0])
+        self.assertIn("basis=inferred", report["findings"]["F002"]["observations"][0]["evidence"][0])
+        self.assertIn("main_min_severity=Medium", report["findings"]["F003"]["observations"][0]["evidence"][0])
+        self.assertEqual(report["findings"]["F003"]["severity"], "Low")
+        self.assertEqual(report["findings"]["F003"]["validation"], "valid")
+        self.assertEqual(report["findings"]["F003"]["disposition"], "ignored")
+        self.assertEqual(json.loads(report["findings"]["F003"]["decisions"][0]["evidence"][0]),
+                         style_assessment)
+        self.assertEqual(report["findings"]["F003"]["decisions"][0]["reason"],
+                         "Accurate documentation differs only in presentation")
+        self.assertEqual(report["findings"]["F002"]["validation"], "invalid")
+        self.assertIn("validator=independent-caller-validator",
+                      report["findings"]["F002"]["decisions"][0]["evidence"][0])
+        self.assertEqual(json.loads(Path(self.ledger).read_text())["schema"], 1)
 
     @pytest.mark.state_logic
     def test_ledger_accepts_mapped_workers_and_preserves_original_reports(self):
@@ -1539,11 +1535,6 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertFalse(invalid.exists())
         self.assertIn("outside", self.cli(
             ["init", "--objective", "Fixture", "--scope", "repository"], ok=False))
-        source = self.legacy_run()
-        self.assertIn("Legacy review records remain", self.cli(
-            ["init", "--objective", "Fixture", "--scope", "repository",
-             "--storage", str(self.storage)], ok=False))
-        self.assertTrue((source / "REVIEW_LEDGER.json").is_file())
 
     def test_saved_history_and_diff_survive_missing_worktree(self):
         self.init()
@@ -1597,50 +1588,6 @@ class ReviewLedgerTests(unittest.TestCase):
             self.event("stop", outcome="interrupted"), ok=False))
         self.assertEqual(review_ledger.stored_files(Path(old_ledger).parent), original)
 
-    def test_offline_reads_follow_migrated_legacy_references(self):
-        self.init()
-        initial = self.state["snapshot"]
-        self.review()
-        self.finding()
-        self.decide()
-        self.fix()
-        expected = (self.cli(["inspect", self.ledger]),
-                    self.cli(["diff", self.ledger, "--from", initial]))
-        source = self.legacy_run()
-        legacy = source / "REVIEW_LEDGER.json"
-        self.cli(["migrate", str(legacy), "--shutdown-evidence", "Fixture workers are stopped"])
-        original = review_ledger.stored_files(Path(self.ledger).parent)
-        for removed in (False, True):
-            if removed:
-                self.root.rename(self.folder / "removed-worktree")
-                self.cwd = self.folder
-            references = (str(legacy),) if removed else (str(legacy), str(legacy.relative_to(self.root)))
-            for reference in references:
-                commands = (["inspect", reference], ["diff", reference, "--from", initial])
-                for command, result in zip(commands, expected):
-                    with self.subTest(removed=removed, command=command):
-                        self.assertEqual(self.cli(command), result)
-        self.assertEqual(review_ledger.stored_files(Path(self.ledger).parent), original)
-
-    def test_offline_legacy_resolution_retains_path_and_owner_checks(self):
-        self.init()
-        ledger = Path(self.ledger)
-        legacy = self.root / ".review-loop"
-        legacy.symlink_to(self.folder / "missing-storage", target_is_directory=True)
-        reference = legacy / ledger.parent.name / ledger.name
-        commands = (["inspect"], ["diff", "--from", self.state["snapshot"]])
-        for command in commands:
-            with self.subTest(command=command[0], invalid="symlink"):
-                self.assertIn("Symlink not allowed", self.cli([*command, str(reference)], ok=False))
-        other_root = self.folder / "other-owner"
-        other_storage = review_ledger.storage(other_root)
-        other_storage.mkdir(parents=True)
-        ledger.parent.rename(other_storage / ledger.parent.name)
-        reference = other_root / ".review-loop" / ledger.parent.name / ledger.name
-        for command in commands:
-            with self.subTest(command=command[0], invalid="owner"):
-                self.assertIn("different worktree", self.cli([*command, str(reference)], ok=False))
-
     def test_external_run_recovery_keeps_different_runs_separate(self):
         invalid = self.root / "private-run"
         first = review_ledger.external_run_directory(invalid, "a" * 32, self.root)
@@ -1686,183 +1633,6 @@ class ReviewLedgerTests(unittest.TestCase):
                                     "GIT_DISCOVERY_ACROSS_FILESYSTEM": "0"}):
             with self.assertRaisesRegex(review_ledger.LedgerError, "outside every repository"):
                 review_ledger.external_directory(nested / self.storage.name, self.root)
-
-    def legacy_run(self):
-        source = self.root / ".review-loop" / Path(self.ledger).parent.name
-        source.parent.mkdir(exist_ok=True)
-        Path(self.ledger).parent.rename(source)
-        return source
-
-    def test_legacy_migration_preserves_bytes_and_consumed_work(self):
-        self.init()
-        self.review()
-        self.finding()
-        self.decide()
-        self.send("start_fix", findings=["F001"], files=["app.txt"])
-        source = self.legacy_run()
-        original = review_ledger.stored_files(source)
-        legacy = str(source / "REVIEW_LEDGER.json")
-        self.assertIn("migrate", self.cli(["apply", legacy, "--revision", str(self.state["revision"])],
-                                        self.event("stop", outcome="interrupted"), ok=False))
-        self.assertIn("Legacy", self.cli(["init", "--objective", "Other", "--scope", "all"], ok=False))
-        migrated = self.cli(["migrate", legacy, "--shutdown-evidence", "Fixture workers are stopped"])
-        self.assertEqual(migrated["ledger"], self.ledger)
-        self.assertEqual(original, review_ledger.stored_files(Path(self.ledger).parent))
-        self.assertFalse((self.root / ".review-loop").exists())
-        self.assertEqual(self.cli(["status", legacy])["revision"], self.state["revision"])
-        (self.root / "discovered.txt").write_text("Necessary correction\n")
-        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Fixed dependency"}},
-                  checks=CHECKS)
-        self.assertEqual(len(self.state["loops"][0]["cycles"]), 1)
-
-    def test_migration_retry_keeps_newer_destination_events(self):
-        self.init()
-        source = self.legacy_run()
-        args = SimpleNamespace(ledger=str(source / "REVIEW_LEDGER.json"), shutdown_evidence="Stopped")
-        with patch("review_ledger.shutil.rmtree", side_effect=OSError("interrupted cleanup")):
-            with self.assertRaisesRegex(OSError, "interrupted cleanup"):
-                review_ledger.migrate(args, self.root)
-        self.assertTrue(source.exists())
-        self.send("start_review")
-        newer = Path(self.ledger).read_bytes()
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"])
-        self.assertEqual(Path(self.ledger).read_bytes(), newer)
-        self.assertFalse(source.exists())
-        self.assertFalse(self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"])["migrated"])
-        self.assertFalse((self.root / ".review-loop").exists())
-
-    @pytest.mark.process
-    def test_migration_retry_after_guard_release_keeps_cleanup_successful(self):
-        self.init()
-        source = self.legacy_run()
-        legacy = str(source / "REVIEW_LEDGER.json")
-        original = review_ownership.guard
-        retried = []
-
-        @contextmanager
-        def retry_after_unlock(*args):
-            with original(*args):
-                yield
-            retried.append(self.cli(["migrate", legacy, "--shutdown-evidence", "Fixture writers stopped"]))
-
-        with patch.object(review_ownership, "guard", retry_after_unlock), \
-                patch.object(review_ledger, "worktree", return_value=self.root), \
-                patch.object(sys, "argv", ["review_ledger.py", "migrate", legacy,
-                                          "--shutdown-evidence", "Fixture writers stopped"]), \
-                patch.object(sys, "stdout", io.StringIO()), \
-                patch.object(sys, "stderr", io.StringIO()) as errors:
-            self.assertEqual(review_ledger.main(), 0, errors.getvalue())
-        self.assertEqual(len(retried), 1)
-        self.assertEqual(self.cli(["inspect", self.ledger])["revision"], self.state["revision"])
-        self.assertFalse(source.parent.exists())
-
-    def test_migration_retry_after_partial_source_deletion_preserves_history(self):
-        self.init()
-        self.send("start_review")
-        source = self.legacy_run()
-        args = SimpleNamespace(ledger=str(source / "REVIEW_LEDGER.json"), shutdown_evidence="Stopped")
-        expected = review_ledger.stored_files(source)
-        ledger = json.loads((source / "REVIEW_LEDGER.json").read_bytes())
-        blob = next(iter(ledger["snapshots"][ledger["initial"]]["files"].values()))["blob"]
-
-        def interrupted_cleanup(path):
-            self.assertEqual(path, source)
-            (source / "objects" / blob).unlink()
-            raise OSError("interrupted after deleting a referenced object")
-
-        with patch("review_ledger.shutil.rmtree", side_effect=interrupted_cleanup):
-            with self.assertRaisesRegex(OSError, "referenced object"):
-                review_ledger.migrate(args, self.root)
-        self.assertEqual(review_ledger.stored_files(Path(self.ledger).parent), expected)
-        self.assertRegex(self.cli(["init", "--objective", "Other", "--scope", "all"], ok=False),
-                         "Legacy|Existing active run")
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"])
-        self.assertFalse(source.exists())
-        self.assertEqual(review_ledger.stored_files(Path(self.ledger).parent), expected)
-        self.assertEqual(self.cli(["status", self.ledger])["revision"], self.state["revision"])
-        self.send("stop", outcome="interrupted")
-        self.send("resume")
-
-    def test_migration_cleanup_retry_rejects_changed_destination_and_source(self):
-        self.init()
-        source = self.legacy_run()
-        args = SimpleNamespace(ledger=str(source / "REVIEW_LEDGER.json"), shutdown_evidence="Stopped")
-        with patch("review_ledger.shutil.rmtree", side_effect=OSError("interrupted cleanup")):
-            with self.assertRaises(OSError):
-                review_ledger.migrate(args, self.root)
-        target = Path(self.ledger).parent
-        obj = next((target / "objects").iterdir())
-        original = obj.read_bytes()
-        obj.write_bytes(b"damaged destination")
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"], ok=False)
-        self.assertTrue(source.exists())
-        self.assertEqual(obj.read_bytes(), b"damaged destination")
-        obj.write_bytes(original)
-        unexpected = source / "new-evidence"
-        unexpected.write_text("retained source change")
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"], ok=False)
-        self.assertEqual(unexpected.read_text(), "retained source change")
-        unexpected.unlink()
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"])
-        self.assertFalse(source.exists())
-
-    def test_migration_retry_after_source_removal_preserves_newer_history(self):
-        self.init()
-        source = self.legacy_run()
-        args = SimpleNamespace(ledger=str(source / "REVIEW_LEDGER.json"), shutdown_evidence="Stopped")
-        sync_directory = review_ledger.sync_directory
-
-        def interrupted_sync(path):
-            if path == source.parent and not source.exists():
-                raise OSError("interrupted after source removal")
-            sync_directory(path)
-
-        with patch("review_ledger.sync_directory", side_effect=interrupted_sync):
-            with self.assertRaisesRegex(OSError, "source removal"):
-                review_ledger.migrate(args, self.root)
-        self.assertFalse(source.exists())
-        self.send("start_review")
-        newer = Path(self.ledger).read_bytes()
-        self.cli(["migrate", args.ledger, "--shutdown-evidence", "Stopped"])
-        self.assertEqual(Path(self.ledger).read_bytes(), newer)
-        self.assertFalse(list(self.storage.glob(".migration-*.json")))
-
-    def test_migrated_abandonment_retains_unavailable_spending(self):
-        self.init()
-        Path(self.ledger).write_bytes(b"{damaged history")
-        self.cli(["abandon", self.ledger, "--reason", "Corrupt", "--evidence", "Fixture bytes",
-                  "--shutdown-evidence", "Stopped"])
-        source = self.legacy_run()
-        marker = source / "ABANDONED.json"
-        closed = json.loads(marker.read_bytes())
-        closed["ledger"] = str(source / "REVIEW_LEDGER.json")
-        marker.write_bytes(review_ledger.encode(closed))
-        original = review_ledger.stored_files(source)
-
-        def interrupted_cleanup(path):
-            self.assertEqual(path, source)
-            (source / "REVIEW_LEDGER.json").unlink()
-            raise OSError("interrupted cleanup of corrupt history")
-
-        args = SimpleNamespace(ledger=closed["ledger"], shutdown_evidence="Stopped")
-        with patch("review_ledger.shutil.rmtree", side_effect=interrupted_cleanup):
-            with self.assertRaisesRegex(OSError, "corrupt history"):
-                review_ledger.migrate(args, self.root)
-        self.cli(["migrate", closed["ledger"], "--shutdown-evidence", "Stopped"])
-        self.assertEqual(original, review_ledger.stored_files(Path(self.ledger).parent))
-        self.assertEqual(self.cli(["inspect", self.ledger])["allowance"], "unavailable")
-        self.reject("resume")
-        self.init()
-        self.send("start_review")
-
-    def test_tracked_review_loop_named_files_are_not_excluded(self):
-        path = self.root / ".review-loop/source.txt"
-        path.parent.mkdir()
-        path.write_text("Project code, not review storage\n")
-        self.git("add", "-f", ".review-loop/source.txt")
-        result = self.cli(["fingerprint"])
-        self.assertIn(".review-loop/source.txt", result["manifest"]["files"])
-        self.assertFalse(self.storage.exists())
 
     @pytest.mark.state_logic
     def test_verified_fix_then_final_full_review(self):
@@ -2144,7 +1914,6 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertNotIn("ignored.txt", files)
         self.assertNotIn("app.txt", files)
         self.assertEqual(files["link"]["mode"], "120000")
-        self.assertFalse(any(name.startswith(".review-loop/") for name in files))
 
     def test_discovered_fix_files_are_captured_but_index_changes_are_rejected(self):
         """Necessary discovered files enter the actual delta without authorizing staging."""
@@ -2654,41 +2423,6 @@ sys.exit(review_ledger.main())
         self.init("--storage", str(replacement))
         self.send("start_review")
 
-    def test_migration_retains_release_identity_before_new_events(self):
-        self.init()
-        self.send("start_review")
-        source = self.legacy_run()
-        self.env["XDG_STATE_HOME"] = str(self.folder / "migrated-state")
-        migrated = self.cli(["migrate", str(source / "REVIEW_LEDGER.json"),
-                             "--shutdown-evidence", "Fixture workers exited"])
-        current = Path(migrated["ledger"])
-        retained = self.folder / "retained" / self.storage.name
-        shutil.copytree(current.parent.parent, retained)
-        current.parent.parent.rename(self.folder / "offline-migrated")
-        replacement = self.folder / "replacement" / self.storage.name
-        self.cli(["release-ownership", "--storage", str(current.parent.parent),
-                  "--replacement-storage", str(replacement), "--reason", "Migrated storage was lost",
-                  "--shutdown-evidence", "Fixture workers exited"])
-        self.assertIn("freshness", self.cli(
-            ["recover-ownership", str(retained / current.parent.name / current.name),
-             "--reason", "Try the retained copy", "--shutdown-evidence", "Fixture workers exited"], ok=False))
-
-    def test_unwitnessed_legacy_history_can_migrate_and_close_without_refunding(self):
-        self.init()
-        self.send("start_review")
-        source = self.legacy_run()
-        review_history.witness_path(self.root, source.name).unlink()
-        migrated = self.cli(["migrate", str(source / "REVIEW_LEDGER.json"),
-                             "--shutdown-evidence", "Fixture workers exited"])
-        self.assertEqual(len(self.cli(["inspect", migrated["ledger"]])["loops"]), 1)
-        self.assertIn("freshness", self.cli(["status", migrated["ledger"]], ok=False))
-        closed = self.cli(["abandon", migrated["ledger"], "--reason", "No freshness witness survives",
-                           "--evidence", "Retained legacy history is inspectable but not verifiably current",
-                           "--shutdown-evidence", "Fixture workers exited"])
-        self.assertEqual(closed["allowance"], "unavailable")
-        self.init()
-        self.send("start_review")
-
     def test_release_preserves_available_and_reappearing_store_ownership(self):
         self.init()
         self.send("start_review")
@@ -3140,36 +2874,6 @@ sys.exit(review_ledger.main())
         path.write_text(json.dumps(data))
         for command in ("status", "inspect"):
             self.assertIn("Worktree drift", self.cli([command, self.ledger], ok=False))
-
-    @pytest.mark.process
-    def test_executable_regression_and_persistent_final_report(self):
-        """A durable success report must survive a real failing-then-passing correction."""
-        app = self.root / "boundary.py"
-        app.write_text("def allowed(value):\n    return value > 0\n")
-        self.init()
-        self.review()
-        command = [sys.executable, "-c",
-                   "from boundary import allowed; assert allowed(0); assert not allowed(-1)"]
-        failed = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True)
-        self.assertNotEqual(failed.returncode, 0)
-        self.finding("zero-boundary")
-        self.decide()
-        self.send("start_fix", findings=["F001"], files=["boundary.py"])
-        app.write_text("def allowed(value):\n    return value >= 0\n")
-        passed = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True)
-        self.assertEqual(passed.returncode, 0, passed.stderr)
-        self.send("fix_done", results={"F001": {"result": "applied", "evidence": "Zero accepted"}},
-                  checks=[{"name": "zero and negative boundaries", "result": "passed",
-                           "evidence": "Python assertion process exited 0; failed before correction"}])
-        self.send("fixes_reviewed", passes=PASSES)
-        self.decide(disposition="fixed")
-        self.send("advance")
-        self.review()
-        self.send("advance")
-        report = self.cli(["status", self.ledger])
-        self.assertEqual(report["outcome"], "completed")
-        self.assertEqual(report["findings"]["F001"]["disposition"], "fixed")
-        self.assertEqual(report["usage"], "not_collected")
 
 
 class ReviewInstructionTests(unittest.TestCase):

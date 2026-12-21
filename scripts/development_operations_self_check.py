@@ -387,7 +387,7 @@ class DevelopmentOperationsTests(unittest.TestCase):
         self.assertEqual(prepared["outcome"], "awaiting_assessment")
         return state, settings, prepared["data"]
 
-    def test_refresh_rejects_all_extra_push_destinations_before_remote_contact(self):
+    def test_refresh_publishes_only_to_the_approved_destination_and_branch(self):
         state, settings, prepared = self.prepared_refresh()
         fixture = self.fixture
         assignment = state["active"]
@@ -397,32 +397,6 @@ class DevelopmentOperationsTests(unittest.TestCase):
         fixture.git("clone", "--bare", approved, str(extra))
         original = assignment["dependency_refresh"]["published"]["commit"]
         self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=extra), original)
-        fixture.git("remote", "set-url", "--add", "--push", "origin", approved)
-        fixture.git("remote", "set-url", "--add", "--push", "origin", str(extra))
-        with patch.object(operations, "git_operation", wraps=operations.git_operation) as calls:
-            with self.assertRaisesRegex(ValueError, "destination"):
-                operations.execute_refresh(state, assignment, settings, publish=True,
-                                           assessment="Approved checks passed")
-        self.assertFalse(any(call.args[1] in ("push", "fetch", "ls-remote")
-                             for call in calls.call_args_list))
-        for remote in (Path(approved), extra):
-            self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=remote), original)
-        fixture.git("config", "--unset-all", "remote.origin.pushurl")
-        fixture.git("config", "remote.origin.pushurl", approved)
-        fixture.git("config", f"url.{extra}.pushInsteadOf", approved)
-        completed = operations.execute_refresh(state, assignment, settings, publish=True,
-                                               assessment="Approved checks passed")
-        self.assertEqual(completed["outcome"], "complete")
-        self.assertEqual(operations.remote_head(root, approved, "second"), prepared["commit"])
-        self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=extra), original)
-
-    def test_refresh_rejects_effective_push_and_fetch_url_rewrites_before_contact(self):
-        state, settings, _ = self.prepared_refresh()
-        fixture = self.fixture
-        assignment = state["active"]
-        approved = state["manifest"]["repository"]["url"]
-        extra = fixture.folder / "unapproved.git"
-        fixture.git("clone", "--bare", approved, str(extra))
         configurations = [
             [("remote.origin.pushurl", str(extra))],
             [(f"url.{extra}.pushInsteadOf", approved)],
@@ -444,21 +418,34 @@ class DevelopmentOperationsTests(unittest.TestCase):
                 finally:
                     for key, _ in configuration:
                         fixture.git("config", "--unset-all", key)
-
-    def test_refresh_does_not_publish_eligible_tags_when_follow_tags_is_enabled(self):
-        state, settings, prepared = self.prepared_refresh()
-        fixture = self.fixture
-        root = Path(state["active"]["root"])
-        approved = Path(state["manifest"]["repository"]["url"])
-        before = fixture.git("for-each-ref", "--format=%(refname) %(objectname)", root=approved).splitlines()
-        fixture.git("tag", "-a", "local-only", "-m", "Unpublished fixture annotation", prepared["commit"], root=root)
+        fixture.git("remote", "set-url", "--add", "--push", "origin", approved)
+        fixture.git("remote", "set-url", "--add", "--push", "origin", str(extra))
+        with patch.object(operations, "git_operation", wraps=operations.git_operation) as calls:
+            with self.assertRaisesRegex(ValueError, "destination"):
+                operations.execute_refresh(state, assignment, settings, publish=True,
+                                           assessment="Approved checks passed")
+        self.assertFalse(any(call.args[1] in ("push", "fetch", "ls-remote")
+                             for call in calls.call_args_list))
+        for remote in (Path(approved), extra):
+            self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=remote), original)
+        fixture.git("config", "--unset-all", "remote.origin.pushurl")
+        fixture.git("config", "remote.origin.pushurl", approved)
+        fixture.git("config", f"url.{extra}.pushInsteadOf", approved)
+        before = fixture.git("for-each-ref", "--format=%(refname) %(objectname)",
+                             root=Path(approved)).splitlines()
+        fixture.git("tag", "-a", "local-only", "-m", "Unpublished fixture annotation",
+                    prepared["commit"], root=root)
         fixture.git("config", "push.followTags", "true", root=root)
-        completed = operations.execute_refresh(state, state["active"], settings, publish=True,
+        completed = operations.execute_refresh(state, assignment, settings, publish=True,
                                                assessment="Approved checks passed")
         self.assertEqual(completed["outcome"], "complete")
+        self.assertEqual(operations.remote_head(root, approved, "second"), prepared["commit"])
+        self.assertEqual(fixture.git("rev-parse", "refs/heads/second", root=extra), original)
         self.assertEqual(fixture.git("tag", "--list", "local-only", root=root), "local-only")
-        self.assertEqual(fixture.git("tag", "--list", root=approved), "")
-        after = fixture.git("for-each-ref", "--format=%(refname) %(objectname)", root=approved).splitlines()
+        for remote in (Path(approved), extra):
+            self.assertEqual(fixture.git("tag", "--list", root=remote), "")
+        after = fixture.git("for-each-ref", "--format=%(refname) %(objectname)",
+                            root=Path(approved)).splitlines()
         expected = [f"refs/heads/second {prepared['commit']}" if row.startswith("refs/heads/second ") else row
                     for row in before]
         self.assertEqual(after, expected)

@@ -52,11 +52,8 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   launch, request-freshness, or root/child permission state. Its only stored
   state is the per-identity question marker described below.
   `block_pending_question.py` is the registered question-turn `PreToolUse`
-  guard. `scope_review.py`, `copilot_history.py`, `turn_guard.py`,
-  `turn_review.py`, and experimental claim checkers remain inactive
-  source, with no registered hooks or active import paths. The shared store
-  must not import these modules. Do not restore authorization fallbacks when
-  guidance is disabled or checking fails.
+  guard. Do not restore authorization fallbacks when guidance is disabled or
+  checking fails.
   Keep narrow action denials paired with executable alternatives. Broad process
   termination is denied; exact positive PIDs and native stop controls remain
   available for processes the worker owns or was assigned to manage. The rule
@@ -341,12 +338,9 @@ frontmatter.
   `autonomous-development-model-selection`, which remain off to avoid unsolicited
   model usage or worker upgrades. Configuration is part of
   every feature change, not optional follow-up work. Synchronization preserves
-  local values for retained and unknown settings, adds new defaults, and removes
-  only explicitly retired IDs from `plugin_config.RETIRED_FEATURES`.
+  local values for retained and unknown settings and adds new defaults.
   Unknown settings are stored but never activated by a catalog that lacks them.
   Add coverage for the opt-out and keep unrelated safeguards independent.
-- Retained inactive implementations must not be imported or registered by
-  active hooks. Their retired settings must not appear in the shipped catalog.
 - Hook payloads arrive as JSON on stdin. Reserve stdout for the hook protocol;
   diagnostics belong on stderr. Prompt reminders require
   `hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: ...}`.

@@ -1,5 +1,6 @@
 """Comparable inputs retain meaning, not another execution's lifecycle."""
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -38,22 +39,26 @@ def test_reuse_keeps_semantics_but_never_copies_workers_or_results(source, tmp_p
     assert all(not Path(row["result_file"]).exists() for row in second["launches"])
 
 
-@pytest.mark.parametrize("drift", ["source", "policy", "config", "disabled"])
-def test_changed_inputs_reject_reuse_without_touching_original_run(source, tmp_path, monkeypatch, drift):
+def test_changed_inputs_reject_reuse_without_touching_original_run(source, tmp_path, monkeypatch):
     original, manifest, bundle = frozen(source, tmp_path)
     before = Path(manifest["run_log"]).read_bytes()
-    if drift == "source":
-        (source / "app.txt").write_text("different\n")
-    elif drift == "policy":
-        resource = review_assignments.resource
-        monkeypatch.setattr(review_assignments, "resource",
-                            lambda *args, **kwargs: {**resource(*args, **kwargs), "content": "different"})
-    else:
-        configuration = review_setup.review_options.read_configuration
-        monkeypatch.setattr(review_setup.review_options, "read_configuration",
-                            lambda *args: {**configuration(*args),
-                                           "setup_enabled" if drift == "disabled" else "timing_enabled": False})
-    with pytest.raises(ValueError, match="changed|disabled"):
+    resource = review_assignments.resource
+    configuration = review_setup.review_options.read_configuration
+    drifts = [
+        (review_assignments, "resource",
+         lambda *args, **kwargs: {**resource(*args, **kwargs), "content": "different"}),
+        (review_setup.review_options, "read_configuration",
+         lambda *args: {**configuration(*args), "timing_enabled": False}),
+        (review_setup.review_options, "read_configuration",
+         lambda *args: {**configuration(*args), "setup_enabled": False}),
+    ]
+    for module, name, replacement in drifts:
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, replacement)
+            with pytest.raises(ValueError, match="changed|disabled"):
+                review_inputs.reuse(bundle)
+    (source / "app.txt").write_text("different\n")
+    with pytest.raises(ValueError, match="changed"):
         review_inputs.reuse(bundle)
     assert Path(manifest["run_log"]).read_bytes() == before
 
@@ -83,21 +88,10 @@ def test_reused_deletions_receive_new_private_material_paths(source, tmp_path):
     assert [Path(path).read_bytes() for path in old] == [Path(path).read_bytes() for path in new]
 
 
-def test_legacy_filter_spellings_reuse_without_rewriting_frozen_inputs(source, tmp_path):
+def test_frozen_path_filters_must_be_a_list_and_describe_the_frozen_scope(source, tmp_path):
     (source / "extra.txt").write_text("extra\n")
-    _, first, bundle = frozen(source, tmp_path)
+    _, _, bundle = frozen(source, tmp_path)
     value = review_setup.read(bundle)
-    value["scope"]["path_filters"] = ["extra.txt", "./app.txt", "app.txt"]
-    value = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
-    review_setup.save(bundle, value)
-    before = bundle.read_bytes()
-    original_log = Path(first["run_log"]).read_bytes()
-    reused = review_inputs.reuse(bundle)
-    review_inputs.freeze(reused["setup_file"], bundle)
-    assert reused["input_bundle"] == value["identity"]
-    assert bundle.read_bytes() == before
-    assert Path(first["run_log"]).read_bytes() == original_log
-    assert review_setup.read(reused["plan"])["request"]["files"] == ["app.txt", "extra.txt"]
     value["scope"]["path_filters"] = ["app.txt"]
     changed = review_assignments.seal({key: item for key, item in value.items() if key != "identity"})
     with pytest.raises(ValueError, match="Frozen source scope changed"):
@@ -123,21 +117,21 @@ def test_input_reference_cannot_claim_a_different_definition(source, tmp_path):
     assert review_inputs.reference(private, plan) == pointer
 
 
-@pytest.mark.parametrize("field,value", [
-    ("objective", "A different objective"),
-    ("constraints", ["Do not execute checks"]),
-    ("exclusions", {"security": "Outside this review"}),
-    ("language_inventory", []),
-])
-def test_input_reference_rejects_another_definition_even_when_its_marker_agrees(
-        source, tmp_path, field, value):
+def test_input_reference_rejects_another_definition_even_when_its_marker_agrees(source, tmp_path):
     _, manifest, bundle = frozen(source, tmp_path)
     private = Path(manifest["records"]["scratch_directory"])
     plan = review_setup.read(manifest["plan"])
-    definition = review_setup.read(bundle)
-    definition["decisions"][field] = value
-    definition = review_assignments.seal({key: item for key, item in definition.items() if key != "identity"})
-    review_setup.save(bundle, definition)
-    review_setup.save(private / "input-bundle.json", {"path": str(bundle), "identity": definition["identity"]})
-    with pytest.raises(ValueError, match="does not match"):
-        review_inputs.reference(private, plan)
+    original = review_setup.read(bundle)
+    for field, value in [
+        ("objective", "A different objective"),
+        ("constraints", ["Do not execute checks"]),
+        ("exclusions", {"security": "Outside this review"}),
+        ("language_inventory", []),
+    ]:
+        definition = copy.deepcopy(original)
+        definition["decisions"][field] = value
+        definition = review_assignments.seal({key: item for key, item in definition.items() if key != "identity"})
+        review_setup.save(bundle, definition)
+        review_setup.save(private / "input-bundle.json", {"path": str(bundle), "identity": definition["identity"]})
+        with pytest.raises(ValueError, match="does not match"):
+            review_inputs.reference(private, plan)

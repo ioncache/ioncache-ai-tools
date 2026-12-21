@@ -113,7 +113,7 @@ def decision(snapshot):
     ], "omissions": {"status": "Status update only."}}
 
 
-def test_command_path_matches_previous_table_for_same_assessments(github, tmp_path, capsys):
+def test_collect_and_render_produce_the_feedback_table(github, tmp_path, capsys):
     assert feedback.main(["collect"]) == 0
     captured = capsys.readouterr()
     snapshot = json.loads(captured.out)
@@ -132,7 +132,6 @@ def test_command_path_matches_previous_table_for_same_assessments(github, tmp_pa
     for path, data in zip(paths, (snapshot, decision(snapshot))):
         path.write_text(json.dumps(data))
     assert feedback.main(["render", *map(str, paths)]) == 0
-    # Reference output from the former manual contract for these same semantic judgments.
     assert capsys.readouterr().out.splitlines()[2:] == [
         r"| 1 | bot, person | src/a.py:9 (original) | Use \`value\` \| &lt;tag&gt; | Low | No fix | Yes: Read the caller. | Keep the value. No other change. |",
         r"| 2 | reviewer | - | Use \`value\` \| &lt;tag&gt; | Low | Fix | Yes: Read the caller. | Keep the value. No other change. |",

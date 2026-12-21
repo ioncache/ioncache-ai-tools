@@ -409,15 +409,11 @@ def test_stalled_notice_survives_unreadable_or_clock_skewed_history(state, monke
 
 
 @pytest.mark.parametrize("quiet", [False, True])
-@pytest.mark.parametrize("legacy", [False, True])
-def test_reconnected_monitor_uses_persisted_age_or_observer_age(state, monkeypatch, quiet, legacy):
-    if legacy:
-        state.pop("updated_at")
-    else:
-        state["updated_at"] = 90
+def test_reconnected_monitor_uses_persisted_age(state, monkeypatch, quiet):
+    state["updated_at"] = 90
     code, events, clock = observe(monkeypatch, [state], quiet=quiet)
     assert code == 3
-    assert clock == (103 if legacy else 100)
+    assert clock == 100
     assert [item["event"] for item in events] == ["state", "stalled"]
 
 

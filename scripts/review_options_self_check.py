@@ -177,8 +177,6 @@ class ReviewOptionsTests(unittest.TestCase):
         saved = review_options.parse_options("review-validate-fix-loop", ["--checks", "targeted"])
         resumed = review_options.parse_options("review-validate-fix-loop", ["--resume", "saved-ledger"])
         self.assertEqual(review_options.merge_context(resumed, {"saved": saved})["checks"], "targeted")
-        del saved["checks"]
-        self.assertEqual(review_options.merge_context(resumed, {"saved": saved})["checks"], "source")
 
     def test_run_details_changes_presentation_and_survives_resume_without_changing_roles(self):
         for skill in review_options.SKILLS:
@@ -196,8 +194,6 @@ class ReviewOptionsTests(unittest.TestCase):
         changed = review_options.merge_context(resumed, {"saved": saved, "choices": {
             "run_details": {"value": False, "source": "User requested the compact report"}}})
         self.assertFalse(changed["run_details"])
-        del saved["run_details"]
-        self.assertFalse(review_options.merge_context(resumed, {"saved": saved})["run_details"])
         with self.assertRaisesRegex(ValueError, "boolean"):
             review_options.validate_values("review-code", {"run_details": "true"})
 
@@ -575,13 +571,6 @@ class ReviewOptionsTests(unittest.TestCase):
         self.assertEqual(self.role_models(replaced), {
             "lead": ("one", "role", "fail"), "reviewer": ("new", "model", "fail"),
             "validator": ("new", "model", "fail")})
-        older = {key: value for key, value in loop.items() if key not in ("model", "model_sources")}
-        older["roles"] = {role: dict(choice, model="legacy" if role == "lead" else None)
-                          for role, choice in loop["roles"].items()}
-        legacy = review_options.merge_context(
-            review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger"]), {"saved": older})
-        self.assertEqual(self.role_models(legacy)["lead"], ("legacy", "role", "fail"))
-        self.assertEqual(self.role_models(legacy)["reviewer"], (None, None, "configured"))
 
     def test_saving_options_never_turns_a_depth_default_into_an_explicit_effort(self):
         core = review_options.parse_options("review-code", ["--depth", "core"])
@@ -592,11 +581,8 @@ class ReviewOptionsTests(unittest.TestCase):
         explicit = review_options.parse_options("review-code", ["--depth", "core", "--effort", "low"])
         self.assertEqual(review_options.review_values(explicit)["effort"], "low")
 
-    def test_loop_resume_keeps_effort_and_accepts_options_saved_before_depth_existed(self):
+    def test_loop_resume_keeps_saved_effort_until_an_explicit_override(self):
         saved = review_options.parse_options("review-validate-fix-loop", ["--reviewer-effort", "high"])
-        for key in ("depth", "effort"):
-            saved.pop(key)
-        saved.pop("effort_sources")
         resumed = review_options.merge_context(
             review_options.parse_options("review-validate-fix-loop", ["--resume", "ledger"]), {"saved": saved})
         self.assertEqual(resumed["depth"], "full")

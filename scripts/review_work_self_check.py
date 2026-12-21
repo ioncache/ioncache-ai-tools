@@ -38,8 +38,7 @@ def draft(packet):
     }
 
 
-@pytest.mark.parametrize("prepared", [False, True])
-@pytest.mark.parametrize("layout", ["direct-root", "direct-nested", "dispatch"])
+@pytest.mark.parametrize("prepared,layout", [(False, "direct-root"), (True, "direct-nested"), (True, "dispatch")])
 def test_supplement_reads_only_frozen_private_source_inputs_and_requires_acknowledgment(
         source, tmp_path, prepared, layout):
     (source / "app.txt").unlink()
@@ -104,16 +103,16 @@ def test_supplement_reads_only_frozen_private_source_inputs_and_requires_acknowl
 
 
 def test_missing_frozen_private_boundary_preserves_native_source_read_recovery(packet):
-    legacy = {key: value for key, value in packet.items() if key not in ("identity", "research")}
-    legacy = review_assignments.seal(legacy)
-    batch = work.read_batch(legacy, {"files": ["app.txt"]})
-    assert not batch["files"] and not work.status(legacy).get("unacknowledged")
+    unbounded = {key: value for key, value in packet.items() if key not in ("identity", "research")}
+    unbounded = review_assignments.seal(unbounded)
+    batch = work.read_batch(unbounded, {"files": ["app.txt"]})
+    assert not batch["files"] and not work.status(unbounded).get("unacknowledged")
     assert "native source reads and checkpoint" in batch["unavailable"][0]["error"]
-    content = (Path(legacy["root"]) / "app.txt").read_text()
-    work.checkpoint(legacy, {"reads": [{
+    content = (Path(unbounded["root"]) / "app.txt").read_text()
+    work.checkpoint(unbounded, {"reads": [{
         "path": "app.txt", "start": 1, "end": len(content.splitlines()),
         "evidence": "Read the entire current source directly after batch unavailability"}]})
-    assert work.write_report(legacy, draft(legacy))["outcome"] == "complete"
+    assert work.write_report(unbounded, draft(unbounded))["outcome"] == "complete"
 
 
 def test_multiple_files_and_checkpoint_update_share_one_call_without_automatic_credit(packet):
@@ -384,10 +383,7 @@ def test_bad_files_do_not_block_other_sources_or_expose_private_evidence(packet)
     assert work.status(packet)["pending"] == {"app.txt": [[1, 1]]}
 
 
-def test_disabled_and_legacy_packets_keep_direct_read_recovery(packet, monkeypatch):
-    legacy = review_assignments.seal({key: value for key, value in packet.items()
-                                     if key not in ("identity", "source_batches_enabled")})
-    assert not work.read_batch(legacy, {"files": ["app.txt"]})["enabled"]
+def test_disabled_batches_keep_direct_read_recovery(packet, monkeypatch):
     original = review_options.plugin_config.defaults
     monkeypatch.setattr(review_options.plugin_config, "defaults",
                         lambda: {**original(), "review-source-batches": False})

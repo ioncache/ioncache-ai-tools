@@ -208,23 +208,12 @@ def apply_values(options, values):
 
 def review_values(options):
     """Explicit choices only, so saving and resuming never turns a depth default into an explicit effort."""
-    roles, sources = options["roles"], options.get("effort_sources", {})
-    model_sources = options.get("model_sources", {})
+    roles, sources, model_sources = options["roles"], options["effort_sources"], options["model_sources"]
     return {
-        **{name: options[name] for name in ("model_selection", "fallback", "strategy")},
-        "checks": options.get("checks", "source"),
-        "run_details": options.get("run_details", False),
-        "depth": options.get("depth", "full"),
-        "effort": options.get("effort"),
-        "model": options.get("model"),
-        # Options saved before --model existed only ever held explicit role models.
-        **{f"{role}_model": roles[role]["model"] if model_sources.get(
-            role, "role" if roles[role]["model"] else None) == "role" else None
-           for role in ROLES},
-        # Options saved before effort sources existed only ever held explicit role efforts.
-        **{f"{role}_effort": roles[role]["effort"] if sources.get(
-            role, "role" if roles[role]["effort"] else None) == "role" else None
-           for role in ROLES},
+        **{name: options[name] for name in ("model_selection", "fallback", "strategy", "checks", "run_details",
+                                            "depth", "effort", "model")},
+        **{f"{role}_model": roles[role]["model"] if model_sources[role] == "role" else None for role in ROLES},
+        **{f"{role}_effort": roles[role]["effort"] if sources[role] == "role" else None for role in ROLES},
     }
 
 

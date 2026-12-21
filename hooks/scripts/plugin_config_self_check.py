@@ -79,9 +79,7 @@ class ConfigurationTests(unittest.TestCase):
         self.write(paths['claude'][0], {'features': {'answer-questions': False}})
         self.write(paths['claude'][1], {'features': {'answer-questions': True}})
         self.write(paths['copilot'][1], {'features': {'skill:review-code': False}})
-        legacy = paths['codex'][0].with_name('config.toml')
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text('[ioncache-ai-tools]\ndisabled_rules = ["docs-cache"]\n')
+        self.write(paths['codex'][0], {'features': {'docs-cache': False}})
         before = self.tree_state()
 
         code, output, error = self.settings_command()
@@ -419,21 +417,6 @@ class ConfigurationTests(unittest.TestCase):
                          {str(self.project): {'features': {'answer-questions': False}}})
         self.assertEqual(paths['copilot'][1].read_bytes(), project_original)
         self.assertEqual(config.synchronize(str(self.root), persist=False), DEFAULT_OFF)
-
-    def test_settings_global_update_preserves_legacy_codex_preferences(self):
-        path = config.paths(self.project)['codex'][0]
-        legacy = path.with_name('config.toml')
-        legacy.parent.mkdir(parents=True)
-        text = '[ioncache-ai-tools]\ndisabled_rules = ["docs-cache"]\n'
-        legacy.write_text(text)
-
-        code, _, error = self.settings_command('--global', '--hook:answer-questions=disabled')
-
-        self.assertEqual(code, 0, error)
-        self.assertEqual(legacy.read_text(), text)
-        features = json.loads(path.read_text())['features']
-        self.assertFalse(features['docs-cache'])
-        self.assertFalse(features['answer-questions'])
 
     def test_settings_reject_bad_flags_without_writing_and_accept_a_corrected_request(self):
         for flag in ('--unknown=disabled', '--hook:answer-questions=false', '--hook:answer=enabled',
@@ -816,12 +799,12 @@ class ConfigurationTests(unittest.TestCase):
             **self.data, 'tool_name': 'Write', 'tool_input': {'file_path': 'report.txt', 'content': 'continued'},
         }))
 
-    def test_install_update_adds_preserves_and_removes_settings(self):
+    def test_install_update_adds_and_preserves_settings(self):
         path = self.root / 'config.json'
-        old = {'features': {'retained': True, 'disabled': True, 'graphify': True},
+        old = {'features': {'retained': True, 'disabled': True},
                'development_models': {'disallowed': ['fable'], 'advisory_only': []}}
         self.assertEqual(config.sync_file(path, old['features']), old)
-        self.write(path, {'features': {'retained': False, 'disabled': False, 'graphify': False}})
+        self.write(path, {'features': {'retained': False, 'disabled': False}})
         new = {'retained': True, 'disabled': True, 'added': True}
         expected = {'features': {'retained': False, 'disabled': False, 'added': True},
                     'development_models': {'disallowed': ['fable'], 'advisory_only': []}}
@@ -866,69 +849,6 @@ class ConfigurationTests(unittest.TestCase):
         settings = config.feature_settings(self.data)
         self.assertIn('no_broad_process_kill', settings.disabled)
         self.assertNotIn('autonomous-development-model-policy', settings.disabled)
-
-    def test_settings_skill_rename_migrates_all_hosts_and_scopes_without_losing_opt_outs(self):
-        old = 'skill:plugin-settings'
-        new = 'skill:ioncache-ai-tools-settings'
-        paths = config.paths(self.project)
-        for global_path, project_path in paths.values():
-            self.write(global_path, {
-                'features': {old: False, 'docs-cache': False},
-                'projects': {str(self.project): {'features': {old: True}}},
-            })
-            self.write(project_path, {'features': {old: False, 'plugin-settings-ui': False}})
-        before = self.tree_state()
-
-        code, output, error = self.settings_command('--list')
-
-        self.assertEqual(code, 0, error)
-        self.assertRegex(output, new + r'\s+disabled')
-        self.assertNotIn(old, output)
-        self.assertEqual(self.tree_state(), before)
-        self.assertEqual(config.synchronize(self.project, strict=True),
-                         {new, 'docs-cache', 'plugin-settings-ui'} | DEFAULT_OFF)
-        for global_path, project_path in paths.values():
-            stored = json.loads(global_path.read_text())
-            self.assertFalse(stored['features'][new])
-            self.assertFalse(stored['features']['docs-cache'])
-            self.assertNotIn(old, stored['features'])
-            self.assertEqual(stored['projects'][str(self.project)], {'features': {new: True}})
-            self.assertEqual(json.loads(project_path.read_text()),
-                             {'features': {new: False, 'plugin-settings-ui': False}})
-
-        code, output, error = self.settings_command('--skill:ioncache-ai-tools-settings=enabled')
-
-        self.assertEqual(code, 0, error)
-        self.assertRegex(output, new + r'\s+enabled')
-        self.assertEqual(config.synchronize(self.project, persist=False),
-                         {'docs-cache', 'plugin-settings-ui'} | DEFAULT_OFF)
-
-    def test_settings_skill_rename_respects_new_key_and_legacy_list_precedence(self):
-        old = 'skill:plugin-settings'
-        new = 'skill:ioncache-ai-tools-settings'
-        catalog = config.defaults()
-        for key, enabled in (('disabledRules', False), ('enabledRules', True),
-                             ('disabled_rules', False), ('enabled_rules', True)):
-            with self.subTest(key=key):
-                self.assertEqual(config.reconcile({key: [old]}, catalog, complete=False),
-                                 {'features': {new: enabled}})
-        for old_value, new_value in product((False, True), repeat=2):
-            with self.subTest(old=old_value, new=new_value):
-                document = {'features': {old: old_value, new: new_value}}
-                self.assertEqual(config.reconcile(document, catalog, complete=False),
-                                 {'features': {new: new_value}})
-
-    def test_settings_skill_rename_does_not_discard_invalid_preferences(self):
-        path = config.paths(self.project)['copilot'][1]
-        self.write(path, {'features': {'skill:plugin-settings': 'disabled'}})
-        before = self.tree_state()
-
-        code, output, error = self.settings_command('--skill:ioncache-ai-tools-settings=enabled')
-
-        self.assertNotEqual(code, 0)
-        self.assertEqual(output, '')
-        self.assertIn("feature 'skill:plugin-settings' must be true or false", error)
-        self.assertEqual(self.tree_state(), before)
 
     def test_older_catalog_writes_preserve_newer_opt_outs_in_every_scope(self):
         name = 'review-report-json-recovery'
@@ -1073,76 +993,10 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Current project unavailable'):
                 config.synchronize(str(self.project), strict=True, persist=False)
 
-    def test_legacy_settings_migrate_and_retired_claim_settings_disappear(self):
-        future = {'future-camel-disabled': False, 'future-camel-enabled': True,
-                  'future-snake-disabled': False, 'future-snake-enabled': True}
-        newer = {**config.defaults(), **dict.fromkeys(future, True)}
-        for host, (path, project_path) in config.paths(self.project).items():
-            with self.subTest(host=host):
-                self.write(path, {
-                    'disabledRules': ['no_broad_process_kill', 'claim-evidence', 'graphify', 'future-camel-disabled'],
-                    'enabledRules': ['verify-state-before-claiming', 'future-camel-enabled'],
-                    'disabled_rules': ['future-snake-disabled'], 'enabled_rules': ['future-snake-enabled'],
-                })
-                self.write(project_path, {
-                    'enabledRules': ['no_broad_process_kill', 'claim-evidence', 'graphify', 'future-camel-enabled'],
-                    'disabledRules': ['future-camel-disabled'],
-                    'disabled_rules': ['future-snake-disabled'], 'enabled_rules': ['future-snake-enabled'],
-                })
-                config.synchronize(str(self.project), host)
-                stored = json.loads(path.read_text())
-                self.assertEqual(set(stored['features']), set(config.defaults()) | set(future))
-                self.assertEqual({name: stored['features'][name] for name in future}, future)
-                self.assertFalse(stored['features']['no_broad_process_kill'])
-                self.assertEqual(json.loads(project_path.read_text()), {
-                    'features': {'no_broad_process_kill': True, **future},
-                })
-                self.assertNotIn('disabledRules', stored)
-                self.assertNotIn('claim-evidence', path.read_text())
-                self.assertNotIn('graphify', path.read_text())
-                self.assertNotIn('verify-state-before-claiming', path.read_text())
-                disabled = config.synchronize(str(self.project), host, catalog=newer)
-                for name, enabled in future.items():
-                    self.assertEqual(name in disabled, not enabled)
-
-    def test_codex_migrates_once_without_rewriting_host_settings(self):
-        global_path, _ = config.paths(self.project)['codex']
-        toml = global_path.with_name('config.toml')
-        toml.parent.mkdir(parents=True)
-        original = (
-            'model = "configured-model"\n[ioncache-ai-tools]\n'
-            'disabled_rules = ["no_broad_process_kill", "claim-evidence", "future-global-disabled"]\n'
-            'enabled_rules = ["future-global-enabled"]\n'
-            f'[projects.{json.dumps(str(self.project))}.ioncache-ai-tools]\n'
-            'enabled_rules = ["no_broad_process_kill", "future-project-enabled"]\n'
-            'disabled_rules = ["future-project-disabled"]\n'
-        )
-        toml.write_text(original)
-        self.assertNotIn('no_broad_process_kill', config.synchronize(str(self.project), 'codex'))
-        self.assertEqual(toml.read_bytes(), original.encode())
-        stored = json.loads(global_path.read_text())
-        self.assertFalse(stored['features']['no_broad_process_kill'])
-        self.assertIs(stored['features'].get('future-global-disabled'), False)
-        self.assertIs(stored['features'].get('future-global-enabled'), True)
-        embedded = stored['projects'][str(self.project)]['features']
-        self.assertIs(embedded.get('future-project-disabled'), False)
-        self.assertIs(embedded.get('future-project-enabled'), True)
-        self.assertNotIn('claim-evidence', global_path.read_text())
-        future = {'future-global-disabled': False, 'future-global-enabled': True,
-                  'future-project-disabled': False, 'future-project-enabled': True}
-        newer = {**config.defaults(), **dict.fromkeys(future, True)}
-        disabled = config.synchronize(str(self.project), 'codex', catalog=newer)
-        for name, enabled in future.items():
-            self.assertEqual(name in disabled, not enabled)
-        self.assertEqual(toml.read_bytes(), original.encode())
-        stored['features']['no_broad_process_kill'] = True
-        self.write(global_path, stored)
-        self.assertNotIn('no_broad_process_kill', config.synchronize(str(self.root), 'codex'))
-
     def test_project_overrides_inherit_defaults_and_cross_host_disables(self):
         paths = config.paths(self.project)
         self.write(paths['copilot'][0], {'features': {'no_broad_process_kill': False}})
-        self.write(paths['copilot'][1], {'features': {'no_broad_process_kill': True, 'graphify': False}})
+        self.write(paths['copilot'][1], {'features': {'no_broad_process_kill': True}})
         self.assertNotIn('no_broad_process_kill', config.synchronize(str(self.project), 'copilot'))
         self.assertEqual(json.loads(paths['copilot'][1].read_text()), {'features': {'no_broad_process_kill': True}})
         self.write(paths['claude'][1], {'features': {'no_broad_process_kill': False}})
@@ -1394,20 +1248,6 @@ class ConfigurationTests(unittest.TestCase):
             guidance.run_hook('UserPromptSubmit', {**self.data, 'prompt': 'Review this branch'})
         ))
 
-    def test_read_only_resolution_preserves_legacy_files_and_matches_sync(self):
-        paths = config.paths(self.project)
-        legacy = paths['codex'][0].with_name('config.toml')
-        legacy.parent.mkdir(parents=True, exist_ok=True)
-        legacy.write_text('[ioncache-ai-tools]\ndisabled_rules = ["review-auto-model-selection"]\n')
-        self.write(paths['claude'][0], {'features': {'no_broad_process_kill': False}})
-        self.write(paths['claude'][1], {'features': {'no_broad_process_kill': True}})
-        before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
-        with mock.patch.object(config, 'write_atomic', side_effect=AssertionError('unexpected write')):
-            disabled = config.synchronize(str(self.project), 'copilot', strict=True, persist=False)
-        self.assertEqual(disabled, {'review-auto-model-selection'} | DEFAULT_OFF)
-        self.assertEqual({path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}, before)
-        self.assertEqual(config.synchronize(str(self.project), 'copilot', strict=True), disabled)
-
     def test_unknown_origin_keeps_user_question_guidance_without_marking_the_turn(self):
         for event in ('SessionStart', 'UserPromptSubmit'):
             with self.subTest(event=event):
@@ -1615,15 +1455,8 @@ class ConfigurationTests(unittest.TestCase):
         self.write(paths['codex'][1], {'features': {name: True}})
         self.assertEqual(self.planning_lookup().stdout, 'true\n')
 
-        # Legacy Codex TOML is honored without migrating or rewriting it.
         for path in (paths['codex'][0], paths['codex'][1], paths['claude'][1]):
             path.unlink()
-        legacy = paths['codex'][0].with_name('config.toml')
-        legacy.write_text(f'[ioncache-ai-tools]\ndisabled_rules = ["{name}"]\n')
-        before = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
-        self.assertEqual(self.planning_lookup().stdout, 'false\n')
-        self.assertEqual({path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}, before)
-        legacy.unlink()
 
         # Unreadable settings report unavailability, never an enabled result, and stay untouched.
         paths['claude'][0].write_text('{bad')
@@ -1748,31 +1581,6 @@ class ConfigurationTests(unittest.TestCase):
         })
         self.assertEqual(result[0]['hookSpecificOutput']['permissionDecision'], 'deny')
 
-    def test_model_review_modules_are_not_imported_by_active_entrypoints(self):
-        script = (
-            'import importlib.abc,json,sys\n'
-            'class NoClaims(importlib.abc.MetaPathFinder):\n'
-            ' def find_spec(self,name,*args):\n'
-            '  if name in {"scope_guard","task_authorization","turn_guard","turn_review","scope_review","copilot_history","claim_evidence","evidence_review","evidence_source"}:\n'
-            '   raise AssertionError("Retired module loaded: "+name)\n'
-            'sys.meta_path.insert(0,NoClaims())\n'
-            'import block_pending_question,copilot_adapter,codex_adapter,guidance,docs_cache\n'
-            'from hook_adapter_common import run_shared_hooks\n'
-            'data=json.loads(sys.argv[1])\n'
-            'guidance.run_hook("SessionStart",data)\n'
-            'guidance.run_hook("UserPromptSubmit",{**data,"prompt":"Implement the change"})\n'
-            'guidance.run_hook("PreToolUse",{**data,"tool_name":"Write","tool_input":{"file_path":"x","content":"claim"}})\n'
-            'block_pending_question.run_hook({**data,"tool_name":"Write","tool_input":{"file_path":"x","content":"claim"}})\n'
-            'guidance.run_hook("PostToolUse",{**data,"tool_name":"Read","tool_input":{},"tool_response":"output"})\n'
-            'run_shared_hooks("Stop",{**data,"last_assistant_message":"The tests passed."})\n'
-            'url="https://example.com/api"\n'
-            'docs_cache.store_fact(docs_cache.cache_key(url,None),url,"fact","copilot",length=20000)\n'
-            'docs_cache.copilot_pre({**data,"sessionId":data["session_id"],"toolName":"web_fetch","toolArgs":{"url":url,"max_length":20000}})\n'
-        )
-        result = subprocess.run([sys.executable, '-B', '-c', script, json.dumps(self.data)], cwd=ROOT / 'hooks/scripts',
-                                text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_each_tool_rule_has_an_effective_independent_opt_out(self):
         cases = (
             ('no_broad_process_kill', 'Bash', {'command': 'pkill worker'}),
@@ -1824,27 +1632,6 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNone(guidance.run_hook('PreToolUse', {
             **self.data, 'tool_name': 'Grep', 'tool_input': {'pattern': 'entry'},
         }))
-
-    def test_retired_settings_are_pruned_without_changing_other_preferences(self):
-        for host, (path, project_path) in config.paths(self.project).items():
-            with self.subTest(host=host):
-                self.write(path, {
-                    'features': {'graphify': True, 'approval-recovery': True, 'answer-questions': False,
-                                 'task-authorization': True, 'skill:task-authorization': True,
-                                 'never_kill_without_asking': True},
-                    'projects': {str(self.project): {'features': {'graphify': False, 'no_broad_process_kill': False}}},
-                })
-                self.write(project_path, {'features': {'graphify': True, 'docs-cache': False}})
-                config.synchronize(str(self.project), host)
-                stored = json.loads(path.read_text())
-                self.assertNotIn('graphify', path.read_text())
-                self.assertNotIn('approval-recovery', stored['features'])
-                for retired in ('task-authorization', 'skill:task-authorization', 'never_kill_without_asking'):
-                    self.assertNotIn(retired, stored['features'])
-                self.assertFalse(stored['features']['answer-questions'])
-                self.assertTrue(stored['features']['no_broad_process_kill'])
-                self.assertEqual(stored['projects'][str(self.project)], {'features': {'no_broad_process_kill': False}})
-                self.assertEqual(json.loads(project_path.read_text()), {'features': {'docs-cache': False}})
 
 
 if __name__ == '__main__':

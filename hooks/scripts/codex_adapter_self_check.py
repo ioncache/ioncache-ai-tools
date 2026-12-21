@@ -23,13 +23,12 @@ import guidance
 import hook_adapter_common
 import plugin_config
 from pending_question_self_check import CLAUDE_BATCH, QUESTION_FIXTURES, RECORDED_CLAUDE
-from turn_guard_self_check import install_reviewers
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
 import pytest
 import yaml
-from self_check_support import inprocess_hooks, run_main, uses_process
+from self_check_support import inprocess_hooks, install_model_cli_stubs, run_main, uses_process
 
 CLEAN_PATCH = '*** Begin Patch\n*** Add File: safe.txt\n+clean\n*** End Patch'
 
@@ -53,7 +52,7 @@ class CodexAdapterTests(unittest.TestCase):
             'COPILOT_HOME': str(self.home / '.copilot'),
             'XDG_CACHE_HOME': str(self.home / '.cache'),
             'PYTHONDONTWRITEBYTECODE': '1',
-            'PATH': install_reviewers(self.root),
+            'PATH': install_model_cli_stubs(self.root),
         }
         patcher = mock.patch.dict(os.environ, self.env)
         patcher.start()
@@ -279,15 +278,6 @@ class CodexAdapterTests(unittest.TestCase):
         self.prompt('Apply the patch')
         self.assertEqual(self.tool('apply_patch', {'command': CLEAN_PATCH}), {})
 
-    def test_scope_and_reply_checks_do_not_launch_a_reviewer(self):
-        capture = self.root / 'unexpected-review.txt'
-        self.env.update(REVIEW_FIXTURE_CAPTURE=str(capture), REVIEW_FIXTURE_ERROR='Reviewer unavailable')
-        self.prompt('Implement the requested change')
-        self.assertEqual(self.tool('apply_patch', {'command': CLEAN_PATCH}), {})
-        self.assertEqual(self.tool('task', {'prompt': 'Inspect the requested code'}), {})
-        self.assertEqual(self.invoke('Stop', last_assistant_message='The change is ready.'), [{}])
-        self.assertFalse(capture.exists())
-
 
     def test_configuration_deadline_reports_failure_without_blocking_work(self):
         self.prompt('Implement the requested change')
@@ -440,10 +430,9 @@ class CodexAdapterTests(unittest.TestCase):
         name = 'engineering-judgment'
         rule = json.loads((ROOT / f'hooks/rules/{name}.json').read_text())
         scope = json.loads((ROOT / 'hooks/rules/scope-exactly-what-asked.json').read_text())
-        config = self.home / '.codex/config.toml'
+        config = self.home / '.codex/ioncache-ai-tools.local.json'
         config.parent.mkdir()
-        disabled = f'[ioncache-ai-tools]\ndisabled_rules = ["{name}"]\n'
-        config.write_text(disabled)
+        config.write_text(json.dumps({'features': {name: False}}))
         text = self.prompt('Implement the feature')
         self.assertNotIn(rule['message'], text)
         self.assertIn(scope['message'], text)
@@ -526,7 +515,7 @@ class CodexAdapterTests(unittest.TestCase):
             subprocess.run(git + args, cwd=self.project, env=env, check=True, capture_output=True)
         config = self.project / '.claude/ioncache-ai-tools.local.json'
         config.parent.mkdir()
-        config.write_text('{"enabledRules":["no_broad_process_kill"]}\n')
+        config.write_text('{"features": {"no_broad_process_kill": true}}\n')
         runtime = self.root / 'runtime with spaces'
         runtime.mkdir()
         (runtime / 'python3').symlink_to(sys.executable)
@@ -749,10 +738,9 @@ class CodexAdapterTests(unittest.TestCase):
                 self.assertIn('header whitespace', output['permissionDecisionReason'])
 
     def test_codex_config_overrides_apply_to_normalized_patches(self):
-        path = self.home / '.codex/config.toml'
+        path = self.home / '.codex/ioncache-ai-tools.local.json'
         path.parent.mkdir()
-        global_config = '[ioncache-ai-tools]\ndisabled_rules = ["no-manual-lockfile-edit"]\n'
-        path.write_text(global_config)
+        path.write_text(json.dumps({'features': {'no-manual-lockfile-edit': False}}))
         patch = CLEAN_PATCH.replace('safe.txt', 'yarn.lock')
         self.assertEqual(self.tool('apply_patch', {'command': patch}), {})
         project_config = self.project / '.codex/ioncache-ai-tools.local.json'

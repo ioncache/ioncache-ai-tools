@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """Generic hook rule engine. See
 docs/superpowers/specs/2026-09-04-generic-rule-engine-design.md
-
-Python, not Node: this engine needs to read Codex's config.toml, and
-Python's stdlib has a real TOML parser (tomllib, 3.11+) where Node has
-none. An earlier version of this engine was JS and shelled out to a
-python3 subprocess just for that one need; that cross-language subprocess
-call (with its own timeout/error-surface problems) is worse than just
-writing the whole engine in the language that has the parser natively.
 """
 import importlib.util
 import json
@@ -20,15 +13,7 @@ import sys
 from hook_adapter_common import AmbiguousPatchHeader, patch_inputs, unavailable
 from plugin_config import defaults, synchronize
 
-try:
-    import tomllib
-except ImportError:
-    tomllib = None
-
 RULES_DIRNAME = 'rules'
-CLAUDE_LOCAL_CONFIG = os.path.join('.claude', 'ioncache-ai-tools.local.json')
-COPILOT_LOCAL_CONFIG = os.path.join('.github', 'copilot', 'ioncache-ai-tools.local.json')
-DEFAULT_CODEX_HOME = os.path.join(os.path.expanduser('~'), '.codex')
 HANG_TIMEOUT_SECONDS = 5
 
 
@@ -418,92 +403,6 @@ def load_rule_file(rules_dir, name):
     except Exception as err:
         print(f'rule-engine: skipping rule file "{name}": {err}', file=sys.stderr)
         return None
-
-
-def _as_rule_list(value):
-    if value is None:
-        return []
-    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-        raise ValueError('rule IDs must be a list of strings')
-    return value
-
-
-def _config_table(config, key):
-    value = config.get(key, {})
-    if not isinstance(value, dict):
-        raise ValueError(f'config section {key!r} must be a table')
-    return value
-
-
-def _codex_disabled_rule_ids(config_path, project_root):
-    try:
-        with open(config_path, 'rb') as file:
-            config = tomllib.load(file)
-        global_section = _config_table(config, 'ioncache-ai-tools')
-        project = _config_table(_config_table(config, 'projects'), project_root)
-        local_section = _config_table(project, 'ioncache-ai-tools')
-        disabled = set(_as_rule_list(global_section.get('disabled_rules')))
-        disabled.update(_as_rule_list(local_section.get('disabled_rules')))
-        return disabled - set(_as_rule_list(local_section.get('enabled_rules')))
-    except (OSError, ValueError, TypeError) as err:
-        print(f'rule-engine: failed to read {config_path}: {err}', file=sys.stderr)
-        return set()
-
-
-def _json_disabled_rule_ids(global_path, project_path):
-    disabled = set()
-    for config_path, is_project in ((global_path, False), (project_path, True)):
-        if not os.path.exists(config_path):
-            continue
-        try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-            disabled.update(_as_rule_list(config.get('disabledRules')))
-            if is_project:
-                disabled -= set(_as_rule_list(config.get('enabledRules')))
-        except Exception as err:
-            print(f'rule-engine: failed to read {config_path}: {err}', file=sys.stderr)
-    return disabled
-
-
-def get_disabled_rule_ids(project_root, codex_config_path=None, claude_global_path=None, copilot_global_path=None):
-    """Global config sets the baseline; project-level config overrides it
-    per rule, in either direction. A project can force-disable a rule the
-    global config leaves enabled (add it to that scope's disabledRules), or
-    force-enable one the global config disables (add it to the project
-    scope's enabledRules). Global-only config has no equivalent
-    enabledRules: with nothing disabled globally, every rule already runs,
-    so there is nothing for a global enabledRules to override.
-    """
-    if codex_config_path is None:
-        codex_home = os.environ.get('CODEX_HOME') or DEFAULT_CODEX_HOME
-        codex_config_path = os.path.join(codex_home, 'config.toml')
-    if claude_global_path is None:
-        claude_global_path = os.path.join(os.path.expanduser('~'), CLAUDE_LOCAL_CONFIG)
-    if copilot_global_path is None:
-        copilot_home = os.environ.get('COPILOT_HOME') or os.path.expanduser('~/.copilot')
-        copilot_global_path = os.path.join(copilot_home, 'ioncache-ai-tools.local.json')
-
-    disabled = set()
-
-    # Claude Code and Copilot: separate files for global and project scope.
-    disabled.update(_json_disabled_rule_ids(
-        claude_global_path, os.path.join(project_root, CLAUDE_LOCAL_CONFIG),
-    ))
-    disabled.update(_json_disabled_rule_ids(
-        copilot_global_path, os.path.join(project_root, COPILOT_LOCAL_CONFIG),
-    ))
-
-    # Codex: one file, both scopes live in it as different tables.
-    if tomllib is None and os.path.exists(codex_config_path):
-        print(
-            f'rule-engine: tomllib unavailable (Python 3.11+ required), skipping Codex config at {codex_config_path}',
-            file=sys.stderr,
-        )
-    elif os.path.exists(codex_config_path):
-        disabled.update(_codex_disabled_rule_ids(codex_config_path, project_root))
-
-    return disabled
 
 
 def load_rules_for_event(rules_dir, event, disabled_rule_ids=None):

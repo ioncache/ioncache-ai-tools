@@ -540,7 +540,7 @@ def start(folder, args):
         return {"result_file": job["result_file"], "assignment": assignment["id"], **private}
 
 
-def report_for(assignment, record, number, *, expected=None, bind_reference=False, retain=True):
+def report_for(assignment, record, number, *, expected=None, retain=True):
     job = selected_job(record, number)
     folder = Path(assignment["store"])
     path = review.safe_path(folder, str(Path(job["result_file"]).relative_to(folder)))
@@ -553,9 +553,6 @@ def report_for(assignment, record, number, *, expected=None, bind_reference=Fals
     receipt = {"result_file": str(path), "sha256": identity}
     development = None
     if job["role"] == "review-owner" and report["outcome"] != "dispatch":
-        if expected and "development_sha256" not in expected and not bind_reference:
-            raise HandoffError("unbound_report", "Legacy owner receipt has no referenced-report binding. "
-                               "Run finish to validate and bind the current evidence before collection.")
         reference = review.safe_path(folder, str(Path(assignment["result_file"]).relative_to(folder)))
         development, identity = read_document(
             reference, record, number, expected.get("development_sha256") if expected else None,
@@ -639,7 +636,7 @@ def check_report(folder, args):
         plan.require(candidate_path(folder, args.report) == Path(job["result_file"]),
                      "Full-report precheck must use this job's assigned result file")
         snapshot = report_for(assignment, record, args.job,
-                              expected=record["submitted"].get(str(args.job)), bind_reference=True, retain=False)
+                              expected=record["submitted"].get(str(args.job)), retain=False)
         if job["role"] == "review-owner":
             preview_dispatch(state, assignment, snapshot["report"])
         repair = record.get("report_json_repairs", {}).get(str(args.job), {}).get(snapshot["receipt"]["sha256"])
@@ -716,7 +713,7 @@ def submit(folder, args):
         rejected = key in record.get("rejected", {})
         if previous and not rejected:
             try:
-                snapshot = report_for(assignment, record, args.job, expected=previous, bind_reference=True)
+                snapshot = report_for(assignment, record, args.job, expected=previous)
                 if job["role"] == "review-owner":
                     preview_dispatch(state, assignment, snapshot["report"])
                 preview_review(state, snapshot["development"], settings)

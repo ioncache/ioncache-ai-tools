@@ -200,7 +200,7 @@ review. Saved explicit check choices survive resume; missing choices use `source
 setting. It is not a category switch. Disabled or unavailable timing still
 produces an explicit unavailable total, never a review-completion gate.
 Follow [TIMING.md](TIMING.md); `run_details` changes presentation, not launches
-or scope, and does not require new review passes. Older saved options default it to false.
+or scope, and does not require new review passes.
 Posting fields are a caller action, not review choices: they are not forwarded
 to review phases. Context `choices` may record an explicit conversational request
 as `post_comments` (JSON boolean) or `post_sensitive`, with its source. There is no category-selection
@@ -247,6 +247,5 @@ that prior choices could not be recovered; do not invent them.
 Re-read plugin settings and host authority and discard stale availability
 observations. Saved choices are request evidence, not permission to override
 current host restrictions. This changes neither scope nor consumed allowances.
-The helper recomputes `effective_strategy` on resume, including for older saved
-requests. Do not resume a bundled worker or an inline-review plan: rebuild
+The helper recomputes `effective_strategy` on resume. Do not resume a bundled worker or an inline-review plan: rebuild
 those assignments with fresh single-purpose contexts under the same run limits.

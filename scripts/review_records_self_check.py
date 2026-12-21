@@ -251,18 +251,6 @@ class ReviewRecordTests(unittest.TestCase):
             self.assertEqual(records.find_runs(self.root, "pr:84"), [])
         self.assertTrue(self.initialize()["enabled"])
 
-    def test_git_instead_of_uses_the_effective_remote_and_keeps_legacy_records_discoverable(self):
-        first = self.initialize()
-        self.git(self.root, "remote", "set-url", "origin", "work:project.git")
-        legacy = self.initialize()
-        self.git(self.root, "config", "url.https://example.invalid/team/.insteadOf", "work:")
-        current = self.initialize()
-        self.assertEqual(Path(first["directory"]).parent, Path(current["directory"]).parent)
-        runs = {row["run_id"]: row for row in records.find_runs(self.root, "pr:84")}
-        self.assertEqual(set(runs), {first["run_id"], legacy["run_id"], current["run_id"]})
-        self.assertTrue(runs[legacy["run_id"]]["legacy_repository_key"])
-        self.assertNotIn("legacy_repository_key", runs[current["run_id"]])
-
     def test_near_limit_report_keeps_a_readable_index_and_can_be_recorded_again(self):
         run = self.initialize()
         entry = self.report(run)
@@ -425,19 +413,6 @@ class ReviewRecordTests(unittest.TestCase):
         setting.unlink()
         self.assertIsNone(records.record(run["directory"], entry)["report"]["error"])
         self.assertEqual(run["record"]["root"], str(self.root))
-
-    def test_legacy_runs_without_a_settings_project_keep_root_configuration(self):
-        run = self.initialize()
-        path = Path(run["directory"]) / "RUN.json"
-        legacy = json.loads(path.read_text())
-        del legacy["project"]
-        path.write_bytes(records.storage.encode(legacy))
-        entry = self.report(run)
-        self.assertIsNone(records.record(run["directory"], entry)["report"]["error"])
-        setting = self.root / ".claude/ioncache-ai-tools.local.json"
-        setting.parent.mkdir()
-        setting.write_text('{"features": {"review-records": false}}')
-        self.assertFalse(records.record(run["directory"], entry)["enabled"])
 
     def test_nested_index_pointers_resolve_to_complete_original_records(self):
         run = self.initialize()

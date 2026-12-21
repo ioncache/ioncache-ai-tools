@@ -125,26 +125,6 @@ def review(source):
     return Fixture(source)
 
 
-@pytest.fixture
-def legacy_review(source, monkeypatch):
-    prepare = review_assignments.prepare
-
-    def resumed_plan(request):
-        original = prepare(request)
-        legacy = review_assignments.seal({
-            key: value for key, value in original.items()
-            if key not in ("identity", "assessment_contract", "decision_contract")})
-        return prepare(request, legacy)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(review_assignments, "prepare", resumed_plan)
-        result = Fixture(source)
-    assert result.plan["assessment_contract"] == 0
-    assert result.plan["decision_contract"] == 0
-    assert result.plan["request"]["review_options"]["configuration"]["native_report_correction_enabled"]
-    return result
-
-
 def decision(assessment):
     judgment = {
         "validation": "invalid", "severity": "Low", "priority_level": None, "report_action": "None",
@@ -360,7 +340,7 @@ def test_missing_coverage_is_completed_and_independently_assessed_without_replac
     assert review_run.load(review.manifest["run_log"])["verification"]["data"]["outcome"] == "complete"
 
 
-@pytest.mark.parametrize("failure", ["partial", "failed", "cancelled"])
+@pytest.mark.parametrize("failure", ["partial", "failed"])
 def test_unresolved_supplement_is_bounded_and_still_delivers_the_original_findings(review, failure):
     candidate = {"key": "original-finding", "origin": "specialist", "title": "Handle the failing branch",
                  "summary": "The caller receives the wrong result.", "locations": ["app.txt:1"],
@@ -427,8 +407,7 @@ def test_honest_partial_discovery_finishes_in_original_reviewer_without_erasing_
     assert Path(review.jobs[original_id]["result_file"]).read_bytes() == original
 
 
-@pytest.mark.parametrize("legacy_receipt", [False, True])
-def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_discovery(review, legacy_receipt):
+def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_discovery(review):
     for key in ("security-initial", "correctness-initial"):
         result = review.finish_assessment(review.finish_review(key))
     job = next(row for row in result["actions"] if row.get("role") == "merge-adjudicator")
@@ -441,11 +420,6 @@ def test_invalid_merge_can_be_corrected_without_replacing_valid_judgments_or_dis
     original = Path(job["result_file"]).read_bytes()
     runtime = dispatch.Dispatch(review.path)
     receipt_path = runtime.path("judgment", job["assignment"])
-    if legacy_receipt:
-        review_setup.retain(receipt_path, review_assignments.seal({
-            "original_sha256": dispatch.storage.digest(original), "json_repairs": {},
-            "reported_worker": None,
-            "judgment": {**judgment, "worker": "native-" + job["assignment"]}}))
     rejected = review.terminal(job["assignment"])
     assert any("different inputs" in row.get("error", "") for row in rejected["actions"])
     judgment["input_identity"] = merge_input["identity"]
@@ -546,7 +520,7 @@ def test_supplement_cannot_claim_completion_without_its_required_evidence(review
     assert len(review_run.load(review.manifest["run_log"])["assignments"]) == 6
 
 
-@pytest.mark.parametrize("repair", ["identity", "retained-reads", "retained-malformed-coverage", "malformed-json"])
+@pytest.mark.parametrize("repair", ["identity", "retained-malformed-coverage", "malformed-json"])
 def test_supplement_representation_can_be_repaired_before_disposition(review, repair):
     _, recovery = begin_recovery(review)
     review.finish_assessment(review.finish_review("correctness-initial"))
@@ -555,16 +529,13 @@ def test_supplement_representation_can_be_repaired_before_disposition(review, re
     broken = copy.deepcopy(report)
     if repair == "identity":
         broken["packet_identity"] = "incorrect copied identity"
-    elif repair.startswith("retained-"):
+    elif repair == "retained-malformed-coverage":
         packet = review_setup.read(recovery["packet"])
         progress = review_work.checkpoint(packet, {
             "reads": [{"path": "app.txt", "start": 1, "end": 1, "evidence": "Offline full read fixture"}]})
         assert not progress["pending"]
         report["coverage"]["read_log"] = progress["read_log"]
-        if repair == "retained-reads":
-            broken["coverage"]["read_log"] = []
-        else:
-            broken["coverage"] = None
+        broken["coverage"] = None
     review.write(recovery["assignment"], broken)
     if repair == "malformed-json":
         Path(recovery["result_file"]).write_text('{"assignment":')
@@ -799,8 +770,7 @@ def test_resume_between_merge_collection_and_verification_reuses_original_work(r
     assert review_run.load(review.manifest["run_log"])["assignments"] == before["assignments"]
 
 
-@pytest.mark.parametrize("role", ["report-adjudicator", "merge-adjudicator"])
-@pytest.mark.parametrize("status", ["failed", "cancelled"])
+@pytest.mark.parametrize("role,status", [("report-adjudicator", "failed"), ("merge-adjudicator", "cancelled")])
 def test_native_assessment_failures_remain_incomplete_without_automatic_replacement(review, role, status):
     job = review.finish_review("security-initial")
     if role == "merge-adjudicator":

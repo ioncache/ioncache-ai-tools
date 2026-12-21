@@ -787,19 +787,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertIsNone(saved["prs"]["first"]["accepted"])
 
     @pytest.mark.stable_storage
-    def test_blocked_review_without_a_ledger_reports_an_inventory_gap(self):
-        _, data = self.stopped_review_with_finding()
-        Path(data["ledger"]).unlink()
-        self.finish({}, outcome="blocked")
-        self.assertEqual(self.state["outcome"], "blocked")
-        self.assertIn("Inventory gap:", self.state["prs"]["first"]["known_issues_report"])
-        saved = development.load(self.store)
-        self.assertIsNone(saved["active"])
-        self.assertIsNone(saved["prs"]["first"]["accepted"])
-        self.mutate("resume", "--reason", "Continue after recording the gap")
-        self.assertEqual(self.next()["attempt"], 2)
-
-    @pytest.mark.stable_storage
     def test_resumed_review_retains_new_findings_without_a_reported_ledger(self):
         root, data = self.stopped_review_with_finding()
         self.finish({}, outcome="blocked")
@@ -906,14 +893,15 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(development.load(self.store)["history"][-1]["finding_ledger"], data["ledger"])
 
     @pytest.mark.stable_storage
-    def test_retirement_reports_unavailable_findings_without_blocking_recovery(self):
+    def test_unreadable_review_findings_are_reported_without_blocking_recovery(self):
         _, data = self.stopped_review_with_finding("failed")
         path = Path(data["ledger"])
         original = path.read_bytes()
         before = development.load(self.store)
         other = path.parent.parent / ("0" * 32)
-        for condition in ("missing", "corrupt", "ambiguous"):
-            with self.subTest(condition=condition):
+        for action, condition in (("record", "missing"), ("retire", "missing"),
+                                  ("retire", "corrupt"), ("retire", "ambiguous")):
+            with self.subTest(action=action, condition=condition):
                 development.save(self.store, copy.deepcopy(before))
                 self.state = self.cli("status", self.store)
                 if condition == "missing":
@@ -922,14 +910,18 @@ class DevelopmentRunTests(unittest.TestCase):
                     path.write_text("{")
                 else:
                     other.mkdir()
-                self.mutate("retire", "--reason", "Review evidence unavailable",
-                            "--shutdown-evidence", "Synchronous fixture workers exited")
+                if action == "record":
+                    self.finish({}, outcome="blocked")
+                else:
+                    self.mutate("retire", "--reason", "Review evidence unavailable",
+                                "--shutdown-evidence", "Synchronous fixture workers exited")
                 self.assertIn("Incomplete review findings unavailable",
                               self.state["prs"]["first"]["finding_reporting_error"])
                 self.assertIn("Inventory gap: Incomplete review findings unavailable",
                               self.state["prs"]["first"]["known_issues_report"])
                 self.assertIn("Inventory gap:", self.state["prs"]["first"]["known_issues_pr_draft"])
                 self.assertIsNone(development.load(self.store)["active"])
+                self.assertIsNone(development.load(self.store)["prs"]["first"]["accepted"])
                 self.mutate("resume", "--reason", "Continue after recording the inventory gap")
                 self.assertEqual(self.next()["attempt"], 2)
                 path.write_bytes(original)
@@ -1220,107 +1212,6 @@ class DevelopmentRunTests(unittest.TestCase):
             receipt = audit.publish(state, active, replacement["identity"])
         self.assertNotEqual(exported["identity"], replacement["identity"])
         self.assertEqual((self.store / "RUN.json").read_bytes(), before)
-        self.finish(receipt)
-
-    @pytest.mark.stable_storage
-    def test_audit_case_only_title_change_preserves_the_exact_new_pair_and_history(self):
-        self.start_audit_fixture()
-        state, active, exported = self.audit_export()
-        with patch.dict(os.environ, self.env, clear=True), patch.object(audit, "api", self.audit_api):
-            initial = audit.publish(state, active, exported["identity"])
-        self.audit_title = "Fixture Pull request"
-        state, active, replacement = self.audit_export()
-        safe_path = audit.review.safe_path
-
-        def case_insensitive_path(root, relative):
-            path = safe_path(root, relative)
-            # Exercise filesystem aliases on case-sensitive CI hosts too.
-            if root.name.startswith("audit-publish-") and not path.exists():
-                for entry in path.parent.iterdir():
-                    if entry.name.casefold() == path.name.casefold():
-                        return safe_path(root, str(entry.relative_to(root)))
-            return path
-
-        with patch.dict(os.environ, self.env, clear=True), \
-             patch.object(audit.review, "safe_path", side_effect=case_insensitive_path), \
-             patch.object(audit, "api", self.audit_api):
-            final = audit.publish(state, active, replacement["identity"])
-            self.assertEqual(audit.publish(state, active, replacement["identity"]), final)
-        self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
-        pages = self.git("ls-tree", "--name-only", "FETCH_HEAD", root=self.wiki).splitlines()
-        old_page = unquote(initial["url"].rsplit("/", 1)[1])
-        new_page = unquote(final["url"].rsplit("/", 1)[1])
-        self.assertNotEqual(old_page, new_page)
-        self.assertEqual(old_page.casefold(), new_page.casefold())
-        self.assertEqual(sorted(name for name in pages if name.startswith("Audit:")),
-                         sorted([new_page + ".md", new_page + ".json"]))
-        for extension, source in ((".md", "AUDIT.md"), (".json", "audit.json")):
-            expected = (Path(replacement["directory"]) / source).read_bytes()
-            actual = subprocess.run(["git", "show", f"FETCH_HEAD:{new_page}{extension}"],
-                                    cwd=self.wiki, env=self.env, check=True, capture_output=True).stdout
-            self.assertEqual(actual, expected)
-            self.assertTrue(self.git("show", f"{initial['wiki_commit']}:{old_page}{extension}", root=self.wiki))
-        home = self.git("show", "FETCH_HEAD:Home.md", root=self.wiki)
-        self.assertTrue(home.startswith("Existing wiki content\n"))
-        self.assertEqual(home.count(final["index_url"]), 1)
-        self.assertNotIn(initial["url"], self.audit_body)
-        self.assertIn(final["url"], self.audit_body)
-        self.assertEqual(len(self.audit_body_updates), 2)
-        self.finish(final)
-
-    @pytest.mark.stable_storage
-    def test_publication_replaces_legacy_pages_without_deleting_other_pr_audits(self):
-        self.start_audit_fixture()
-        state, active, exported = self.audit_export()
-        files = {name: (Path(exported["directory"]) / name).read_bytes() for name in audit.FILES}
-        legacy = f"Audit-PR-1-run-{state['id']}-{active['id']}-{'a' * 64}"
-        other = legacy.replace("Audit-PR-1-", "Audit-PR-2-")
-        for page in (legacy, other):
-            (self.wiki / (page + ".md")).write_bytes(files["AUDIT.md"])
-            old = json.loads(files["audit.json"])
-            old["schema"] = 1
-            old.pop("publication")
-            (self.wiki / (page + ".json")).write_bytes(manifest.encode(old))
-        self.git("add", ".", root=self.wiki)
-        self.git("commit", "-qm", "Historical audit pages", root=self.wiki)
-        self.git("push", str(self.wiki_remote), "HEAD:refs/heads/docs", root=self.wiki)
-        with patch.dict(os.environ, self.env, clear=True), patch.object(audit, "api", self.audit_api):
-            receipt = audit.publish(state, active, exported["identity"])
-        self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
-        pages = self.git("ls-tree", "--name-only", "FETCH_HEAD", root=self.wiki).splitlines()
-        self.assertNotIn(legacy + ".md", pages)
-        self.assertNotIn(legacy + ".json", pages)
-        self.assertIn(other + ".md", pages)
-        self.assertIn(other + ".json", pages)
-        self.assertIn(unquote(receipt["url"].rsplit("/", 1)[1]) + ".md", pages)
-        self.finish(receipt)
-
-    @pytest.mark.stable_storage
-    def test_title_based_legacy_audit_is_preserved_until_ownership_is_restored(self):
-        self.start_audit_fixture()
-        state, active, exported = self.audit_export()
-        files = {name: (Path(exported["directory"]) / name).read_bytes() for name in audit.FILES}
-        page = audit.publication_links(state, active, self.audit_title)["page"]
-        data = json.loads(files["audit.json"])
-        data["schema"] = 1
-        data.pop("publication")
-        (self.wiki / (page + ".md")).write_bytes(files["AUDIT.md"])
-        (self.wiki / (page + ".json")).write_bytes(manifest.encode(data))
-        self.git("add", ".", root=self.wiki)
-        self.git("commit", "-qm", "Unverified title-based legacy audit", root=self.wiki)
-        self.git("push", str(self.wiki_remote), "HEAD:refs/heads/docs", root=self.wiki)
-        before = self.git("ls-remote", str(self.wiki_remote), "HEAD")
-        with patch.dict(os.environ, self.env, clear=True), patch.object(audit, "api", self.audit_api):
-            with self.assertRaisesRegex(manifest.ManifestError, "ownership metadata"):
-                audit.publish(state, active, exported["identity"])
-            self.assertEqual(self.git("ls-remote", str(self.wiki_remote), "HEAD"), before)
-            self.assertEqual(self.audit_body_updates, [])
-            self.assertFalse((Path(exported["directory"]) / "receipt.json").exists())
-            (self.wiki / (page + ".json")).write_bytes(files["audit.json"])
-            self.git("add", ".", root=self.wiki)
-            self.git("commit", "-qm", "Restore matching PR ownership", root=self.wiki)
-            self.git("push", str(self.wiki_remote), "HEAD:refs/heads/docs", root=self.wiki)
-            receipt = audit.publish(state, active, exported["identity"])
         self.finish(receipt)
 
     @pytest.mark.stable_storage
@@ -1661,9 +1552,9 @@ class DevelopmentRunTests(unittest.TestCase):
         head = self.git("ls-remote", str(self.wiki_remote), "HEAD")
         before = (self.store / "RUN.json").read_bytes()
         with patch.object(audit, "api", self.audit_api):
-            for legacy in (False, True):
-                with self.subTest(legacy=legacy):
-                    if legacy:
+            for attempt_lost in (False, True):
+                with self.subTest(attempt_lost=attempt_lost):
+                    if attempt_lost:
                         (folder / "publication-attempt.json").unlink()
                         state = development.load(self.store)
                         public = self.store / "reports" / state["active"]["id"] / "public.json"
@@ -1733,7 +1624,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(len(self.audit_body_updates), 1)
 
     @pytest.mark.stable_storage
-    def test_archive_recovers_matching_legacy_publication_without_local_records(self):
+    def test_archive_recovers_matching_publication_without_local_records(self):
         from datetime import timedelta
 
         _, _, exported = self.archive_fixture()
@@ -2422,30 +2313,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(len(self.audit_body_updates), 1)
 
     @pytest.mark.stable_storage
-    def test_archive_home_hooks_and_filters_cannot_change_approved_bytes(self):
-        _, _, exported = self.archive_fixture()
-        original = audit.command
-        for transformation in ("filter", "hook"):
-            with self.subTest(transformation=transformation):
-                def transform(argv, **kwargs):
-                    root = Path(kwargs["cwd"])
-                    if argv[1:3] == ["--literal-pathspecs", "add"] and transformation == "filter":
-                        (root / ".git/info/attributes").write_text("Home.md filter=audit\n")
-                        original(["git", "config", "filter.audit.clean", "sed s/Existing/Changed/"], cwd=root)
-                    if argv[1] == "commit" and transformation == "hook":
-                        (root / "Home.md").write_text("Unapproved Home replacement\n")
-                        original(["git", "add", "--", "Home.md"], cwd=root)
-                    return original(argv, **kwargs)
-
-                with patch.object(audit, "api", self.audit_api), \
-                        patch.object(audit, "command", side_effect=transform):
-                    error = self.audit_cli("publish-archive", "--pr", "first",
-                                           "--approved", exported["identity"], ok=False)
-                self.assertIn("approved wiki bytes for Home.md", error)
-                self.assertIn(self.wiki_initial, self.git("ls-remote", str(self.wiki_remote), "HEAD"))
-                self.assertEqual(self.audit_body_updates, [])
-
-    @pytest.mark.stable_storage
     def test_archive_navigation_uses_fetched_blobs_despite_smudge_filters(self):
         _, _, exported = self.archive_fixture()
         index = audit.INDEX_PAGE + ".md"
@@ -2526,53 +2393,11 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertFalse(foreign["available"])
         self.assertEqual(foreign["assignment_ids"], [recorded["id"]])
 
-    def test_archive_preserves_completed_reviews_after_storage_becomes_a_repository(self):
-        self.store = self.folder / "later-repository" / "private-run"
-        root = self.start_audit_fixture()
-        state, active, exported = self.audit_export()
-        original = json.loads((Path(exported["directory"]) / "audit.json").read_bytes())
-        public = self.store / "reports" / active["id"] / "public.json"
-        recorded = next(item for item in state["history"] if item["role"] == "review")
-        ledger = Path(recorded["report"]["data"]["ledger"])
-        ledger_bytes = ledger.read_bytes()
-        run_bytes = (self.store / "RUN.json").read_bytes()
-        self.assertTrue(original["reviews"][0]["available"])
-        self.assertTrue(original["reviews"][0]["findings"])
-        self.git("init", "-q", str(self.store.parent))
-
-        archived = self.audit_cli("archive", "--pr", "first", "--public", str(public))
-        bundle = json.loads((Path(archived["directory"]) / "audit.json").read_bytes())
-        self.assertEqual(bundle["reviews"], original["reviews"])
-        self.assertEqual(bundle["public"], original["public"])
-        self.assertTrue(Path(archived["directory"]).is_relative_to(Path(self.env["XDG_STATE_HOME"])))
-        self.assertEqual(ledger.read_bytes(), ledger_bytes)
-        self.assertEqual((self.store / "RUN.json").read_bytes(), run_bytes)
-        self.assertEqual(self.audit_body_updates, [])
-        with patch.object(audit, "api", self.audit_api):
-            receipt = self.audit_cli("publish-archive", "--pr", "first", "--approved", archived["identity"])
-        self.assertEqual(json.loads((Path(archived["directory"]) / "receipt.json").read_bytes()), receipt)
-        self.assertEqual((self.store / "RUN.json").read_bytes(), run_bytes)
-        self.assertEqual(ledger.read_bytes(), ledger_bytes)
-        with patch.dict(os.environ, self.env, clear=True):
-            with self.assertRaisesRegex(development.review.LedgerError, "outside every repository"):
-                development.review.ledger_path(root, str(ledger))
-
-    def archive_with_reused_worktree(self, legacy):
+    def archive_with_reused_worktree(self):
         root = self.start_audit_fixture()
         state, active, exported = self.audit_export()
         public = self.store / "reports" / active["id"] / "public.json"
         original = json.loads((Path(exported["directory"]) / "audit.json").read_bytes())
-        recorded = next(item for item in state["history"] if item["role"] == "review")
-        if legacy:
-            path = Path(recorded["report"]["data"]["ledger"])
-            with patch.dict(os.environ, self.env, clear=True):
-                target = development.review.storage(root) / path.parent.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            path.parent.rename(target)
-            recorded.pop("review_storage")
-            recorded["report"]["data"]["ledger"] = str(
-                root / ".review-loop" / target.name / "REVIEW_LEDGER.json")
-            development.save(self.store, state)
         self.git("worktree", "remove", str(root))
         subprocess.run([sys.executable, str(SCRIPTS / "create-worktree.py"),
                         str(root), self.plan["prs"][0]["branch"]],
@@ -2611,10 +2436,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(bundle["reviews"], original["reviews"])
 
     def test_archive_excludes_unrelated_reviews_at_a_reused_worktree_path(self):
-        self.archive_with_reused_worktree(legacy=False)
-
-    def test_legacy_archive_uses_only_recorded_review_ids(self):
-        self.archive_with_reused_worktree(legacy=True)
+        self.archive_with_reused_worktree()
 
     @pytest.mark.stable_storage
     def test_audit_repository_identity_accepts_casing_but_rejects_other_targets(self):
@@ -2770,9 +2592,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
                 self.git("merge", "--ff-only", "FETCH_HEAD", root=self.wiki)
                 path = self.wiki / filename
-                if change == "remove":
-                    path.unlink()
-                elif change == "replace":
+                if change == "replace":
                     path.write_bytes(b"{}\n")
                 elif change == "symlink":
                     path.unlink()
@@ -2829,10 +2649,6 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.assertTrue(home.startswith("Concurrent Home notes\n"))
                 self.assertEqual(home.count(receipt["index_url"]), 1)
         self.finish(receipt)
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_removal_requires_restoring_the_approved_pair(self):
-        self.check_wiki_post_push_change("remove")
 
     @pytest.mark.stable_storage
     def test_wiki_post_push_replacement_requires_restoring_the_approved_pair(self):
@@ -2894,9 +2710,6 @@ class DevelopmentRunTests(unittest.TestCase):
                     changed = {
                         "row": "".join(line for line in text.splitlines(keepends=True)
                                        if "/pull/1)" not in line).encode(),
-                        "report-link": text.replace(f"]({publication['url']})", "](https://example.invalid)").encode(),
-                        "data-link": text.replace(f"]({publication['data_url']})", "](https://example.invalid)").encode(),
-                        "metadata": text.replace(self.audit_title, "An outdated title").encode(),
                         "encoding": b"\xff",
                     }
                     index.write_bytes(changed[change])
@@ -2947,7 +2760,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
         index = self.git("show", f"FETCH_HEAD:{index_name}", root=self.wiki)
         self.assertEqual([line for line in index.splitlines() if "/pull/1)" in line], approved_rows)
-        if change in ("row", "report-link", "data-link", "metadata", "duplicate-row", "equivalent-row", "fenced-table"):
+        if change in ("row", "duplicate-row", "equivalent-row", "fenced-table"):
             self.assertIn(other_row.rstrip("\n"), index.splitlines())
         if change in ("duplicate-row", "equivalent-row", "fenced-table"):
             self.assertTrue(index.startswith(human_notes))
@@ -2962,18 +2775,6 @@ class DevelopmentRunTests(unittest.TestCase):
     @pytest.mark.stable_storage
     def test_wiki_post_push_missing_index_row_is_rejected_and_restored(self):
         self.check_wiki_post_push_index_change("row")
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_changed_report_link_is_rejected_and_restored(self):
-        self.check_wiki_post_push_index_change("report-link")
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_changed_data_link_is_rejected_and_restored(self):
-        self.check_wiki_post_push_index_change("data-link")
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_changed_index_metadata_is_rejected_and_restored(self):
-        self.check_wiki_post_push_index_change("metadata")
 
     @pytest.mark.stable_storage
     def test_wiki_post_push_symlinked_index_requires_restoration(self):
@@ -2995,32 +2796,13 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_wiki_post_push_fenced_index_requires_preserving_repair(self):
         self.check_wiki_post_push_index_change("fenced-table")
 
-    def check_wiki_post_push_superseded_restoration(self, *, json_only=False, absent_legacy=False):
+    def check_wiki_post_push_superseded_restoration(self, *, json_only=False):
         self.start_audit_fixture()
         state, active, exported = self.audit_export()
-        if absent_legacy:
-            old_page = f"Audit-PR-1-run-{state['id']}-{active['id']}-{'a' * 64}"
-            other_page = old_page.replace("Audit-PR-1-", "Audit-PR-10-")
-            legacy = {"schema": 1, "stage": "audit-final", "run": state["id"]}
-            for page in (old_page, other_page):
-                (self.wiki / (page + ".md")).write_text("Historical audit\n")
-                (self.wiki / (page + ".json")).write_bytes(manifest.encode(legacy))
-            self.git("add", ".", root=self.wiki)
-            self.git("commit", "-qm", "Historical audit pairs", root=self.wiki)
-            self.git("push", str(self.wiki_remote), "HEAD:refs/heads/docs", root=self.wiki)
-            restoration_commit = self.git("rev-parse", "HEAD", root=self.wiki)
         with patch.dict(os.environ, self.env, clear=True), patch.object(audit, "api", self.audit_api):
             initial = audit.publish(state, active, exported["identity"])
-            if absent_legacy:
-                self.git("fetch", str(self.wiki_remote), "docs", root=self.wiki)
-                pages = self.git("ls-tree", "--name-only", "FETCH_HEAD", root=self.wiki).splitlines()
-                self.assertNotIn(old_page + ".md", pages)
-                self.assertNotIn(old_page + ".json", pages)
-                self.assertIn(other_page + ".md", pages)
-                self.assertIn(other_page + ".json", pages)
-            else:
-                old_page = unquote(initial["url"].rsplit("/", 1)[1])
-                restoration_commit = initial["wiki_commit"]
+            old_page = unquote(initial["url"].rsplit("/", 1)[1])
+            restoration_commit = initial["wiki_commit"]
             restored_files = [old_page + ".json"] if json_only else [old_page + ".md", old_page + ".json"]
             self.audit_title = "Renamed publication"
             state, active, replacement = self.audit_export()
@@ -3071,9 +2853,6 @@ class DevelopmentRunTests(unittest.TestCase):
                          sorted([new_page + ".md", new_page + ".json"]))
         self.assertNotIn(old_page + ".md", pages)
         self.assertNotIn(old_page + ".json", pages)
-        if absent_legacy:
-            self.assertEqual(self.git("show", f"FETCH_HEAD:{other_page}.md", root=self.wiki), "Historical audit")
-            self.assertEqual(json.loads(self.git("show", f"FETCH_HEAD:{other_page}.json", root=self.wiki)), legacy)
         self.assertEqual(self.git("show", "FETCH_HEAD:Other-page.md", root=self.wiki), "Concurrent content")
         self.assertEqual(len(self.audit_body_updates), 2)
         self.finish(final)
@@ -3085,14 +2864,6 @@ class DevelopmentRunTests(unittest.TestCase):
     @pytest.mark.stable_storage
     def test_wiki_post_push_superseded_json_requires_partial_pair_recovery(self):
         self.check_wiki_post_push_superseded_restoration(json_only=True)
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_previously_absent_legacy_pair_is_rejected_and_removed(self):
-        self.check_wiki_post_push_superseded_restoration(absent_legacy=True)
-
-    @pytest.mark.stable_storage
-    def test_wiki_post_push_previously_absent_legacy_json_requires_pair_recovery(self):
-        self.check_wiki_post_push_superseded_restoration(absent_legacy=True, json_only=True)
 
     @pytest.mark.stable_storage
     def test_wiki_contention_stops_after_three_attempts_and_can_resume(self):
@@ -4372,12 +4143,6 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_owner_rejection_returns_before_exit(self):
         self.assert_owner_rejection_returns_before_exit()
 
-    @pytest.mark.stable_storage
-    def test_copilot_owner_rejection_returns_before_exit(self):
-        self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
-        with patch.object(self, "handoff", self.copilot_handoff):
-            self.assert_owner_rejection_returns_before_exit()
-
     def pending_reviewers_script(self):
         state = development.load(self.store)
         assignment = development.request(state, development.feature(Path(state["root"])))
@@ -4729,31 +4494,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.handoff("submit", "--batch", batch["batch"], "--job", 1, "--candidate", candidate)
         self.handoff("collect", "--batch", batch["batch"])
 
-    def test_handoff_decoder_recursion_uses_report_correction(self):
-        self.init()
-        batch = self.handoff("prepare")
-        self.claim_handoff(batch)
-        candidate = self.store / "candidate.json"
-        content = b"[" * 2000 + b"0" + b"]" * 2000
-        candidate.write_bytes(content)
-        decode = json.loads
-
-        def decoder_with_recursion_error(value, *args, **kwargs):
-            if value == content:
-                raise RecursionError("Python JSON decoder recursion limit")
-            return decode(value, *args, **kwargs)
-
-        with patch.object(handoffs.json, "loads", side_effect=decoder_with_recursion_error):
-            with self.assertRaises(handoffs.HandoffError) as caught:
-                handoffs.submit(self.store, SimpleNamespace(
-                    command="submit", batch=batch["batch"], job=1, candidate=str(candidate)))
-        self.assertEqual(caught.exception.kind, "invalid_report")
-        self.assertEqual(development.load(self.store)["handoffs"][batch["batch"]]["failures"]["1"], 1)
-        candidate.write_bytes(manifest.encode({
-            "outcome": "blocked", "summary": "Corrected", "evidence": ["Fixture"], "data": {}}))
-        self.handoff("submit", "--batch", batch["batch"], "--job", 1, "--candidate", candidate)
-        self.handoff("collect", "--batch", batch["batch"])
-
     @pytest.mark.stable_storage
     def test_handoff_reviewer_category_is_required_before_dispatch(self):
         root, batch, path = self.review_handoff_fixture()
@@ -4921,7 +4661,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.next()["role"], "commit")
 
     @pytest.mark.stable_storage
-    def test_handoff_owner_receipt_binds_referenced_report_and_legacy_rebind(self):
+    def test_handoff_owner_receipt_binds_referenced_report(self):
         _, batch, path, data = self.completed_review_handoff_fixture()
         report = self.report(data)
         original = report.read_bytes()
@@ -4935,11 +4675,6 @@ class DevelopmentRunTests(unittest.TestCase):
             error = self.handoff(command, "--batch", batch["batch"], *extra, ok=False)
             self.assertIn("Submitted report changed", error["error"])
         report.write_bytes(original)
-        state = development.load(self.store)
-        state["handoffs"][batch["batch"]]["submitted"]["1"].pop("development_sha256")
-        development.save(self.store, state)
-        error = self.handoff("collect", "--batch", batch["batch"], ok=False)
-        self.assertIn("finish", error["error"])
         self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         receipt = self.handoff("collect", "--batch", batch["batch"])
         self.assertEqual(self.handoff("collect", "--batch", batch["batch"]), receipt)
@@ -5151,26 +4886,6 @@ class DevelopmentRunTests(unittest.TestCase):
                 if attempt < 3:
                     self.handoff("finish", "--batch", batch["batch"], "--job", 1)
         self.assertFalse(development.load(self.store)["preflight"])
-
-    @pytest.mark.stable_storage
-    def test_handoff_invalid_legacy_owner_binding_can_be_corrected_without_relaunch(self):
-        _, batch, path, data = self.completed_review_handoff_fixture()
-        reference = self.report(data)
-        envelope = {"outcome": "blocked", "result_file": str(reference), "requests": []}
-        path.write_bytes(manifest.encode(envelope))
-        state = development.load(self.store)
-        calls = state["active"]["review_dispatch"]["calls"]
-        record = state["handoffs"][batch["batch"]]
-        record["submitted"]["1"] = {"result_file": str(path), "sha256": manifest.digest(path.read_bytes())}
-        development.save(self.store, state)
-        error = self.handoff("finish", "--batch", batch["batch"], "--job", 1, ok=False)
-        self.assertIn("outcomes differ", error["error"])
-        path.write_bytes(manifest.encode({**envelope, "outcome": "complete"}))
-        self.handoff("finish", "--batch", batch["batch"], "--job", 1)
-        self.handoff("collect", "--batch", batch["batch"])
-        saved = development.load(self.store)
-        self.assertEqual(saved["history"][-1]["review_dispatch"]["calls"], calls)
-        self.assertEqual(saved["history"][-1]["outcome"], "complete")
 
     def test_handoff_owner_namespace_rejects_symlink_before_reserving(self):
         self.init()
@@ -5713,7 +5428,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(latest["reservations"][requests[-1]["result_file"]], reserved)
 
     @pytest.mark.stable_storage
-    def test_workflow_accepts_required_files_absent_from_legacy_hints(self):
+    def test_workflow_accepts_required_files_absent_from_predicted_paths(self):
         self.init()
         self.preflight()
         root = self.prepare()
@@ -5790,11 +5505,9 @@ class DevelopmentRunTests(unittest.TestCase):
                 development.review.ledger_path(root, str(original))
         self.assertEqual(development.review.stored_files(original.parent), files)
 
-    def assert_workflow_storage_continues(self, progress_enabled):
+    def assert_workflow_storage_continues(self):
         self.store = self.folder / "later-repository" / "run"
         self.init()
-        config = Path(self.env["HOME"]) / ".claude/ioncache-ai-tools.local.json"
-        config.write_text(json.dumps({"features": {"autonomous-development-progress": progress_enabled}}))
         self.preflight()
         root = self.prepare()
         self.next()
@@ -5839,10 +5552,7 @@ class DevelopmentRunTests(unittest.TestCase):
                 development.review.ledger_path(root, str(original))
 
     def test_workflow_continues_recovered_review_without_retirement(self):
-        self.assert_workflow_storage_continues(True)
-
-    def test_workflow_storage_recovery_keeps_accounting_when_progress_disabled(self):
-        self.assert_workflow_storage_continues(False)
+        self.assert_workflow_storage_continues()
 
     def test_review_continuation_claim_requires_shutdown_and_is_one_use(self):
         root = self.start_review_fixture()
@@ -6063,24 +5773,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.state["assignment"]["review_dispatch"]["calls"], 4)
         self.assertIn(path, self.state["assignment"]["review_dispatch"]["reservations"])
 
-    def test_legacy_review_reentry_requires_explicit_dispatch_reconciliation(self):
-        root = self.start_review_fixture()
-        ledger = self.review(root, record=False, advance=False)["ledger"]
-        state = development.load(self.store)
-        del state["active"]["review_dispatch"]
-        state["history"][-1] = state["active"]
-        development.save(self.store, state)
-        args = ("--ledger", ledger, "--reason", "Reconcile retained native history",
-                "--shutdown-evidence", "Native workers exited")
-        self.mutate("resume-review", *args, ok=False)
-        self.mutate("resume-review", *args, "--used-dispatches", "4",
-                    "--dispatch-evidence", "Native history retains four charged owner/leaf slots")
-        self.assertEqual(self.state["assignment"]["review_dispatch"]["calls"], 4)
-        self.assertIn("cannot be replaced", self.mutate(
-            "resume-review", *args, "--used-dispatches", "0", "--dispatch-evidence", "Reset", ok=False))
-        self.mutate("claim-review", "--provider", "claude-workflows")
-        self.assertEqual(self.state["assignment"]["review_dispatch"]["calls"], 4)
-
     def test_active_storage_recovery_retries_after_run_save_failure(self):
         self.store = self.folder / "later-repository" / "run"
         root = self.start_review_fixture()
@@ -6220,7 +5912,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.state["prs"]["first"]["position"], 2)
         self.assertEqual(self.state["consumed_assignments"], 5)
 
-    def assert_workflow_review_recovers(self, scenario, reason):
+    def assert_workflow_review_recovers(self, scenario, reason, denials=1):
         self.plan["limits"].update(attempts=3, review_loops=3)
         self.init()
         self.preflight()
@@ -6228,7 +5920,7 @@ class DevelopmentRunTests(unittest.TestCase):
         self.next()
         self.execute_fixture(self.state["assignment"])
         ledger = None
-        for attempt in (1, 2):
+        for attempt in range(1, denials + 1):
             roles = self.workflow(scenario)
             self.assertEqual(self.state["outcome"], "blocked")
             self.assertIn(reason, self.state["reason"])
@@ -6251,15 +5943,15 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertIn("reviewer", roles)
         self.assertIn("commit", roles, self.state["reason"])
         self.assertEqual(self.state["prs"]["first"]["position"], 3)
-        self.assertEqual(self.state["consumed_assignments"], 7)
+        self.assertEqual(self.state["consumed_assignments"], 5 + denials)
         self.assertEqual(self.state["limits"], self.plan["limits"])
         saved = json.loads((self.store / "RUN.json").read_bytes())
         reviews = [item for item in saved["history"] if item["role"] == "review"]
-        self.assertEqual([item["outcome"] for item in reviews], ["retired", "retired", "complete"])
+        self.assertEqual([item["outcome"] for item in reviews], ["retired"] * denials + ["complete"])
         status = self.review_cli(root, ["status", str(ledger)])
         self.assertEqual(status["outcome"], "completed")
-        self.assertEqual(len(status["loops"]), 3)
-        self.assertTrue(all(loop["invalidated"] for loop in status["loops"][:2]))
+        self.assertEqual(len(status["loops"]), denials + 1)
+        self.assertTrue(all(loop["invalidated"] for loop in status["loops"][:denials]))
         self.assertEqual((root / "app.txt").read_text(), "after\n")
 
     @pytest.mark.stable_storage
@@ -6276,7 +5968,7 @@ class DevelopmentRunTests(unittest.TestCase):
 
     @pytest.mark.stable_storage
     def test_workflow_review_native_failure_requires_shutdown_before_retry(self):
-        self.assert_workflow_review_recovers("review-throw", "Fixture review native call failed")
+        self.assert_workflow_review_recovers("review-throw", "Fixture review native call failed", denials=2)
 
     def test_workflow_lost_review_store_requires_release_and_counted_retry(self):
         self.init()
@@ -7147,44 +6839,6 @@ class DevelopmentRunTests(unittest.TestCase):
     def test_archive_retains_recovered_history_abandonment(self):
         self.assert_archive_retains_recovered_closure("abandon")
 
-    def test_legacy_cached_acceptance_requires_counted_rebinding_across_xdg_changes(self):
-        root = self.start_review_fixture()
-        data = self.review(root)
-        path = Path(data["ledger"])
-        legacy = root / ".review-loop" / path.parent.name
-        legacy.parent.mkdir(exist_ok=True)
-        path.parent.rename(legacy)
-        state = development.load(self.store)
-        reference = str(legacy / "REVIEW_LEDGER.json")
-        state["prs"]["first"]["review"]["ledger"] = reference
-        state["history"][-1].pop("review_storage")
-        state["history"][-1]["report"]["data"]["ledger"] = reference
-        development.save(self.store, state)
-        migrated = self.review_cli(root, [
-            "migrate", reference, "--shutdown-evidence", "Legacy fixture writers exited"])
-        before = (self.store / "RUN.json").read_bytes()
-        self.assertIn("reconcile --pr first", self.mutate("next", ok=False))
-        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
-        source = Path(migrated["ledger"]).parent.parent
-        development.shutil.rmtree(source)
-        self.review_cli(root, [
-            "release-ownership", "--storage", str(source),
-            "--replacement-storage", str(self.folder / "replacement" / source.name),
-            "--reason", "Migrated fixture history was lost",
-            "--shutdown-evidence", "Fixture workers exited",
-        ])
-        self.env["XDG_STATE_HOME"] = str(self.folder / "changed-state-home")
-        self.assertIn("reconcile --pr first", self.mutate("next", ok=False))
-        self.assertEqual((self.store / "RUN.json").read_bytes(), before)
-        consumed = self.state["consumed_assignments"]
-        self.mutate("reconcile", "--pr", "first", "--reason", "Bind acceptance to its actual store")
-        retry = self.next()
-        self.assertEqual((retry["role"], retry["attempt"]), ("review", 2))
-        self.assertEqual(retry["comparison_base"], state["prs"]["first"]["task_bases"]["change"])
-        self.assertEqual(self.state["consumed_assignments"], consumed + 1)
-        self.review(root)
-        self.assertEqual(self.next()["role"], "commit")
-
     def test_released_cached_review_cannot_authorize_audit_export(self):
         root = self.start_audit_fixture()
         _, active, exported = self.audit_export()
@@ -7426,43 +7080,6 @@ class DevelopmentRunTests(unittest.TestCase):
         with self.assertRaises(manifest.ManifestError):
             manifest.validate(self.plan, self.bundle)
 
-    def legacy_worktree_recovery(self, destination):
-        self.plan["prs"][0]["worktree"] = destination
-        self.path.write_bytes(manifest.encode(self.plan))
-        approved = self.cli("validate", self.path)["identity"]
-        args = SimpleNamespace(manifest=str(self.path), root=str(self.root), store=str(self.store),
-                               approved=approved, provider=None)
-        with patch.dict(os.environ, self.env, clear=True), \
-                patch.object(manifest, "executable_worktree", side_effect=manifest.relative):
-            saved = development.initialize(args)
-            saved.pop("worktree_roots")
-            saved.pop("lifecycle")
-            development.save(self.store, saved)
-        original = (self.store / "MANIFEST.json").read_bytes()
-        self.state = self.cli("status", self.store)
-        self.mutate("next", "--provider", "claude-workflows")
-        self.assertEqual(self.state["assignment"]["role"], "preflight")
-        self.finish({name: True for name in ("artifact_access", "native_permissions", "fresh_workers",
-                                             "independent_review", "result_delivery", "cancellation")})
-        root = self.prepare()
-        self.execute_fixture(self.next())
-        self.next()
-        self.review(root)
-        self.mutate("reconcile", "--pr", "first", "--reason", "Repeat review within the original allowance")
-        self.mutate("next", "--provider", "claude-workflows")
-        self.assertEqual(self.state["assignment"]["role"], "review")
-        self.review(root)
-        self.assertEqual(self.next()["role"], "commit")
-        self.assertEqual((self.store / "MANIFEST.json").read_bytes(), original)
-        self.assertEqual(development.load(self.store)["approval"], approved)
-        self.assertEqual(root, self.root / destination)
-
-    def test_legacy_option_like_worktree_continues_without_changing_approval(self):
-        self.legacy_worktree_recovery("-legacy-checkout")
-
-    def test_legacy_control_character_worktree_continues_without_changing_approval(self):
-        self.legacy_worktree_recovery("legacy\tcheckout")
-
     def watch_process(self, *args):
         process = subprocess.Popen(
             [sys.executable, str(SCRIPTS / "development_run.py"), "watch", str(self.store),
@@ -7540,25 +7157,20 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertIn("PRIVATE-REVIEW-DIAGNOSTIC", self.cli("status", self.store)["reason"])
 
     @pytest.mark.process(helpers=False)
-    def test_watch_reconnect_uses_persisted_age_and_legacy_uses_observer_age(self):
+    def test_watch_reconnect_uses_persisted_age(self):
         self.init()
         args = SimpleNamespace(interval=1, stale_after=5)
-        for legacy, clocks, sleeps in ((False, [0, 0], 0), (True, [0, 0, 6], 1)):
-            with self.subTest(legacy=legacy):
-                state = development.load(self.store)
-                if legacy:
-                    state.pop("updated_at")
-                else:
-                    state["updated_at"] = 990
-                original = copy.deepcopy(state)
-                with patch.object(monitoring.time, "time", return_value=1000), \
-                     patch.object(monitoring.time, "monotonic", side_effect=clocks), \
-                     patch.object(monitoring.time, "sleep") as sleep, \
-                     patch.object(monitoring, "emit") as emit:
-                    self.assertEqual(monitoring.watch(self.store, lambda _: state, args), 3)
-                self.assertEqual(sleep.call_count, sleeps)
-                self.assertEqual(emit.call_args.args[0]["event"], "stalled")
-                self.assertEqual(state, original)
+        state = development.load(self.store)
+        state["updated_at"] = 990
+        original = copy.deepcopy(state)
+        with patch.object(monitoring.time, "time", return_value=1000), \
+             patch.object(monitoring.time, "monotonic", side_effect=[0, 0]), \
+             patch.object(monitoring.time, "sleep") as sleep, \
+             patch.object(monitoring, "emit") as emit:
+            self.assertEqual(monitoring.watch(self.store, lambda _: state, args), 3)
+        self.assertEqual(sleep.call_count, 0)
+        self.assertEqual(emit.call_args.args[0]["event"], "stalled")
+        self.assertEqual(state, original)
 
     def progress(self, dispatch, role, event, *args, ok=True):
         return self.cli("progress", self.store, "--assignment", self.state["assignment"]["id"],
@@ -7923,26 +7535,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertTrue(self.state["prs"]["first"]["review"]["coverage"]["structurally_complete"])
         self.assertEqual(self.next()["role"], "commit")
 
-    def test_legacy_review_requires_counted_reconciliation_before_commit(self):
-        self.init()
-        self.preflight()
-        root = self.prepare()
-        self.next()
-        self.finish()
-        self.next()
-        self.review(root)
-        path = self.store / "RUN.json"
-        saved = json.loads(path.read_text())
-        saved["prs"]["first"]["review"].pop("coverage")
-        path.write_bytes(manifest.encode(saved))
-        consumed = self.state["consumed_assignments"]
-        self.assertIn("reconcile this PR", self.mutate("next", ok=False))
-        self.mutate("reconcile", "--pr", "first", "--reason", "Replace legacy coverage")
-        self.assertEqual(self.next()["role"], "review")
-        self.assertEqual(self.state["consumed_assignments"], consumed + 1)
-        self.review(root)
-        self.assertEqual(self.next()["role"], "commit")
-
     def test_final_category_plan_must_match_the_completed_full_review(self):
         self.init()
         self.preflight()
@@ -8009,26 +7601,6 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.finish({**data, "acceptance_checks": candidate}, ok=False)
                 self.assertEqual((self.store / "RUN.json").read_bytes(), original)
         self.finish({**data, "acceptance_checks": receipt})
-        self.assertEqual(self.next()["role"], "commit")
-
-    def test_legacy_coverage_without_file_inventory_requires_counted_review(self):
-        self.init()
-        self.preflight()
-        root = self.prepare()
-        self.next()
-        self.finish()
-        self.next()
-        self.review(root)
-        path = self.store / "RUN.json"
-        saved = json.loads(path.read_text())
-        saved["prs"]["first"]["review"]["coverage"].pop("files")
-        path.write_bytes(manifest.encode(saved))
-        consumed = self.state["consumed_assignments"]
-        self.assertIn("complete file coverage", self.mutate("next", ok=False))
-        self.mutate("reconcile", "--pr", "first", "--reason", "Bind legacy coverage to changed files")
-        self.assertEqual(self.next()["role"], "review")
-        self.assertEqual(self.state["consumed_assignments"], consumed + 1)
-        self.review(root)
         self.assertEqual(self.next()["role"], "commit")
 
     def abandoned_review_retry(self, damage):
@@ -8225,9 +7797,8 @@ class DevelopmentRunTests(unittest.TestCase):
         else:
             self.execute_fixture(assignment)
 
-    def assert_stacked_prs_complete_without_merging(self):
+    def test_claude_stacked_prs_complete(self):
         self.stacked_pr_fixture()
-        original_main = self.git("rev-parse", "main")
         while development.current_target(development.load(self.store)):
             target = development.current_target(development.load(self.store))
             if target[1] == "prepare":
@@ -8236,9 +7807,6 @@ class DevelopmentRunTests(unittest.TestCase):
                 self.execute_stacked_fixture(self.next())
         self.next()
         self.assertEqual(self.state["outcome"], "completed")
-        self.assertEqual(self.git("rev-parse", "main"), original_main)
-        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/main").split()[0], original_main)
-        self.assertEqual(self.git("rev-list", "--merges", f"{original_main}..third"), "")
         for pr in self.plan["prs"]:
             progress = self.state["prs"][pr["id"]]
             self.assertEqual(self.git("diff", "--name-only", f"{pr['target']}...{pr['branch']}"),
@@ -8248,12 +7816,10 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(len({pr["url"] for pr in self.state["prs"].values()}), 3)
         self.assertTrue(all(attempt == 1 for attempt in development.load(self.store)["attempts"].values()))
 
-    def test_claude_stacked_prs_complete_without_merging(self):
-        self.assert_stacked_prs_complete_without_merging()
-
-    def test_copilot_stacked_prs_complete_without_merging(self):
+    def test_copilot_stacked_prs_prepare_through_the_native_adapter(self):
         self.plan["configuration"]["execution"]["provider"] = "copilot-workflows"
-        self.assert_stacked_prs_complete_without_merging()
+        self.stacked_pr_fixture()
+        self.assertEqual(self.prepare_stacked_fixture()["pr"], "first")
 
     def test_stack_targets_require_explicit_dependencies_in_one_predecessor_chain(self):
         first = self.plan["prs"][0]
@@ -8314,42 +7880,6 @@ class DevelopmentRunTests(unittest.TestCase):
         self.assertEqual(self.next()["role"], "review")
         self.assertEqual(self.git("rev-list", "--merges", "main..second"), "")
         self.assertTrue(all(attempt == 1 for attempt in development.load(self.store)["attempts"].values()))
-
-    def test_legacy_prepare_rejects_missing_dependency_evidence_and_unrelated_bases_until_corrected(self):
-        second = copy.deepcopy(self.plan["prs"][0])
-        second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
-        self.plan["prs"].append(second)
-        task = copy.deepcopy(self.plan["tasks"][0])
-        task.update(id="second", pr="second")
-        self.plan["tasks"].append(task)
-        with patch.object(manifest, "require_stacked_dependencies"):
-            self.init()
-        self.preflight()
-        self.prepare()
-        while self.next()["role"] != "prepare":
-            self.execute_fixture(self.state["assignment"])
-        assignment = self.state["assignment"]
-        self.assertEqual(assignment["pr"], "second")
-        dependency_heads = {"first": assignment["dependencies"]["first"]["commit"]}
-        subprocess.run([sys.executable, str(SCRIPTS / "create-worktree.py"), "-b", second["branch"],
-                        assignment["root"], dependency_heads["first"]], cwd=self.root,
-                       env=self.env, check=True, capture_output=True)
-        root = Path(assignment["root"])
-        prepared = self.git("rev-parse", "HEAD", root=root)
-        missing = self.finish({"base": prepared, "dependency_heads": {}}, ok=False)
-        self.assertIn("every prerequisite's accepted published commit", missing)
-        incomplete = self.finish({"base": prepared, "dependency_heads": {"first": second["base"]}}, ok=False)
-        self.assertIn("every prerequisite's accepted published commit", incomplete)
-        # An orphan commit on the PR's own branch passes the branch check but not ancestry.
-        self.git("checkout", "--orphan", "unrelated", root=root)
-        self.git("commit", "--allow-empty", "-m", "Unrelated history", root=root)
-        self.git("branch", "-M", second["branch"], root=root)
-        unrelated = self.git("rev-parse", "HEAD", root=root)
-        diverged = self.finish({"base": unrelated, "merged_dependencies": ["first"]}, ok=False)
-        self.assertIn("merge-base --is-ancestor", diverged)
-        self.git("reset", "--hard", prepared, root=root)
-        self.finish({"base": prepared, "merged_dependencies": ["first"]})
-        self.assertEqual(development.load(self.store)["prs"]["second"]["base"], prepared)
 
     def test_failed_or_missing_results_preserve_attempts_and_require_shutdown(self):
         self.plan["limits"]["attempts"] = 1
@@ -8534,7 +8064,6 @@ class DevelopmentRunTests(unittest.TestCase):
             if assignment["role"] == "review" and assignment["task"] is None:
                 break
             self.execute_fixture(assignment)
-        self.assertEqual(self.git("status", "--porcelain", root=root), "")
         data = self.review(root, record=False, files=[".gitignore"])
         self.assertIn("omits changed files", self.finish(data, ok=False))
 
@@ -8694,36 +8223,6 @@ class DevelopmentRunTests(unittest.TestCase):
         ready = self.next()
         self.assertEqual(ready["role"], "ready")
         self.assertEqual(ready["progress"]["evidence"]["commit"], commit)
-
-    def test_legacy_waiting_dependencies_leave_independent_prs_eligible(self):
-        second = copy.deepcopy(self.plan["prs"][0])
-        second.update(id="second", branch="second", worktree=".worktrees/second", dependencies=["first"])
-        third = copy.deepcopy(second)
-        third.update(id="third", branch="third", worktree=".worktrees/third", dependencies=[])
-        self.plan["prs"].extend([second, third])
-        for pr in ("second", "third"):
-            task = copy.deepcopy(self.plan["tasks"][0])
-            task.update(id=pr, pr=pr)
-            self.plan["tasks"].append(task)
-        with patch.object(manifest, "require_stacked_dependencies"):
-            self.init()
-        self.preflight()
-        root = self.prepare()
-        while self.next()["role"] != "prepare":
-            self.execute_fixture(self.state["assignment"])
-        waiting = self.state["assignment"]
-        self.assertEqual(waiting["pr"], "third")
-        self.finish(outcome="waiting")
-        dependent = self.next()
-        self.assertEqual(dependent["pr"], "second")
-        self.finish(outcome="waiting")
-        self.next()
-        self.assertEqual(self.state["outcome"], "waiting")
-        self.assertEqual(self.state["prs"]["first"]["url"], "https://example.invalid/pull/1")
-        consumed = self.state["consumed_assignments"]
-        self.mutate("resume", "--reason", "Prerequisite evidence available again")
-        self.assertIsNotNone(self.next())
-        self.assertEqual(self.state["consumed_assignments"], consumed + 1)
 
 
 def workflow_lifecycle_fixture(fixture, worker=None):

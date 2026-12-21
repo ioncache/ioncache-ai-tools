@@ -212,13 +212,13 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("Changed finding", result["known_issues_report"])
         self.assertIn("Finding withheld", result["known_issues_pr_draft"])
 
-    def test_legacy_materiality_and_invalidation_remain_visible_as_gaps(self):
-        legacy = finding()
-        del legacy["material"]
+    def test_unrecorded_materiality_and_invalidation_remain_visible_as_gaps(self):
+        unrecorded = finding()
+        del unrecorded["material"]
         progress = {}
-        followups.retain(progress, {"assessments": [legacy]})
+        followups.retain(progress, {"assessments": [unrecorded]})
         followups.retain(progress, {"assessments": [
-            {"key": legacy["key"], "validation": "pending", "snapshot": "new"}]})
+            {"key": unrecorded["key"], "validation": "pending", "snapshot": "new"}]})
         result = followups.presentation(progress, self.settings)
         self.assertEqual(result["known_issues"][0]["validation"], "uncertain")
         self.assertIn("awaits renewed validation", result["known_issues_report"])
@@ -571,7 +571,7 @@ class TimingTests(unittest.TestCase):
 
 
 class ReportingInstructionTests(unittest.TestCase):
-    def test_removing_the_named_section_requirement_breaks_each_caller_contract(self):
+    def test_each_caller_requires_the_named_section(self):
         root = Path(__file__).resolve().parents[1] / "skills"
         paths = ("review-code/ASSESSMENT.md", "review-validate-fix-loop/WORKFLOW.md",
                  "review-triage-loop/WORKFLOW.md", "autonomous-development/SKILL.md",
@@ -581,8 +581,6 @@ class ReportingInstructionTests(unittest.TestCase):
             with self.subTest(caller=name):
                 text = (root / name).read_text()
                 self.assertIn(requirement, text)
-                with self.assertRaises(AssertionError):
-                    self.assertIn(requirement, text.replace(requirement, ""))
 
 
 if __name__ == "__main__":

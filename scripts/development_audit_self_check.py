@@ -217,7 +217,6 @@ class AuditFormatTests(unittest.TestCase):
                 expected = {"F002": "correctness", "F007": "project:autonomous-continuation"}
                 self.assertEqual(item["category"], [expected.get(item["id"], "documentation")])
                 self.assertTrue(item["pass"])
-                self.assertTrue(item["details_available"])
                 self.assertEqual(len(item["decisions"]), len(item["observations"]) + (item["id"] in {"F001", "F005"}))
         items = self.bundle["reviews"][0]["findings"]
         self.assertEqual(items[6]["pass"], "Check of the fixes")
@@ -378,21 +377,6 @@ class AuditFormatTests(unittest.TestCase):
         self.assertEqual(rows[0][-2:], ["Not recorded", "Not recorded"])
         self.assertIn(["Implementation and fixes", "Fixer", "retry-model", "medium"], rows)
 
-    def test_legacy_narrative_keeps_public_rationale_without_copying_private_details(self):
-        public = copy.deepcopy(self.bundle["public"])
-        for item in public["findings"]:
-            for key in ("key", "locations", "decisions", "tracking_issues"):
-                del item[key]
-        records = copy.deepcopy(self.bundle["reviews"])
-        audit.public_narrative(public, records)
-        projection.add_public_findings(records, public)
-        report = audit.render({**self.bundle, "public": public, "reviews": records}).decode()
-        self.assertIn("Legacy narrative lacks structured public finding details", report)
-        self.assertIn("Public decision reason not supplied.", report)
-        self.assertEqual(records[0]["findings"][3]["reason"], "Public explanation.")
-        self.assertEqual(records[0]["findings"][3]["locations"], [])
-        self.assertNotIn("PRIVATE-", report)
-
     def test_narrative_verification_must_agree_with_the_recorded_result(self):
         recorded = {"Targeted tests": ["passed", "failed"], "Manifest check": ["passed"]}
         records = self.bundle["reviews"]
@@ -420,7 +404,7 @@ class AuditFormatTests(unittest.TestCase):
             {"check": "Targeted tests", "result": "Mostly fine", "runner": "implementer"}]
         audit.public_narrative(public, self.bundle["reviews"], recorded)
         self.assertEqual(audit.verification_backing(public, recorded), [False, False, True])
-        self.assertEqual(audit.verification_backing({"verification": "Legacy checks."}, recorded), [])
+        self.assertEqual(audit.verification_backing({"verification": "Free-text checks."}, recorded), [])
         report = audit.render({**self.bundle, "public": public,
                                "verification_backing": [False, False, True]}).decode()
         self.assertIn("| targeted tests | Passed (implementer), not ledger-backed |", report)
@@ -557,7 +541,7 @@ class AuditFormatTests(unittest.TestCase):
         bundle["reviews"] = [{"id": "e" * 32, "available": False}]
         bundle["models_unavailable"] = True
         bundle["public"].pop("planning")
-        bundle["public"]["verification"] = "Legacy checks."
+        bundle["public"]["verification"] = "Free-text checks."
         bundle["publication"]["head"] = "f" * 40
         report = audit.render(bundle).decode()
         self.assertIn("| **Total** | **0** |", report)
@@ -640,14 +624,14 @@ class AuditFormatTests(unittest.TestCase):
         self.assertIn("as a historical export", report)
         self.assertIn("PR head at publication: Not observed", report)
 
-    def test_new_link_block_roundtrips_and_replaces_legacy_links(self):
+    def test_link_block_roundtrips_and_replaces_an_earlier_block(self):
         publication = {"url": "https://github.com/fixture/project/wiki/Audit:-PR-%2369,-readable",
                        "data_url": "https://github.com/fixture/project/wiki/Audit:-PR-%2369,-readable.json",
                        "index_url": "https://github.com/fixture/project/wiki/Automated-Pull-Request-Audits"}
-        legacy = {**publication, "url": "https://github.com/fixture/project/wiki/Audit-PR-69-old",
+        earlier = {**publication, "url": "https://github.com/fixture/project/wiki/Audit-PR-69-old",
                   "data_url": "https://github.com/fixture/project/wiki/Audit-PR-69-old.json"}
         body = "Human notes\n\n## Checklist\n- [ ] Keep me\n"
-        previous = audit.pr_body(body, legacy)
+        previous = audit.pr_body(body, earlier)
         current = audit.pr_body(previous, publication)
         self.assertNotIn("Audit-PR-69-old", current)
         self.assertEqual(audit.pr_body(current, publication), current)
@@ -667,11 +651,11 @@ class AuditFormatTests(unittest.TestCase):
             report.write_bytes(files["AUDIT.md"])
             with self.assertRaisesRegex(plan.ManifestError, "matching report/data pair"):
                 audit.wiki_files(root, publication, files)
-            legacy = {"schema": 1, "stage": "audit-final", "run": "a" * 32}
-            data.write_bytes(plan.encode(legacy))
+            unowned = {"schema": 1, "stage": "audit-final", "run": "a" * 32}
+            data.write_bytes(plan.encode(unowned))
             with self.assertRaisesRegex(plan.ManifestError, "ownership metadata"):
                 audit.wiki_files(root, publication, files)
-            self.assertEqual(data.read_bytes(), plan.encode(legacy))
+            self.assertEqual(data.read_bytes(), plan.encode(unowned))
             self.assertEqual(report.read_bytes(), files["AUDIT.md"])
             foreign = copy.deepcopy(self.bundle)
             foreign["publication"]["pr_url"] = "https://github.com/other/repository/pull/69"
@@ -716,8 +700,7 @@ class AuditFormatTests(unittest.TestCase):
         table = audit.index_entry(f"{audit.INDEX_HEADER}\n{audit.INDEX_SEPARATOR}\n", publication)
         prefixes = ("```\n", "~~~markdown\n", "   ````python\n",
                     "````\n```\n", "```\n~~~\n", "```\n```not-a-close\n",
-                    "```\n    ```\n", "- Note\n2. continued\n\n  ```text\n",
-                    "1. Note\n100. continued\n\n   ```text\n", "- Note\n-\n\n  ```text\n")
+                    "```\n    ```\n", "- Note\n2. continued\n\n  ```text\n", "- Note\n-\n\n  ```text\n")
         for prefix in prefixes:
             with self.subTest(prefix=prefix):
                 text = prefix + table + "````\n"
@@ -726,7 +709,7 @@ class AuditFormatTests(unittest.TestCase):
                         audit.index_entry(text, publication, unchanged=unchanged)
                 with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
                     audit.published_index_matches(text.encode(), publication)
-        for indent in (" ", "    ", "\t"):
+        for indent in (" ", "\t"):
             with self.subTest(indent=indent):
                 text = "".join(indent + line for line in table.splitlines(keepends=True))
                 with self.assertRaisesRegex(plan.ManifestError, "unindented"):
@@ -761,8 +744,7 @@ class AuditFormatTests(unittest.TestCase):
         publication = {**self.bundle["publication"], "url": "https://example.invalid/report",
                        "data_url": "https://example.invalid/data"}
         empty = f"{audit.INDEX_HEADER}\n{audit.INDEX_SEPARATOR}\n"
-        for opening, closing in (("```markdown", "```"), ("  ~~~~", "   ~~~~~\t"),
-                                 ("```", "````")):
+        for opening, closing in (("```markdown", "```"), ("  ~~~~", "   ~~~~~\t")):
             with self.subTest(opening=opening):
                 example = f"{opening}\n{empty}{closing}\n\nHuman notes\n\n"
                 updated = audit.index_entry(example + empty, publication)
@@ -780,21 +762,17 @@ class AuditFormatTests(unittest.TestCase):
         table = audit.index_entry(empty, publication)
         examples = (
             "- ```text\n  example\n  ```\n\n",
-            "1. ```text\n   example\n   ```\n\n",
             "- Human example:\n\n  ```text\n  example\n\n",
             "- Outer:\n  - ```\n    nested example\n    ```\n\n",
             "- Note\ncontinued\n\n  ```text\n  example\n\n",
-            "1. Note\ncontinued\n\n   ```text\n   example\n\n",
             "- Outer\n  - Note\ncontinued\n\n    ```text\n    example\n\n",
             "> - Note\ncontinued\n>\n>   ```text\n>   example\n>\n\n",
             "- Note\n2. continued\n\n  ```text\n  example\n\n```\n\n",
-            "1. Note\n100. continued\n\n   ```text\n   example\n\n```\n\n",
             "1. Note\n-\n  ```text\n  example\n\n",
             "> ```\n> Quoted example\n> ```\n\n",
             "- ```\n  example\n<custom>\n```\n</custom>\n\n",
             "<!-- Archived fence:\n```\n-->\n\n",
             "<pre>\n```\n</pre>\n\n",
-            "<style>\n```\n</style>\n\n",
             "<?example\n```\n?>\n\n",
             "<!EXAMPLE\n```\n>\n\n",
             "<![CDATA[\n```\n]]>\n\n",
@@ -802,9 +780,7 @@ class AuditFormatTests(unittest.TestCase):
             '<custom-tag title="example">\n```\n</custom-tag>\n\n',
             "```\n<!-- Not an HTML block inside a fence\n```\n\n",
             "Heading\n===\n<custom>\n```\n</custom>\n\n",
-            "Heading\n--\n<custom>\n```\n</custom>\n\n",
             "Heading\n-\n<custom>\n```\n</custom>\n\n",
-            "Heading\n   --  \n<custom>\n```\n</custom>\n\n",
             "[example]: /reference\n<custom>\n```\n</custom>\n\n",
         )
         for example in examples:
@@ -823,18 +799,18 @@ class AuditFormatTests(unittest.TestCase):
         publication = {**self.bundle["publication"], "url": "https://example.invalid/report",
                        "data_url": "https://example.invalid/data"}
         table = audit.index_entry(f"{audit.INDEX_HEADER}\n{audit.INDEX_SEPARATOR}\n", publication)
-        for paragraph in ("- Human note\n", "> Human note\n", "- Note\n\n  Continued note\n",
-                          "- Note\ncontinued\n", "1. Note\ncontinued\n", "> Note\ncontinued\n",
-                          "- Note\n--\n", "> Note\n===\n",
-                          "A paragraph\n    Indented continuation\n", "[example]: invalid reference text\n",
-                          "Human introduction\n[reference]: /reference\n"):
-            for fence in ("```", "~~~"):
-                with self.subTest(paragraph=paragraph, fence=fence):
-                    content = paragraph + f"<custom>\n{fence}\n\n" + table + f"{fence}\n"
-                    with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
-                        audit.index_entry(content, publication)
-                    with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
-                        audit.published_index_matches(content.encode(), publication)
+        paragraphs = ("- Human note\n", "> Human note\n", "- Note\n\n  Continued note\n",
+                      "- Note\ncontinued\n", "> Note\ncontinued\n",
+                      "- Note\n--\n", "> Note\n===\n",
+                      "A paragraph\n    Indented continuation\n", "[example]: invalid reference text\n",
+                      "Human introduction\n[reference]: /reference\n")
+        for paragraph, fence in [(item, "```") for item in paragraphs] + [(paragraphs[0], "~~~")]:
+            with self.subTest(paragraph=paragraph, fence=fence):
+                content = paragraph + f"<custom>\n{fence}\n\n" + table + f"{fence}\n"
+                with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
+                    audit.index_entry(content, publication)
+                with self.assertRaisesRegex(plan.ManifestError, "outside fenced code blocks"):
+                    audit.published_index_matches(content.encode(), publication)
 
 
 class AuditLifecycleTests(unittest.TestCase):

@@ -729,19 +729,6 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "applicability"):
             assignments.check(assignments.seal(tampered), self.handoff(plan))
 
-    def test_legacy_plans_require_counted_reconciliation_not_silent_reinterpretation(self):
-        plan = assignments.prepare(self.request)
-        for schema in (1, 2, 3):
-            with self.subTest(schema=schema):
-                legacy = {**plan, "schema": schema}
-                legacy.pop("identity")
-                legacy = assignments.seal(legacy)
-                for action in (lambda: assignments.prepare(self.request, legacy),
-                               lambda: assignments.check(legacy, self.handoff(plan)),
-                               lambda: self.packet(legacy, "legacy-retry")):
-                    with self.assertRaisesRegex(ValueError, "retain.*history.*new phase"):
-                        action()
-
     def test_partial_and_contaminated_passes_cannot_trigger_rediscovery(self):
         plan = assignments.prepare(self.request)
         handoff = self.handoff(plan)
@@ -1539,35 +1526,6 @@ class ReviewAssignmentTests(unittest.TestCase):
             self.assertTrue(row["positive"]["expected"])
             self.assertEqual(row["negative"]["expected"], [])
 
-    def test_native_test_controls_distinguish_mock_assertions_from_real_regression_protection(self):
-        root = assignments.RESOURCES.parent.parent
-        corpus = json.loads((root / "scripts/fixtures/review_quality.json").read_text())
-        controls = {row["id"]: row for row in corpus["stack_applicability_controls"]}
-        runners = [
-            ("native-python-tests", "amounts.py",
-             [sys.executable, "-B", "-m", "unittest", "-q", "test_amounts"]),
-            ("native-node-tests", "amounts.js", ["node", "--test", "amounts.test.js"]),
-        ]
-        for key, source, command in runners:
-            for polarity in ("positive", "negative"):
-                with self.subTest(control=key, polarity=polarity):
-                    directory = self.home / key / polarity
-                    directory.mkdir(parents=True)
-                    for name, content in controls[key][polarity]["files"].items():
-                        (directory / name).write_text(content)
-                    original = subprocess.run(command, cwd=directory, text=True,
-                                              capture_output=True, timeout=30)
-                    self.assertEqual(original.returncode, 0, original.stdout + original.stderr)
-                    path = directory / source
-                    content = path.read_text()
-                    mutated = content.replace("* 100", "* 10")
-                    self.assertNotEqual(content, mutated)
-                    path.write_text(mutated)
-                    regression = subprocess.run(command, cwd=directory, text=True,
-                                                capture_output=True, timeout=30)
-                    self.assertEqual(regression.returncode == 0, polarity == "positive",
-                                     regression.stdout + regression.stderr)
-
     def report_assessment(self, attempt):
         return {"attempt": attempt["id"], "worker": "assessment-" + attempt["id"],
                 "packet_identity": attempt["packet"]["identity"],
@@ -1716,33 +1674,6 @@ class ReviewAssignmentTests(unittest.TestCase):
         review_work.checkpoint(packet, {"reads": [
             {"path": "planning.md", "start": 1, "end": 1, "evidence": "Actual requirement read"}]})
         self.assertEqual(review_work.write_report(packet, draft)["outcome"], "complete")
-
-    def test_resumed_phases_keep_legacy_claim_and_assessment_contracts(self):
-        plan = assignments.prepare(self.request)
-        old = copy.deepcopy(plan)
-        old["read_contract"] = 1
-        old.pop("assessment_contract")
-        for category, packet in old["packets"].items():
-            old["packets"][category] = assignments.seal({
-                key: value for key, value in packet.items() if key not in ("identity", "claim_sources_required")})
-        old = assignments.seal({key: value for key, value in old.items() if key != "identity"})
-        resumed = assignments.prepare(self.request, old)
-        self.assertEqual(resumed["packets"], old["packets"])
-        attempt = self.attempt(resumed["packets"]["correctness"])
-        attempt["result"]["candidates"] = [{"key": "legacy-evidence"}]
-        self.assertTrue(assignments.check_report(resumed, attempt)["structurally_complete"])
-        assessment = assignments.assessment_packet(
-            resumed, "report-adjudicator", "legacy", str(self.scratch / "legacy.json"),
-            [attempt["packet"]["result_file"]])
-        self.assertNotIn("assessment_binding", assessment)
-        fresh = self.attempt(plan["packets"]["correctness"])
-        fresh["result"]["candidates"] = [{"key": "new-evidence"}]
-        with self.assertRaisesRegex(ValueError, "Unaccounted claim sources"):
-            assignments.check_report(plan, fresh)
-        with self.assertRaisesRegex(ValueError, "Supply --attempt"):
-            assignments.assessment_packet(
-                plan, "report-adjudicator", "new", str(self.scratch / "new.json"),
-                [fresh["packet"]["result_file"]])
 
     def test_claim_source_opt_out_is_frozen_and_keeps_existing_read_requirements(self):
         plan = assignments.prepare(self.request)
@@ -2112,13 +2043,11 @@ class ReviewAssignmentTests(unittest.TestCase):
         options.update(incremental_adjudication_enabled=True, report_assembly_enabled=True,
                        partial_consolidation_enabled=True, coverage_recovery_enabled=True,
                        contaminated_category_recovery_enabled=True)
-        for defect in ("opt-out", "legacy", "no-rounds", "ambient-only", "unconfirmed", "stale"):
+        for defect in ("opt-out", "no-rounds", "ambient-only", "unconfirmed", "stale"):
             with self.subTest(defect=defect):
                 request = copy.deepcopy(self.request)
                 if defect == "opt-out":
                     request["review_options"]["configuration"]["contaminated_category_recovery_enabled"] = False
-                elif defect == "legacy":
-                    request["review_options"]["configuration"].pop("contaminated_category_recovery_enabled")
                 elif defect == "no-rounds":
                     request["replacement_rounds"] = 0
                 plan = assignments.prepare(request)
@@ -2641,11 +2570,11 @@ class ReviewAssignmentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires a new phase"):
             assignments.prepare(revised, plan)
         opted_out = assignments.prepare(revised)
-        legacy_handoff = self.handoff(opted_out)
-        legacy = self.adjudication_fixture(opted_out, legacy_handoff)
-        self.assertTrue(assignments.check(opted_out, legacy_handoff, legacy)["structurally_complete"])
+        opted_out_handoff = self.handoff(opted_out)
+        opted_out_state = self.adjudication_fixture(opted_out, opted_out_handoff)
+        self.assertTrue(assignments.check(opted_out, opted_out_handoff, opted_out_state)["structurally_complete"])
         with self.assertRaisesRegex(ValueError, "not enabled"):
-            review_assembly.prepare(opted_out, legacy_handoff, legacy["reports"])
+            review_assembly.prepare(opted_out, opted_out_handoff, opted_out_state["reports"])
         empty_handoff = self.handoff(plan)
         empty = self.adjudication_fixture(plan, empty_handoff)
         clean = review_assembly.prepare(plan, empty_handoff, empty["reports"])

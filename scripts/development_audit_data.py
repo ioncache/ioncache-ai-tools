@@ -143,11 +143,8 @@ def issue_urls(values):
 def finding_details(item, finding):
     base = {"review", "id", "summary", "rationale"}
     extra = {"key", "locations", "decisions", "tracking_issues"}
-    plan.require(set(item) in (base, base | extra),
-                 "Public finding needs review/id/summary/rationale and, for structured details, "
-                 "key/locations/decisions/tracking_issues")
-    if set(item) == base:
-        return
+    plan.require(set(item) == base | extra,
+                 "Public finding needs review/id/summary/rationale and key/locations/decisions/tracking_issues")
     plan.require(bool(human_title(plan.text(item["key"]))), "Public finding key must contain a readable title")
     plan.strings(item["locations"], empty=True)
     for location in item["locations"]:
@@ -201,11 +198,10 @@ def add_public_findings(records, public):
     for record in records:
         for finding in record.get("findings", []):
             item = supplied[(record["id"], finding["id"])]
-            reasons = {entry["sequence"]: entry["reason"] for entry in item.get("decisions", [])}
+            reasons = {entry["sequence"]: entry["reason"] for entry in item["decisions"]}
             for decision in finding["decisions"]:
-                decision["reason"] = reasons.get(decision["sequence"], "Public decision reason not supplied.")
+                decision["reason"] = reasons[decision["sequence"]]
             final = finding["decisions"][-1]["reason"] if reasons else item["rationale"]
-            finding.update(title=human_title(item["key"]) if "key" in item else first_sentence(item["summary"]),
-                           summary=item["summary"], reason=first_sentence(final),
-                           locations=item.get("locations", []), tracking_issues=item.get("tracking_issues", []),
-                           details_available="key" in item)
+            finding.update(title=human_title(item["key"]), summary=item["summary"],
+                           reason=first_sentence(final), locations=item["locations"],
+                           tracking_issues=item["tracking_issues"])
