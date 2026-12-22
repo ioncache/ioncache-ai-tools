@@ -4,6 +4,20 @@ Release notes are grouped into New, Updated and Fixed, based on Git history
 since the previous version. Historical release boundaries and dates come from
 plugin version changes in Git. Version-only release commits are omitted.
 
+## 1.19.2 (2026-12-22)
+
+### New
+
+* **worktree:** add a worktreeDirectory setting that constrains where worktrees are created ([#242](https://github.com/ioncache/ioncache-ai-tools/issues/242)) ([26f9853](https://github.com/ioncache/ioncache-ai-tools/commit/26f985347da6f8f47a57151b3ef0b15fdf6e8555))
+
+### Updated
+
+* remove retired hooks and legacy compatibility code ([#243](https://github.com/ioncache/ioncache-ai-tools/issues/243)) ([2188310](https://github.com/ioncache/ioncache-ai-tools/commit/218831042291dae8cbf1a4082805da64814cb981))
+
+### Fixed
+
+* None.
+
 ## 1.19.1 (2026-12-19)
 
 ### New
