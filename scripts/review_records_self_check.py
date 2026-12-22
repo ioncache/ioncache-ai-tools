@@ -251,6 +251,15 @@ class ReviewRecordTests(unittest.TestCase):
             self.assertEqual(records.find_runs(self.root, "pr:84"), [])
         self.assertTrue(self.initialize()["enabled"])
 
+    def test_runs_stay_discoverable_after_an_instead_of_rule_changes_the_effective_remote(self):
+        self.git(self.root, "remote", "set-url", "origin", "work:project.git")
+        earlier = self.initialize()
+        self.git(self.root, "config", "url.https://example.invalid/team/.insteadOf", "work:")
+        current = self.initialize()
+        self.assertNotEqual(Path(earlier["directory"]).parent, Path(current["directory"]).parent)
+        found = {row["run_id"] for row in records.find_runs(self.root, "pr:84")}
+        self.assertEqual(found, {earlier["run_id"], current["run_id"]})
+
     def test_near_limit_report_keeps_a_readable_index_and_can_be_recorded_again(self):
         run = self.initialize()
         entry = self.report(run)

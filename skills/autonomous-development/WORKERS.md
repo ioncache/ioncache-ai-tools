@@ -237,8 +237,8 @@ Do not repeat completed passes or overwrite a started reservation's report.
 Only an immediate startup failure permits a reviewer retry, using a fresh
 result path and remaining dispatch capacity. Missing results alone do not
 establish a startup failure.
-For an existing legacy ledger, stop its workers and use `migrate` before
-continuing; never initialize a replacement to relocate history.
+In-worktree legacy ledgers are not supported: preserve them, never initialize a
+replacement to reset spent allowance, and report that work as incomplete.
 Use the supplied `comparison_base`: the original
 pre-implementation HEAD for a task or the prepared base for a full PR.
 Lifecycle-2 runs have no task reviews. Review the published draft once, starting

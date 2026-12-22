@@ -506,6 +506,9 @@ class AuditFormatTests(unittest.TestCase):
             ("missing runner", lambda value: value["verification"][0].pop("runner")),
             ("implicit approval", lambda value: value["planning"].update(human_approved="yes")),
             ("empty title", lambda value: value["findings"][0].update(key="documentation-")),
+            ("summary only", lambda value: [value["findings"][0].pop(name) for name in
+                                            ("key", "locations", "decisions", "tracking_issues")]),
+            ("unknown field", lambda value: value["findings"][0].update(extra="x")),
         ]
         for label, mutate in mutations:
             with self.subTest(case=label):

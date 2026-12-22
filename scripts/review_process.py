@@ -273,7 +273,7 @@ def reconcile_unlaunched(directory):
         records.verify_identity(job)
         if files["claim"].exists():
             claim = review_setup.read(files["claim"])
-            if claim.get("job") != job["identity"]:
+            if claim.get("launch_protocol") != 1 or claim.get("job") != job["identity"]:
                 return False
         review_setup.retain(files["receipt"], {
             "job": job["identity"], "worker": None, "model": None, "status": "failed",
@@ -423,7 +423,8 @@ def supervise(directory):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if files["receipt"].exists() or files["claim"].exists():
             return
-        review_setup.retain(files["claim"], {"job": job["identity"], "supervisor": os.getpid()})
+        review_setup.retain(files["claim"], {
+            "job": job["identity"], "supervisor": os.getpid(), "launch_protocol": 1})
         receipt = {"job": job["identity"], "worker": None, "model": None, "status": "failed",
                    "failure_kind": "startup", "work_started": False, "exit_code": None,
                    "started": review_run.now(), "finished": None, "error": None}

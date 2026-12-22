@@ -1063,7 +1063,8 @@ def test_cancel_before_dispatch_abandons_only_never_started_work(source, native,
                for row in review_run.load(review.manifest["run_log"])["assignments"].values())
 
 
-def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch):
+@pytest.mark.parametrize("evidence", ["unmarked-claim", "launch"])
+def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch, evidence):
     review = Fixture(source)
     runner = review_runner.Runner(review.path)
     runner.directory.mkdir()
@@ -1071,7 +1072,8 @@ def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, m
     action = review.manifest["launches"][0]
     directory = runner.job_directory(action["assignment"])
     job = review_process.prepare(directory, action, runner.runtime, native)
-    review_setup.retain(directory / "launch.json", {"job": job["identity"], "supervisor": 1234})
+    review_setup.retain(directory / ("claim.json" if evidence == "unmarked-claim" else "launch.json"),
+                        {"job": job["identity"], "supervisor": 1234})
     launches = install_launch(monkeypatch, review)
     result = runner.execute(configuration)
     assert result["outcome"] == "unavailable"

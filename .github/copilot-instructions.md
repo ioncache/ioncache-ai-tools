@@ -167,7 +167,7 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   to schema-1 evidence fields rather than adding event fields.
   Store ledgers and objects outside repositories: standalone XDG state storage
   or the development run's pinned private or recovery `reviews/` directory. Preserve
-  schema-1 history during legacy migration, and distinguish offline inspection
+  schema-1 history, and distinguish offline inspection
   and audit archives from live acceptance. File hints are not edit allowlists;
   review the actual correction delta while preserving HEAD/index ownership.
 - `review_assignments.py` freezes source-language evidence and all policy
@@ -390,8 +390,8 @@ frontmatter.
   project values, then the project file. Resolve project paths and embedded keys
   consistently; conflicting aliases retain opt-outs within the embedded layer.
   Union disables across hosts.
-  Legacy JSON lists migrate in place; Codex TOML is a one-time migration source
-  only when the companion JSON does not exist. Never rewrite host TOML.
+  Only the `features` mapping is read; older rule lists and Codex TOML are not
+  converted. Never rewrite host TOML.
   Read unchanged settings without a writer lock; re-read under the lock before
   atomic replacement, preserving symlinks. Runtime persistence failures warn
   but retain valid effective settings; explicit synchronization fails nonzero.

@@ -199,22 +199,25 @@ def initialize(root, target, context=None):
 
 def find_runs(root, target):
     root = Path(root).resolve()
-    parent = storage.external_directory(
-        storage.state_directory() / "reviews" / "records" / repository(root)["key"] /
-        storage.digest(identifier(target).encode()), root)
+    # An insteadOf rule added after a run was saved changes the effective key.
+    keys = dict.fromkeys((repository(root)["key"], repository(root, effective=False)["key"]))
     result = []
-    if not parent.exists():
-        return result
-    for folder in sorted(parent.iterdir()):
-        if not re.fullmatch(r"[a-f0-9]{32}", folder.name):
+    for key in keys:
+        parent = storage.external_directory(
+            storage.state_directory() / "reviews" / "records" / key /
+            storage.digest(identifier(target).encode()), root)
+        if not parent.exists():
             continue
-        row = {"directory": str(folder), "run_id": folder.name}
-        try:
-            _, value = load(folder)
-            row.update({field: value[field] for field in ("created_at", "target", "harness")})
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            row["error"] = str(error)
-        result.append(row)
+        for folder in sorted(parent.iterdir()):
+            if not re.fullmatch(r"[a-f0-9]{32}", folder.name):
+                continue
+            row = {"directory": str(folder), "run_id": folder.name}
+            try:
+                _, value = load(folder)
+                row.update({field: value[field] for field in ("created_at", "target", "harness")})
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                row["error"] = str(error)
+            result.append(row)
     return result
 
 
