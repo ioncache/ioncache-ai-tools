@@ -1,4 +1,5 @@
 {
+  "worktreeDirectory": ".worktrees",
   "copies": [],
   "afterCopy": [],
   "symlinks": [
@@ -10,5 +11,7 @@
     ".github/copilot/settings.local.json",
     ".github/copilot/ioncache-ai-tools.local.json"
   ],
-  "commands": ["if [ -f package-lock.json ]; then npm ci; fi"]
+  "commands": [
+    "if [ -f package-lock.json ]; then npm ci; fi"
+  ]
 }

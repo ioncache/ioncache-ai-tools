@@ -490,13 +490,13 @@ Arguments and defaults:
 For Claude/Copilot:
 
 ```text
-/ioncache-ai-tools:create-worktree -b feature-name ../feature-name
+/ioncache-ai-tools:create-worktree -b feature-name .worktrees/feature-name
 ```
 
 For Codex:
 
 ```text
-$ioncache-ai-tools:create-worktree -b feature-name ../feature-name
+$ioncache-ai-tools:create-worktree -b feature-name .worktrees/feature-name
 ```
 
 Replace the branch name and destination with your own.
@@ -524,6 +524,15 @@ The following is a customized example, not the generated defaults:
   "commands": ["npm install"]
 }
 ```
+
+Set `worktreeDirectory` to a path relative to the main worktree's root, such
+as `".worktrees"`, to require every new worktree to live inside it. The helper
+checks the destination before Git creates anything. A destination outside the
+directory, or the directory itself, is refused with the required directory and
+an accepted destination in the message, so the same request can be retried with
+that path. A relative value that escapes the main worktree is rejected. Without
+the setting, the caller chooses the location. The generated defaults leave it
+unset.
 
 Setup runs in this order: copies, generated files, symlinks, commands.
 `${worktreePath}` and `${mainRoot}` expand in generated content and commands;

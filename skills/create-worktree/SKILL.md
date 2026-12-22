@@ -22,10 +22,16 @@ runtime setup procedure, then retry the launcher. Do not bypass its checks with
 a direct Node or raw Git command. If the prerequisite remains unavailable,
 report that operation as pending and continue other authorized work.
 
+If the main worktree's `.worktree-setup.json` sets `worktreeDirectory`, put the
+destination inside that directory (relative to the main worktree's root). Read
+the setting before choosing a destination; do not pick a sibling directory by
+habit. A destination outside it is refused before anything is created, and the
+message names a destination that is accepted.
+
 For example, after resolving the actual installed path:
 
 ```bash
-python3 "/absolute/plugin root/scripts/create-worktree.py" -b feature "../feature worktree"
+python3 "/absolute/plugin root/scripts/create-worktree.py" -b feature ".worktrees/feature worktree"
 ```
 
 Report the command's output. On failure, address the reported cause before

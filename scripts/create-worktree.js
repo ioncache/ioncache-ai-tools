@@ -25,6 +25,7 @@ const SETUP_FILE = '.worktree-setup.json'
  * @property {AfterCopyEntry[]} [afterCopy]
  * @property {string[]} [symlinks]
  * @property {string[]} [commands]
+ * @property {string} [worktreeDirectory] - Directory, relative to the main worktree root, that every new worktree must be created inside
  */
 
 const DEFAULT_SETUP = {
@@ -128,6 +129,51 @@ function loadSetup(mainRoot) {
     `create-worktree: wrote default ${SETUP_FILE} to ${mainRoot} - extend it with repo-specific copies, symlinks and commands`
   )
   return DEFAULT_SETUP
+}
+
+/**
+ * Reads the directory the repo requires new worktrees to live in, without
+ * creating a setup file as a side effect.
+ *
+ * @param {string} mainRoot - Absolute path of the main worktree
+ * @returns {string | null} Absolute directory, or null when the repo does not constrain the location
+ * @throws {Error} If the setting is not a non-empty string or escapes the main worktree
+ *
+ * @example
+ * requiredWorktreeDirectory('/repo') // '/repo/.worktrees'
+ */
+function requiredWorktreeDirectory(mainRoot) {
+  const configPath = path.join(mainRoot, SETUP_FILE)
+  if (!fs.existsSync(configPath)) return null
+  const { worktreeDirectory } = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+  if (worktreeDirectory === undefined) return null
+  if (typeof worktreeDirectory !== 'string' || !worktreeDirectory.trim()) {
+    throw new Error(`${SETUP_FILE} worktreeDirectory must be a non-empty path relative to the main worktree`)
+  }
+  return resolveWithinRoot(mainRoot, worktreeDirectory)
+}
+
+/**
+ * Rejects a destination outside the repo's required worktree directory before
+ * Git creates anything, and names a destination that would be accepted.
+ *
+ * @param {string} cwd - Directory the destination is relative to
+ * @param {string} destination - Requested worktree path
+ * @param {string} directory - Absolute directory every worktree must be inside
+ * @returns {void}
+ * @throws {Error} If the destination is the directory itself or outside it
+ *
+ * @example
+ * assertInsideWorktreeDirectory('/repo', '.worktrees/feature', '/repo/.worktrees')
+ */
+function assertInsideWorktreeDirectory(cwd, destination, directory) {
+  const resolved = path.resolve(cwd, destination)
+  const relative = path.relative(directory, resolved)
+  if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return
+  throw new Error(
+    `${SETUP_FILE} requires worktrees inside ${directory}, but the destination is ${resolved}. ` +
+    `Retry with a destination inside it, for example ${path.join(directory, path.basename(resolved) || 'name')}`
+  )
 }
 
 /**
@@ -324,6 +370,55 @@ function selfTestRestoredWorktree(tmp) {
 }
 
 /**
+ * Exercises the required worktree directory: a misplaced destination is
+ * refused without side effects, the suggested destination then succeeds, and
+ * an unconstrained or invalid setting behaves as documented.
+ * @param {string} tmp - Isolated fixture directory
+ * @returns {void}
+ * @throws {Error} If Git, the helper, or an assertion fails
+ * @example
+ * selfTestWorktreeDirectory(fixtureDirectory)
+ */
+function selfTestWorktreeDirectory(tmp) {
+  const assert = require('assert')
+  const main = path.join(tmp, 'directory-main')
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  const create = (destination, cwd = main) => spawnSync(process.execPath,
+    [__filename, '--detach', destination], { cwd, env, encoding: 'utf8' })
+  execFileSync('git', ['init', '--quiet', main], { env })
+  execFileSync('git', [
+    '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '--quiet', '--allow-empty', '-m', 'Fixture'
+  ], { cwd: main, env })
+  const setup = (value) => fs.writeFileSync(path.join(main, SETUP_FILE), JSON.stringify(value))
+  const directory = path.join(fs.realpathSync(main), '.worktrees')
+
+  setup({ worktreeDirectory: '.worktrees' })
+  const refused = create('../directory-sibling')
+  assert.notStrictEqual(refused.status, 0)
+  assert(refused.stderr.includes(directory), 'the refusal names the required directory')
+  assert(refused.stderr.includes(path.join(directory, 'directory-sibling')), 'the refusal names a destination that works')
+  assert(!fs.existsSync(path.join(tmp, 'directory-sibling')), 'a refused destination creates nothing')
+  assert.strictEqual(listWorktrees(main).length, 1)
+  assert.notStrictEqual(create('.worktrees').status, 0, 'the directory itself is not a worktree')
+  assert.notStrictEqual(create('.worktrees-other/x').status, 0, 'a sibling that shares the name prefix is outside')
+
+  const accepted = create('.worktrees/inside')
+  assert.strictEqual(accepted.status, 0, accepted.stderr)
+  const linked = path.join(directory, 'inside')
+  assert.strictEqual(create(path.join(directory, 'second'), linked).status, 0,
+    'a linked worktree resolves the directory from the main worktree')
+  assert.strictEqual(listWorktrees(main).length, 3)
+
+  setup({})
+  assert.strictEqual(create('../directory-unconstrained').status, 0, 'no setting leaves the location to the caller')
+  setup({ worktreeDirectory: '../escape' })
+  assert.match(create('.worktrees/x').stderr, /escapes its root/)
+  setup({ worktreeDirectory: '' })
+  assert.match(create('.worktrees/x').stderr, /non-empty path/)
+}
+
+/**
  * Interleaves another worktree creation before this invocation starts setup.
  * @param {string} tmp - Isolated fixture directory
  * @returns {void}
@@ -494,6 +589,7 @@ function selfTest() {
     assert.strictEqual(fs.readFileSync(path.join(worktree, 'cache/nested/x'), 'utf8'), 'copied')
     selfTestRestoredWorktree(tmp)
     selfTestConcurrentWorktree(tmp)
+    selfTestWorktreeDirectory(tmp)
     for (const failure of ['setup', 'assertion']) {
       const before = fs.readdirSync(tmp).sort()
       const probe = `
@@ -546,6 +642,8 @@ function main() {
   const cwd = process.cwd()
   const destination = worktreeDestination(args)
   const mainWorktree = listWorktrees(cwd)[0]
+  const directory = requiredWorktreeDirectory(mainWorktree)
+  if (directory) assertInsideWorktreeDirectory(cwd, destination, directory)
 
   const result = spawnSync('git', ['worktree', 'add', ...args], { cwd, stdio: 'inherit' })
   if (result.status !== 0) process.exit(result.status ?? 1)
