@@ -41,6 +41,19 @@ def test_discovers_only_invoked_review_commands_and_preserves_quoted_paths(revie
     assert display.discover(replay + " --format json", tmp_path) == []
 
 
+def test_rejects_only_review_runs_whose_path_the_shell_would_expand(review, tmp_path):
+    path = review.manifest["setup_file"]
+    entry = command("review_entry.py", path)
+    assert display.rejection(entry, tmp_path) is None
+    altered = 'python3 -B /plugin/scripts/review_entry.py run "$D/setup.json"'
+    assert "next_command_line" in display.rejection(f"D=/private; {altered}", tmp_path)
+    assert display.rejection('cd "$D" && python3 /plugin/scripts/review_runner.py run launches.json', tmp_path)
+    assert display.rejection('echo "$HOME" && ' + entry, tmp_path) is None
+    literal = tmp_path / "$dollar.json"
+    literal.write_text("{}")
+    assert display.rejection(command("review_runner.py", literal), tmp_path) is None
+
+
 def test_preparation_transitions_to_observed_workers_without_writing_records(source):
     started = review_setup.start(source, "HEAD", "fixture", [])
     manifest = Path(started["setup_file"]).parent / "reports" / "launches.json"

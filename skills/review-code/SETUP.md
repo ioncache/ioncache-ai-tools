@@ -70,7 +70,7 @@ explicit identity/coverage protocol in PACKETS.md; do not pretend this helper
 fingerprints them. Deleted source and symlink text become readable private
 inputs with original-path mappings; a symlink target is not implicitly reviewed.
 
-The result names `setup_file`, `decisions_file`, `next_command`, pinned `scope`, normalized
+The result names `setup_file`, `decisions_file`, `next_command`, `next_command_line`, pinned `scope`, normalized
 `review_options` and limitations. Keep those references across compaction.
 The helper allocates the RECORDS.md store, or private temporary scratch when
 archiving is disabled/unavailable. `--scratch-parent` selects an existing
@@ -170,7 +170,8 @@ python3 -B "/absolute/plugin/scripts/review_entry.py" run \
   "/absolute/private/setup.json" --decisions "/absolute/private/decisions.json"
 ```
 
-Execute the actual returned `next_command`, not a reconstructed equivalent.
+Run the returned `next_command_line` exactly as given, not a reconstructed
+equivalent: the progress display reads the literal command text.
 It writes the plan, purpose-only packets, run log, reservations and `launches.json`,
 then invokes [RUNNER.md](RUNNER.md). Code handles scheduling, assessment, collection
 and canonical output. Do not also launch workers, duplicate startup, rewrite the

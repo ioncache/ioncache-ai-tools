@@ -6,6 +6,10 @@ their evidence and reconcile the findings. Posting is optional: `--post-comments
 publishes the findings when the review finishes, and a PR review run without it
 can publish them later on request.
 
+The review starts only when you invoke `/ioncache-ai-tools:review-code`; the
+model does not load it on its own. The review-and-fix loop and PR comment
+skills still follow its instructions when you ask them for a review.
+
 By default, PR reviews use pinned Git objects in private storage, without checking
 out or switching branches in any existing worktree. Bounded recovery continues
 the original reviewer instead of restarting discovery. Disabling `review-pr-source`

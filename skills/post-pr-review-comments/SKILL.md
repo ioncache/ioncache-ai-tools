@@ -108,7 +108,8 @@ never cite line references into other files.
 
 1. Establish the requested action and relevant PR or thread. Reuse established
    context; resolve the base or sibling PRs only when a claim or anchor needs it.
-   If asked to perform an automated review, use `review-code` and finish it
+   If asked to perform an automated review, read
+   [../review-code/SKILL.md](../review-code/SKILL.md), follow it and finish it
    before posting. If the human supplies findings, verify those without
    starting an unsolicited review. Keep PR-specific details out of this skill.
 2. Verify candidates against code and sources; reviewer conclusions are leads,

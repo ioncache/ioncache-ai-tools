@@ -1,0 +1,5 @@
+interface:
+  short_description: "Optional: target and review options"
+
+policy:
+  allow_implicit_invocation: false

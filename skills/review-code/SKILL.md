@@ -1,6 +1,8 @@
 ---
 name: review-code
 description: Use for an unassigned review request, not an already assigned category, adjudication or validation pass. Runs a read-only review of files, branches, pull requests or repositories with independent category workers. Reports findings without applying fixes.
+disable-model-invocation: true
+user-invocable: true
 metadata:
   author: Mark Jubenville
   tags: "code-review, read-only, pull-requests"
@@ -49,8 +51,10 @@ The remaining sections are for an unassigned invocation.
 ## Invocation
 
 Use [SETUP.md](SETUP.md)'s `review_entry.py` for every new standalone Git review.
-Execute its returned `next_command`; do not choose between the runner and native
-task dispatch yourself. Code checks installed CLI capabilities, selects the route,
+Run its returned `next_command_line` character for character: no variables,
+`cd`, chaining or redirects, because the progress display reads the literal
+command text. Do not poll or write your own progress updates, and do not choose
+between the runner and native task dispatch yourself. Code checks installed CLI capabilities, selects the route,
 reuses the same frozen inputs for matching requests, and owns execution and reporting.
 An unverified prerequisite is not an observed failure. Do not invent a separate
 diagnostic-model approval requirement or skip the entry because no probe was run.

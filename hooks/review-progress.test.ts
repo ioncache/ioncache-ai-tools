@@ -16,7 +16,7 @@ function backend(on) {
     refuseReport: false, refuseLink: false, linkReadFailure: false,
     reportLimit: Infinity, namedReports: true,
     snapshot: { ...RUNNING }, snapshots: {}, failed: false, readDelay: 0, malformed: false, truncated: false,
-    manifests: [MANIFEST], sessionId: 'session-1',
+    manifests: [MANIFEST], rejection: null, sessionId: 'session-1',
     result: { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'task-1' } },
   };
   on('session.id', () => ({ value: state.sessionId }));
@@ -27,7 +27,8 @@ function backend(on) {
     return { value: {
       exitCode: state.failed ? 1 : 0,
       stdout: state.malformed ? '{}' : JSON.stringify(
-        e.argv.includes('discover') ? { manifests: state.manifests }
+        e.argv.includes('check') ? { reason: state.rejection }
+          : e.argv.includes('discover') ? { manifests: state.manifests }
           : state.snapshots[e.argv.at(-1)] ?? state.snapshot),
       stderr: '', isStdoutTruncated: state.truncated, isStderrTruncated: false,
     } };
@@ -490,14 +491,14 @@ test('snapshot failures are visible once, do not block work, and recover on the 
   expect(state.calls.length).toBe(1);
 });
 
-test('malformed or truncated discovery never changes the native tool result', async ($, on) => {
+test('malformed or truncated discovery keeps the native result and tells the agent no progress is shown', async ($, on) => {
   const state = backend(on);
   state.malformed = true;
-  expect(await run($)).toEqual(state.result);
+  expect(await run($)).toEqual({ ...state.result, context: [expect.stringContaining('progress display is unavailable')] });
   expect(state.notices.at(-1).text).toMatch('unavailable');
   state.malformed = false;
   state.truncated = true;
-  expect(await run($, { tool_use_id: 'launch-2' })).toEqual(state.result);
+  expect((await run($, { tool_use_id: 'launch-2' })).result).toEqual(state.result.result);
   const reads = state.reads.length;
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
@@ -719,4 +720,13 @@ test('session end during discovery prevents late timers for every command in the
   await state.clock.advance(60000);
   expect(state.reads.length).toBe(reads);
   expect(state.notices).toEqual([]);
+});
+
+test('an altered review run is refused with its reason before it launches', async ($, on) => {
+  const state = backend(on);
+  state.rejection = 'Run next_command_line exactly as given.';
+  const altered = 'python3 -B "/plugin/scripts/review_entry.py" run "$D/setup.json"';
+  expect(await run($, { command: altered })).toEqual({ deny: state.rejection });
+  expect(state.calls.length).toBe(0);
+  expect(await run($, { run_in_background: true })).toEqual(state.result);
 });

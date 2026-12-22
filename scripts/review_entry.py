@@ -5,6 +5,7 @@ import argparse
 import copy
 import json
 from pathlib import Path
+import shlex
 import re
 import subprocess
 import sys
@@ -50,10 +51,10 @@ def start(project, base, target, argv, *, host, intent, fresh_inputs=False, **sc
         review_inputs.verify(bundle)
         setup.save(Path(result["decisions_file"]), bundle["decisions"])
         result.update(status="inputs-reused", input_bundle=bundle["identity"])
-    return {**result, "input_cohort": identity,
-            "next_command": ["python3", "-B", str(Path(__file__).resolve()), "run",
-                             result["setup_file"], "--decisions", result["decisions_file"]],
-            "next": "Fill only unresolved judgment inputs, then execute next_command unchanged. "
+    command = ["python3", "-B", str(Path(__file__).resolve()), "run",
+               result["setup_file"], "--decisions", result["decisions_file"]]
+    return {**result, "input_cohort": identity, "next_command": command, "next_command_line": shlex.join(command),
+            "next": "Fill only unresolved judgment inputs, then run next_command_line exactly as given. "
                     "Code chooses native execution or an evidenced direct fallback; do not choose a route."}
 
 
