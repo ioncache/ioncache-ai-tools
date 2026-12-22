@@ -314,8 +314,7 @@ comments. Standalone ledgers and objects default to
 `XDG_STATE_HOME`. Development runs use their assigned external storage, normally
 inside their private store. Retain any recovery locations recorded in assignments.
 Keep these artifacts private; they can contain source and survive worktree cleanup.
-Use the ledger helper's `migrate` command for legacy in-worktree records before
-deleting the checkout, and `inspect` for saved history without live acceptance.
+Use the ledger helper's `inspect` for saved history without live acceptance.
 
 ### Review coordination
 

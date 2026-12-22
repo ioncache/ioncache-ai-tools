@@ -43,7 +43,7 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIn("Legacy/unverified timing", timing.render(report))
         self.assertEqual(report["seconds"], 60)
 
-    def test_legacy_timing_input_is_bounded_and_stays_unverified(self):
+    def test_timing_input_is_bounded_and_stays_unverified(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "timing.json"
             content = json.dumps(self.document()).encode()
@@ -102,9 +102,9 @@ class ReviewTimingTests(unittest.TestCase):
         self.assertIn("observation/native", timing.render(report, details=True))
         self.assertEqual(report["agents"][1]["elapsed_seconds"], 90)
 
-    def test_malformed_legacy_timestamp_basis_does_not_break_detailed_inspection(self):
+    def test_malformed_timestamp_basis_does_not_break_detailed_inspection(self):
         document = self.document()
-        document["agents"] = [{"id": "legacy", "role": "reviewer", "started": "bad timestamp",
+        document["agents"] = [{"id": "malformed", "role": "reviewer", "started": "bad timestamp",
                                "finished": {**document["finished"], "kind": ["invalid"]}}]
         report = timing.project(document)
         self.assertIsNone(report["agents"][0]["elapsed_seconds"])

@@ -152,12 +152,6 @@ python3 "/absolute/plugin root/hooks/scripts/plugin_settings.py" --skill:ioncach
 Resolve that path from the installed plugin, and run it from the target project
 or supply `--project`. No reinstall is needed for settings changes.
 
-Existing `skill:plugin-settings` preferences migrate to
-`skill:ioncache-ai-tools-settings` during configuration synchronization, including
-global, embedded project, and project-file overrides. If both keys exist in the
-same layer, the new key takes precedence. Read-only listing resolves the old key
-without rewriting files. The old skill command is not retained as an alias.
-
 ## Settings files and precedence
 
 | Host | Global settings | Project settings |
@@ -513,7 +507,6 @@ baseline. See
 Settings writers preserve unknown feature IDs and their boolean values in
 global, embedded-project and project settings. Preserved IDs are inactive and
 absent from the settings listing until the running copy's catalog includes them.
-Explicitly retired IDs are still removed.
 
 Cached copies from before this preservation fix can still erase any newer
 setting, not just review controls. A later copy then restores the feature's
@@ -531,8 +524,8 @@ python3 hooks/scripts/plugin_config.py copilot --project /absolute/path/to/proje
 Replace `copilot` with `claude` or `codex` as needed. Installation itself does
 not run this command.
 
-Synchronization preserves known and unknown values, adds new global defaults,
-and removes explicitly retired keys. Writes are locked and atomic, preserve
+Synchronization preserves known and unknown values and adds new global defaults.
+Writes are locked and atomic, preserve
 intentional symlinks, and skip unchanged files. Settings are reused within
 one hook invocation and are not cached across invocations.
 
@@ -542,11 +535,6 @@ path rather than indefinitely stalling the hook.
 Explicit synchronization exits nonzero on read, validation, or persistence
 failure. Malformed or unreadable preferences remain untouched and pause plugin
 features until repaired; the host's own permissions still apply.
-
-Compatibility imports accept `disabledRules` / `enabledRules` JSON lists and
-Codex plugin tables in `config.toml`. TOML is read only when the companion
-plugin JSON is absent and is never rewritten. Remove obsolete custom TOML
-tables before using Codex `--strict-config`.
 
 Settings edits need no reinstall. Start a new session to refresh instructions
 already delivered to the conversation.

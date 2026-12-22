@@ -111,7 +111,7 @@ class ResponseValidationSettingsTests(unittest.TestCase):
         path = config.paths(self.project)['claude'][0]
         path.parent.mkdir(parents=True)
         path.write_text('{"features":{"response-validation":false}}')
-        original, _, reconciled = config.read_settings(path, config.defaults(), True, None)
+        original, _, reconciled = config.read_settings(path, config.defaults(), True)
         self.assertNotEqual(original, reconciled)
         with (
             mock.patch.object(config, 'write_atomic', side_effect=PermissionError('read-only')) as writer,

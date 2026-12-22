@@ -121,8 +121,10 @@ All hosts use
 defaulting to `~/.local/state/ioncache-ai-tools/reviews/records/`.
 Repository keys group common HTTP(S)/SSH/Git origin spellings by host and
 repository path, omitting credentials and applying Git's `insteadOf` rewrites.
-`list` also checks the current raw-origin key for older records, marking those
-rows `legacy_repository_key: true`; that older grouping may have been ambiguous.
+`list` also checks the configured-origin key, so runs saved before any
+`insteadOf` rewrite stay listed, marked `configured_origin_match: true` because
+the rewrite may point to a different repository. Runs saved under a rewrite that
+was later replaced are not listed; keep their run directory.
 Run `list` from the reviewed project, or pass its path with `--root`.
 Repositories without such an origin use
 their shared Git directory; non-Git scopes use their resolved root.
@@ -134,8 +136,7 @@ symlinks within run paths. Run directories are `0700`; helper-written files are 
 record. Use the existing private scratch handoff instead; review coverage,
 isolation, ledgers and posting settings remain independent. Existing records
 remain readable.
-The settings project saved at initialization also governs resumed recording;
-older records without that field use their saved worktree root.
+The settings project saved at initialization also governs resumed recording.
 An opt-out does not cancel dispatched writes to already assigned report paths
 or delete retained files. Keep those paths stable; allocate later phases in
 private non-durable scratch and skip archival while disabled.

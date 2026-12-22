@@ -46,8 +46,7 @@ def execute(fixture):
 
 
 @pytest.mark.parametrize("owned", ["without reflog"], indirect=True)
-@pytest.mark.parametrize("interrupt", [False, True])
-def test_owned_attempt_creates_head_reflog_only_for_the_commit(owned, monkeypatch, interrupt):
+def test_interrupted_owned_attempt_creates_head_reflog_only_for_the_commit(owned, monkeypatch):
     original = commit.git
     assert not original(owned.root, "reflog", "show", "HEAD")
 
@@ -56,21 +55,18 @@ def test_owned_attempt_creates_head_reflog_only_for_the_commit(owned, monkeypatc
 
     def git(root, *argv, **kwargs):
         result = original(root, *argv, **kwargs)
-        if interrupt and argv[0] == "commit":
+        if argv[0] == "commit":
             raise Interrupted()
         return result
 
     monkeypatch.setattr(commit, "git", git)
-    if interrupt:
-        with pytest.raises(Interrupted):
-            execute(owned)
-        journal = Path(owned.state["store"]) / "operations" / "A2" / "commit.json"
-        assert json.loads(journal.read_bytes())["phase"] == "committing"
-        observed = run.capture(owned.root)["head"]
-        assert observed != owned.baseline["head"]
-        assert execute(owned)["data"]["commit"] == observed
-    else:
-        assert execute(owned)["outcome"] == "complete"
+    with pytest.raises(Interrupted):
+        execute(owned)
+    journal = Path(owned.state["store"]) / "operations" / "A2" / "commit.json"
+    assert json.loads(journal.read_bytes())["phase"] == "committing"
+    observed = run.capture(owned.root)["head"]
+    assert observed != owned.baseline["head"]
+    assert execute(owned)["data"]["commit"] == observed
     assert len(original(owned.root, "reflog", "show", "HEAD").splitlines()) == 1
     assert original(owned.root, "config", "--local", "core.logAllRefUpdates").strip() == b"false"
 

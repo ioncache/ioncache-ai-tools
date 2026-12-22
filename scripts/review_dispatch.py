@@ -516,18 +516,11 @@ class Dispatch:
             self.collect_merge(job, handoff, adjudication, merge_input)
         return str(input_path)
 
-    def merge_judgment(self, row, merge_input):
+    def merge_judgment(self, row):
         path = self.path("judgment", row["assignment"])
-        receipt, replace_invalid = None, False
         if path.exists():
             receipt = review_setup.read(path)
             assignments.verify_identity(receipt)
-            try:
-                review_assembly.assemble(merge_input, receipt["judgment"])
-            except (ValueError, KeyError, TypeError):
-                self.projection("rejected-judgment", receipt)
-                receipt, replace_invalid = None, True
-        if receipt is not None:
             content = report_json.read_bytes(row["result_file"])
             require(storage.digest(content) == receipt["original_sha256"], "Original merge judgment changed")
             judgment = receipt["judgment"]
@@ -542,7 +535,7 @@ class Dispatch:
             judgment = {**draft, "worker": row["worker"]}
             receipt = assignments.seal({"original_sha256": identity, "json_repairs": repairs,
                                        "reported_worker": draft.get("worker"), "judgment": judgment})
-        return judgment, receipt, replace_invalid
+        return judgment, receipt
 
     def collect_merge(self, job, handoff, adjudication, merge_input):
         row = self.state["assignments"][job["assignment"]]
@@ -551,11 +544,10 @@ class Dispatch:
                 self.process_result(row, row["status"], False, Path(row["result_file"]).exists())
                 self.recover(row, "Native merge did not complete; retain evidence and deliver incomplete")
                 return
-            judgment, receipt, replace_invalid = self.merge_judgment(row, merge_input)
+            judgment, receipt = self.merge_judgment(row)
             assembled = review_assembly.consolidate(
                 self.plan, handoff, adjudication, judgment, posting=merge_input["posting"])
-            save = review_setup.save if replace_invalid else review_setup.retain
-            save(self.path("judgment", row["assignment"]), receipt)
+            review_setup.retain(self.path("judgment", row["assignment"]), receipt)
             handback = self.projection("handback", assembled)
             checks = assignments.check(self.plan, handoff, assembled["adjudication"])
             try:

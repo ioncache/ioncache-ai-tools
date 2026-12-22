@@ -188,7 +188,8 @@ class ControlledFinishTests(unittest.TestCase):
                     ledger = other.native_ledger()
                     original = ledger.read_bytes()
                     self.assertNotIn("findings", json.loads(original))
-                    other.exercise_generated_finish(finding_key="native-behavior-key", verdict=verdict)
+                    other.exercise_generated_finish(finding_key="native-behavior-key", verdict=verdict,
+                                                    successors=verdict == "reject")
                     source = next(item for item in other.state["finish"]["inventory"]
                                   if item["source"] == str(ledger))
                     self.assertEqual(source["candidates"], ["F001"])
@@ -315,7 +316,7 @@ class ControlledFinishTests(unittest.TestCase):
         self.assertEqual({item["claim"] for item in inventory}, {"First candidate", "Second candidate"})
 
     def exercise_generated_finish(self, verification_failure=None, unresolved=False,
-                                  finding_key="finding-one", verdict="fix"):
+                                  finding_key="finding-one", verdict="fix", successors=False):
         fixture = self.fixture
         published = copy.deepcopy(self.state["prs"]["first"].get("published"))
         original_manifest = (fixture.store / "MANIFEST.json").read_bytes()
@@ -409,6 +410,10 @@ class ControlledFinishTests(unittest.TestCase):
             self.assertIn("publication has not been established", presentation["known_issues_report"])
             self.assertIn("publication has not been established", presentation["known_issues_pr_draft"])
             self.assertEqual(self.state["prs"]["first"]["finding_inventory"], inventory)
+        if successors:
+            self.assert_successor_evidence(inventory, verified_digest, finding_key, verdict, unresolved)
+
+    def assert_successor_evidence(self, inventory, verified_digest, finding_key, verdict, unresolved):
         carry = replan.export(self.state, {f"split-{key}": [key] for key in self.state["prs"]})
         self.assertEqual(carry["sources"]["first"]["finding_inventory"], inventory)
         self.assertEqual(carry["sources"]["first"]["finding_inventory"][0]["snapshot"], verified_digest)
@@ -434,7 +439,7 @@ class ControlledFinishTests(unittest.TestCase):
         self.assertIn("not re-reviewed", (Path(archive["directory"]) / "AUDIT.md").read_text())
 
     def test_generated_claude_and_copilot_finish_without_new_review_or_publication(self):
-        self.exercise_generated_finish()
+        self.exercise_generated_finish(successors=True)
         other = type(self)(methodName="runTest")
         other.provider = "copilot-workflows"
         try:
@@ -456,7 +461,7 @@ class ControlledFinishTests(unittest.TestCase):
             other.doCleanups()
 
     def test_unresolved_fix_remains_visible_in_successor_evidence(self):
-        self.exercise_generated_finish(unresolved=True)
+        self.exercise_generated_finish(unresolved=True, successors=True)
 
     def test_native_ledger_fix_records_the_verified_private_snapshot_after_publication(self):
         other = type(self)(methodName="runTest")

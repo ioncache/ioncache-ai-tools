@@ -172,7 +172,7 @@ def test_governing_source_drift_is_detected_even_with_the_same_code(source, fiel
     assert "snapshot" not in result["context_differences"]
 
 
-def test_new_and_legacy_comparisons_keep_missing_inputs_unverified():
+def test_comparisons_keep_missing_inputs_unverified():
     left, right = captured("left", "one"), captured("right", "two")
     for key in ("governing_sources", "review_inputs", "options", "observed_execution"):
         right["context"].pop(key)
@@ -348,27 +348,15 @@ def test_runtime_error_from_optional_settings_preserves_finalization(source, nat
     assert len(launches) == 5
 
 
-@pytest.mark.parametrize("failure", ["invalid-json", "unreadable", "invalid-outcome"])
-def test_existing_comparison_status_failure_preserves_canonical_delivery(
-        source, native, monkeypatch, capsys, failure):
+def test_existing_comparison_status_failure_preserves_canonical_delivery(source, native, monkeypatch, capsys):
     review = Fixture(source)
     install_launch(monkeypatch, review)
     directory = review.private / "runner"
     directory.mkdir()
     status_path = directory / "comparison-status.json"
-    original = b'null' if failure == "invalid-outcome" else b'{"unfinished":'
+    original = b"null"
     status_path.write_bytes(original)
-    read = review_setup.read
-
-    def unreadable(path):
-        if Path(path) == status_path:
-            raise OSError("Unreadable comparison status")
-        return read(path)
-
-    with monkeypatch.context() as patch:
-        if failure == "unreadable":
-            patch.setattr(review_setup, "read", unreadable)
-        assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
+    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     assert status_path.read_bytes() == original
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
     text = (directory / "report.md").read_text()

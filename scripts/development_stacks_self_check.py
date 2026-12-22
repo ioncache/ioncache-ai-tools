@@ -159,8 +159,6 @@ class NativeStackTests(unittest.TestCase):
         self.assertEqual(len(self.mutations), 1)
 
     def test_opt_out_leaves_chain_without_api_calls(self):
-        from types import SimpleNamespace
-
         state = {"manifest": {"permissions": {"push": True, "pull_requests": True}}}
         with patch("development_run.permission"), patch.object(stacks, "api") as remote:
             result = stacks.execute(state, {"role": "draft"}, SimpleNamespace(
@@ -205,7 +203,7 @@ class NativeStackTests(unittest.TestCase):
         self.assertEqual(len(receipts), 3)
         self.assertTrue(all(json.loads(path.read_bytes())["after"]["number"] == 9 for path in receipts))
 
-    def test_publication_accepts_native_receipts_and_retains_legacy_readability(self):
+    def test_publication_accepts_native_stack_receipts_and_rejects_a_contradictory_fallback(self):
         assignment = {"pr_stack": {"parent": "lower"}}
         data = {"commit": "a" * 40, "url": "https://github.com/owner/project/pull/2",
                 "evidence": "Observed publication", "state": "draft",

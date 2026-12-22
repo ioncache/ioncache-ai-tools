@@ -102,10 +102,7 @@ def update(project, catalog, changes, *, global_scope, quiet=False):
                                  'choose a distinct --project directory, or use --global '
                                  'for an intentional global update')
     for host, path in targets.items():
-        global_path = host_paths[host][0]
-        legacy = (config.legacy_codex(global_path.with_name('config.toml'))
-                  if global_scope and host == 'codex' and not global_path.exists() else None)
-        config.sync_file(path, catalog, complete=global_scope, legacy=legacy, updates=changes)
+        config.sync_file(path, catalog, complete=global_scope, updates=changes)
         if not quiet:
             print(f'Saved: {path}')
     return targets

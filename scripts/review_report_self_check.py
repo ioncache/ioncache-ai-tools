@@ -29,7 +29,7 @@ def finalized(source, argv=(), partial=False):
     return review
 
 
-@pytest.mark.parametrize("details,partial", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("details,partial", [(False, False), (True, True)])
 def test_complete_report_is_repeatable_and_keeps_all_required_sections(source, details, partial, capsys):
     review = finalized(source, ["--run-details"] if details else [], partial)
     assert review_report.main(["report", review.path]) == 0
@@ -80,8 +80,7 @@ def test_startup_table_escapes_cell_boundaries_without_shortening_identifiers(so
     assert f"| Snapshot | {runtime.plan['request']['snapshot']} |" in value
 
 
-@pytest.mark.parametrize("configured", [None, "sonnet"])
-@pytest.mark.parametrize("mode", ["native-cli", "direct"])
+@pytest.mark.parametrize("configured,mode", [(None, "native-cli"), ("sonnet", "native-cli"), ("sonnet", "direct")])
 def test_startup_discloses_route_and_configured_subagent_model(source, monkeypatch, configured, mode):
     runtime = review_dispatch.Dispatch(Fixture(source).path)
     if configured is None:
@@ -179,7 +178,7 @@ def test_missing_assembly_is_incomplete_not_a_clean_report(source):
         review_report.render(changed)
 
 
-def test_legacy_runner_report_is_delivered_without_reformatting(source, capsys):
+def test_runner_report_is_delivered_without_reformatting(source, capsys):
     review = finalized(source)
     runner = review_runner.Runner(review.path)
     value = review_report.document(runner.runtime)

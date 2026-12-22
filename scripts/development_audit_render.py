@@ -288,15 +288,13 @@ def review_section(bundle):
     return lines
 
 
-def gaps_section(bundle, items):
+def gaps_section(bundle):
     lines = ["## Known gaps", ""]
     lines += ["- " + text(value) for value in bundle["limitations"] + bundle["public"]["limitations"]]
     if any(not record["available"] for record in bundle["reviews"]):
         lines.append("- Some review histories are unavailable; their findings and counters were not reconstructed.")
     if bundle["models_unavailable"]:
         lines.append("- Some model records are unavailable.")
-    if any(not item["details_available"] for item in items):
-        lines.append("- Legacy narrative lacks structured public finding details; missing locations and decision reasons are explicit.")
     return lines + [""]
 
 
@@ -376,7 +374,7 @@ def render(bundle):
               "- **Impact:** low, medium or high consequence if left as is.",
               "- **Category:** the reporting specialist. **Found in:** the first recorded review pass.", ""]
     lines += review_section(bundle)
-    lines += gaps_section(bundle, items)
+    lines += gaps_section(bundle)
     lines += finding_sections(items, repo, attempted=attempted)
     lines += regression_section(public["regressions"], items)
     lines += ["## Process record", ""]

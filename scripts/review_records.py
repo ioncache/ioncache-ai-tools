@@ -136,10 +136,11 @@ def load(run):
     storage.require(isinstance(value, dict), "Run record must be an object")
     storage.require(value.get("schema") == 1 and value.get("run_id") == run.name and
                     re.fullmatch(r"[a-f0-9]{32}", run.name), "Invalid review run identity or schema")
-    fields = {"schema", "run_id", "root", "repository", "target", "created_at", "harness", "roles", "reports"}
-    storage.require(fields <= value.keys() <= fields | {"project"}, "Unknown or missing run fields")
+    fields = {"schema", "run_id", "root", "project", "repository", "target", "created_at", "harness", "roles",
+              "reports"}
+    storage.require(value.keys() == fields, "Unknown or missing run fields")
     storage.require(Path(value["root"]).is_absolute(), "Run root must be absolute")
-    storage.require(Path(value.get("project", value["root"])).is_absolute(), "Settings project must be absolute")
+    storage.require(Path(value["project"]).is_absolute(), "Settings project must be absolute")
     identifier(value["target"])
     identifier(value["created_at"])
     storage.require(isinstance(value["repository"], dict) and
@@ -198,8 +199,9 @@ def initialize(root, target, context=None):
 
 def find_runs(root, target):
     root = Path(root).resolve()
-    current = repository(root)["key"]
-    keys = dict.fromkeys((current, repository(root, effective=False)["key"]))
+    # An insteadOf rule added after a run was saved changes the effective key.
+    keys = dict.fromkeys((repository(root)["key"], repository(root, effective=False)["key"]))
+    current = next(iter(keys))
     result = []
     for key in keys:
         parent = storage.external_directory(
@@ -212,7 +214,7 @@ def find_runs(root, target):
                 continue
             row = {"directory": str(folder), "run_id": folder.name}
             if key != current:
-                row["legacy_repository_key"] = True
+                row["configured_origin_match"] = True
             try:
                 _, value = load(folder)
                 row.update({field: value[field] for field in ("created_at", "target", "harness")})
@@ -314,7 +316,7 @@ def archive(folder, run_id, entry):
 
 def record(run, entry):
     folder, value = load(run)
-    if not enabled(value.get("project", value["root"])):
+    if not enabled(value["project"]):
         return {"enabled": False, "run_id": value["run_id"]}
     storage.require(isinstance(entry, dict) and
                     {"role", "assignment"} <= entry.keys() <=

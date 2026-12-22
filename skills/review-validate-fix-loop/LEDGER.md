@@ -19,7 +19,7 @@ on stdin. Supply the revision from the latest successful response. A stale
 revision is rejected; inspect history before retrying rather than duplicating
 an event whose response was lost.
 
-## Storage and legacy migration
+## Storage
 
 Standalone runs default to
 `$XDG_STATE_HOME/ioncache-ai-tools/reviews/<worktree-identity>/<run-id>/`,
@@ -32,7 +32,7 @@ outside every repository and Git metadata directory. Select an external
 An autonomous-development assignment instead supplies its pinned `review_storage`
 inside the private development-run store. Pass `--storage "<review_storage>"` to
 `init`. An explicit destination does not require the unused default store to be
-eligible; unmigrated legacy records still require migration first.
+eligible.
 Resume the same run using its absolute returned path, never a fresh run to reset
 counters. Storage location and worktree ownership are separate: mutations
 and `status` still require the owning live checkout.
@@ -141,37 +141,6 @@ just to relocate it. Keep the original evidence; writes there remain rejected.
 For a development-controller assignment, use `recover-review-storage` from
 `skills/autonomous-development/CONTRACT.md` instead: its storage pin must also
 be updated before the copied evidence can be accepted.
-
-Older `.review-loop/<run-id>/` directories are read-only to current mutation
-commands. Before removing their worktree, stop the native workers and migrate:
-
-```sh
-python3 "/installed plugin/scripts/review_ledger.py" migrate \
-  ".review-loop/<run-id>/REVIEW_LEDGER.json" \
-  --shutdown-evidence "Actual evidence that the old workers and processes exited"
-```
-
-Migration locks both stores, copies and verifies every file into external
-storage, publishes it before removing the source, and returns the new path.
-It preserves schema-1 bytes, IDs, snapshots, events, objects, closure records
-and consumed allowances. Corrupt evidence remains corrupt and unavailable.
-Stop using older helper versions for that run. Worktree cleanup is safe only
-after successful migration; already deleted history cannot be reconstructed.
-
-Retrying an interrupted migration never overwrites the destination. An unchanged
-copy or a verified continuation of its original history permits source cleanup;
-conflicting destination evidence is preserved and reported. Empty legacy storage
-is removed after the move. Old references resolve to the default external
-destination after migration; use the returned absolute path in new reports.
-Without the checkout, supply the absolute legacy path to `inspect` or `diff`.
-Keep the same external state location when resolving old references.
-Ledger migration does not rewrite original development reports or their approval.
-Before source deletion, a private cleanup checkpoint pins the verified copy's
-file inventory and original ledger bytes outside the run directory. An interrupted
-deletion can resume after checking that checkpoint, the destination and remaining
-source files, even when the source no longer replays. Changed evidence is retained,
-not overwritten. Successful cleanup removes the checkpoint without changing the
-ledger or its objects.
 
 Initialization publishes the run directory only after its baseline is complete.
 An interruption before publication may leave `.initializing-*` directories in

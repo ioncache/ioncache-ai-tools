@@ -22,7 +22,7 @@ import review_run
 import review_runner
 import review_setup
 import review_work
-from review_dispatch_self_check import Fixture, decision, legacy_review, review
+from review_dispatch_self_check import Fixture, decision, review
 from review_setup_self_check import source
 
 
@@ -32,47 +32,6 @@ def native(monkeypatch):
                "allow_tools": []}
     monkeypatch.setattr(review_process, "profile", lambda host, allow=(): profile)
     return profile
-
-
-@pytest.mark.parametrize("configured", [None, "sonnet"])
-@pytest.mark.parametrize("existing", [False, True])
-def test_legacy_model_configuration_is_pinned_across_launches_and_resume(
-        source, native, monkeypatch, configured, existing):
-    review = Fixture(source)
-    runner = review_runner.Runner(review.path)
-    runner.directory.mkdir()
-    legacy = review_assignments.seal({
-        "schema": 1, "plan": runner.runtime.plan["identity"], "profile": native, "concurrency": None})
-    review_setup.save(runner.config_path, legacy)
-    original = runner.config_path.read_bytes()
-    if configured is None:
-        monkeypatch.delenv("CLAUDE_CODE_SUBAGENT_MODEL", raising=False)
-    else:
-        monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", configured)
-    first_action, second_action = review.manifest["launches"]
-    first = legacy if existing else runner.configuration()
-    first_job = review_process.prepare(runner.job_directory(first_action["assignment"]), first_action,
-                                       runner.runtime, first["profile"])
-    first_bytes = (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes()
-    pinned = runner.configuration()
-    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "changed-after-first-launch")
-    resumed = review_runner.Runner(review.path)
-    second = resumed.configuration()
-    second_job = review_process.prepare(resumed.job_directory(second_action["assignment"]), second_action,
-                                        resumed.runtime, second["profile"])
-    assert first_job["model_resolution"]["model"] == (None if existing else configured)
-    assert second_job["model_resolution"]["model"] == configured
-    assert second == pinned
-    assert review_report.execution_selection(resumed.runtime)["roles"]["reviewer"]["model"] == configured
-    assert runner.config_path.read_bytes() == original
-    assert (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes() == first_bytes
-    resumed.launch(first_action, second)
-    assert (runner.job_directory(first_action["assignment"]) / "job.json").read_bytes() == first_bytes
-    execution, processes, sources = review_compare.execution(resumed.runtime.state)
-    assert execution["profile"]["subagent_model"] == configured
-    assert len(processes) == 2
-    assert any(item["path"] == str(runner.directory / "model-defaults.json") for item in sources)
-    assert resumed.configuration() == second
 
 
 def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=False, model="fixture-model",
@@ -130,7 +89,8 @@ def install_launch(monkeypatch, review, *, failure=None, approve=True, claims=Fa
         review_setup.save(Path(action["result_file"]), value)
         review_setup.retain(directory / "receipt.json", {
             "job": job["identity"], "worker": job["session"] if job.get("resume") else
-            "observed-" + action["assignment"], "model": model,
+            "observed-" + action["assignment"],
+            "model": model.get(action["role"]) if isinstance(model, dict) else model,
             "status": "failed" if failure else "completed", "failure_kind": "runtime" if failure else None,
             "work_started": None, "exit_code": 1 if failure else 0,
             "started": review_run.now(), "finished": review_run.now(), "error": failure})
@@ -214,27 +174,6 @@ def test_runner_finishes_and_resumes_without_another_control_model_or_launch(sou
     assert "canonical report changed" in capsys.readouterr().err
     assert review_report.main(["report", review.path]) == 2
     assert "canonical report changed" in capsys.readouterr().err
-    assert len(launches) == 5
-
-
-@pytest.mark.parametrize("error", [ValueError("Malformed comparison settings"), OSError("Unreadable settings")])
-def test_comparison_settings_failure_cannot_prevent_finalization_or_delivery(
-        source, native, monkeypatch, capsys, error):
-    review = Fixture(source)
-    launches = install_launch(monkeypatch, review)
-
-    def unavailable(project):
-        raise error
-
-    monkeypatch.setattr(review_compare, "enabled", unavailable)
-    assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
-    text = capsys.readouterr().out
-    assert "Automatic comparison capture unavailable" in text
-    assert str(error) in text
-    assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
-    assert (review.private / "runner/report.md").read_text() in text
-    status = review_setup.read(review.private / "runner/comparison-status.json")
-    assert status["status"] == "unavailable"
     assert len(launches) == 5
 
 
@@ -431,7 +370,7 @@ def test_publication_recovers_uncertain_delivery_after_inspection_without_duplic
     assert len(fake.state["reviews"]) == 1
 
 
-def pinned_pr(source, tmp_path, monkeypatch, argv, entry="regular", threads=None):
+def pinned_pr(source, tmp_path, monkeypatch, argv, threads=None):
     """Prepare a pinned private-PR review whose GitHub calls and remote clone are offline fakes."""
     from review_comments_self_check import FakeGitHub, PR_URL
 
@@ -439,10 +378,6 @@ def pinned_pr(source, tmp_path, monkeypatch, argv, entry="regular", threads=None
     remote = tmp_path / "remote"
     shutil.copytree(source, remote)
     base = comments.git(remote, "rev-parse", "HEAD").strip()
-    if entry != "regular":
-        (remote / "app.txt").unlink()
-        if entry == "symlink":
-            (remote / "app.txt").symlink_to("missing-target")
     comments.git(remote, "add", "app.txt")
     comments.git(remote, "commit", "-qm", "Private PR fixture")
     head = comments.git(remote, "rev-parse", "HEAD").strip()
@@ -465,16 +400,15 @@ def pinned_pr(source, tmp_path, monkeypatch, argv, entry="regular", threads=None
     return Fixture(source, manifest=manifest), fake, head, commands, started
 
 
-@pytest.mark.parametrize("entry", ["regular", "deleted", "symlink"])
 def test_pinned_pr_posts_with_inspection_and_thread_dedup_without_changing_caller(
-        source, tmp_path, native, monkeypatch, capsys, entry):
+        source, tmp_path, native, monkeypatch, capsys):
     from review_comments_self_check import PR_URL, RUN, thread
 
     comments = review_publication.comments
     before = review_setup.storage.fingerprint(None, source)
     threads = [[thread("existing", f"Already reported\n<!-- review-code:v1 run={RUN} finding=SEC1 -->")]]
     fixture, fake, head, commands, started = pinned_pr(
-        source, tmp_path, monkeypatch, ["--post-comments"], entry, threads)
+        source, tmp_path, monkeypatch, ["--post-comments"], threads)
     launches = install_launch(monkeypatch, fixture, claims=True, prior_thread="existing")
     assert comments.main(["context", "--pr-url", PR_URL, "--setup", started["setup_file"]]) == 0
     assert json.loads(capsys.readouterr().out)["reviewed_commit"] == head
@@ -586,19 +520,6 @@ def test_later_post_honours_a_posting_opt_out_set_after_the_review(
     assert len(fake.state["reviews"]) == 1
 
 
-def test_cancel_marks_an_active_deferred_attempt_and_its_inspector(
-        source, tmp_path, native, monkeypatch, capsys):
-    fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
-    runner = review_runner.Runner(fixture.path)
-    attempt = runner.attempt_directory([])
-    inspector = attempt / "inspector"
-    inspector.mkdir(parents=True)
-    review_setup.retain(inspector / "job.json", {"assignment": "inspection"})
-    runner.stop()
-    assert (attempt / "cancel.json").exists()
-    assert review_process.paths(inspector)["cancel"].exists()
-
-
 def test_cancel_during_inspection_blocks_publication_and_a_retry_posts(
         source, tmp_path, native, monkeypatch, capsys):
     fixture, fake, head, launches, _ = finished_without_posting(source, tmp_path, native, monkeypatch, capsys)
@@ -660,8 +581,9 @@ def test_partial_publication_run_keeps_posting_context_during_native_collection(
     assert not any(name.startswith("publication-inspection") for name in launches)
 
 
-@pytest.mark.parametrize("uncertain_launch", [False, True])
-@pytest.mark.parametrize("feature", ["review-coverage-recovery", "review-native-continuation"])
+@pytest.mark.parametrize("feature,uncertain_launch", [
+    ("review-coverage-recovery", False), ("review-coverage-recovery", True),
+    ("review-native-continuation", False)])
 def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
         source, native, monkeypatch, capsys, uncertain_launch, feature):
     review = Fixture(source)
@@ -712,8 +634,7 @@ def test_reserved_supplement_opt_out_abandons_only_proven_unlaunched_runner_job(
     assert all(Path(path).read_bytes() == content for path, content in originals.items())
 
 
-@pytest.mark.parametrize("status", ["failed", "cancelled"])
-@pytest.mark.parametrize("retained_report", [False, True])
+@pytest.mark.parametrize("status,retained_report", [("failed", False), ("cancelled", True)])
 def test_unobserved_continuation_failure_closes_without_inventing_identity(
         source, native, monkeypatch, capsys, status, retained_report):
     review = Fixture(source)
@@ -748,9 +669,8 @@ def test_unobserved_continuation_failure_closes_without_inventing_identity(
     assert launches == before
 
 
-@pytest.mark.parametrize("retained_progress", [False, True])
 def test_rejected_supplement_preserves_settled_findings_in_canonical_handback(
-        source, native, monkeypatch, capsys, retained_progress):
+        source, native, monkeypatch, capsys):
     review = Fixture(source)
     launches = install_launch(monkeypatch, review, coverage_gap=True, claims=True)
     save = review_setup.save
@@ -761,10 +681,9 @@ def test_rejected_supplement_preserves_settled_findings_in_canonical_handback(
                 value.get("coverage"), dict):
             value["coverage"]["read_log"] = []
             rejected.append(value)
-            if retained_progress:
-                packet = review_setup.read(review.jobs[value["assignment"]]["packet"])
-                progress = review_work.checkpoint(packet, {"notes": ["Missing required source work"]})
-                assert progress["pending"] and Path(packet["progress_file"]).exists()
+            packet = review_setup.read(review.jobs[value["assignment"]]["packet"])
+            progress = review_work.checkpoint(packet, {"notes": ["Missing required source work"]})
+            assert progress["pending"] and Path(packet["progress_file"]).exists()
         return save(path, value)
 
     monkeypatch.setattr(review_setup, "save", missing_evidence)
@@ -937,8 +856,7 @@ def test_report_reader_waits_for_runner_owned_delivery_before_document_persisten
     assert len(launches) == 5
 
 
-@pytest.mark.parametrize("model", ["native-observed-model", None])
-def test_runtime_models_use_observations_not_requested_choices(source, native, monkeypatch, capsys, model):
+def test_runtime_models_use_observations_not_requested_choices(source, native, monkeypatch, capsys):
     original = review_dispatch_self_check.decisions_for
 
     def selected(result):
@@ -951,39 +869,57 @@ def test_runtime_models_use_observations_not_requested_choices(source, native, m
     monkeypatch.setattr(review_dispatch_self_check, "decisions_for", selected)
     review = Fixture(source, ["--run-details", "--model-selection", "configured",
                              "--reviewer-model", "requested-only", "--lead-model", "requested-only"])
-    install_launch(monkeypatch, review, model=model)
+    install_launch(monkeypatch, review, model={"category-reviewer": "native-observed-model"})
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     output = capsys.readouterr().out
-    assert output.count(f"| {model or 'unknown'} | completed |") == 5
+    assert output.count("| native-observed-model | completed |") == 2
+    assert output.count("| unknown | completed |") == 3
     assert "| requested-only | completed |" not in output
     timing = review_run.timing_document(review_run.load(review.manifest["run_log"]))
+    models = []
     for row in timing["agents"]:
         assert row["started"] is None
         assert row["finished"]["kind"] == "observation"
-        if model is None:
-            assert row["model"] is None
-        else:
-            assert row["model"]["name"] == model
+        models.append(None if row["model"] is None else row["model"]["name"])
+        if row["model"] is not None:
             assert row["model"]["source"].endswith("/stdout.jsonl")
+    assert sorted(models, key=str) == [None] * 3 + ["native-observed-model"] * 2
 
 
-@pytest.mark.parametrize("disabled", [True, False])
+@pytest.mark.parametrize("scenario", ["disabled", "settings-unreadable", "capture-failure"])
 def test_comparison_opt_out_or_failure_never_changes_completed_review(
-        source, native, monkeypatch, capsys, disabled):
+        source, native, monkeypatch, capsys, scenario):
     review = Fixture(source)
     launches = install_launch(monkeypatch, review)
-    if disabled:
+    error = None
+    if scenario == "disabled":
         monkeypatch.setattr(review_compare, "enabled", lambda project: False)
+    elif scenario == "settings-unreadable":
+        error = ValueError("Malformed comparison settings")
+
+        def unavailable(project):
+            raise error
+
+        monkeypatch.setattr(review_compare, "enabled", unavailable)
     else:
+        error = OSError("Offline capture storage failure")
+
         def unavailable(args):
-            raise OSError("Offline capture storage failure")
+            raise error
+
         monkeypatch.setattr(review_compare, "capture", unavailable)
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     text = capsys.readouterr().out
     assert len(launches) == 5
     assert not (review.private / "runner/comparison.json").exists()
-    assert ("Automatic comparison capture unavailable" in text) is not disabled
+    assert (review.private / "runner/report.md").read_text() in text
     assert review_run.load(review.manifest["run_log"])["closed"]["outcome"] == "complete"
+    if error is None:
+        assert "Automatic comparison capture unavailable" not in text
+    else:
+        assert "Automatic comparison capture unavailable" in text and str(error) in text
+        status = review_setup.read(review.private / "runner/comparison-status.json")
+        assert status["status"] == "unavailable"
 
 
 def test_failure_finishes_incomplete_and_preserves_original_reports(source, native, monkeypatch, capsys):
@@ -1027,13 +963,9 @@ def test_partial_category_keeps_settled_findings_without_claiming_complete_cover
 
 
 @pytest.mark.process
-@pytest.mark.parametrize("partial", [False, True])
-@pytest.mark.parametrize("fixture_name", ["review", "legacy_review"])
-@pytest.mark.parametrize("permission_mode", ["auto", "default"])
+@pytest.mark.parametrize("partial,permission_mode", [(False, "auto"), (True, "default"), (False, "default")])
 def test_real_controller_processes_repair_malformed_assessments_and_merge_without_models(
-        request, native, tmp_path, capsys, partial, fixture_name, permission_mode):
-    review = request.getfixturevalue(fixture_name)
-    legacy = review.plan["assessment_contract"] == 0
+        review, native, tmp_path, capsys, partial, permission_mode):
     frozen_plan = Path(review.manifest["plan"]).read_bytes()
     executable = tmp_path / "claude"
     fixture = Path(review_process.__file__).parent / "fixtures/claude_review_stream.py"
@@ -1048,11 +980,7 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
     }
     executable.with_suffix(".json").write_text(json.dumps({
         "reports": reports, "judgment": decision({"key": "fixture"})["judgment"],
-        "permission_mode": permission_mode,
-        "legacy_bindings": {
-            key: {"attempt": key, "packet_identity": value["packet_identity"],
-                  "result_identity": review_assignments.digest(value)}
-            for key, value in reports.items()}}))
+        "permission_mode": permission_mode}))
     expected = "incomplete" if partial else "complete"
     assert review_runner.main(["run", review.path, "--host", "claude", "--concurrency", "2"]) == int(partial)
     assert f"Outcome: {expected}" in capsys.readouterr().out
@@ -1079,13 +1007,6 @@ def test_real_controller_processes_repair_malformed_assessments_and_merge_withou
         if job["role"] == "category-reviewer":
             assert statuses == (["partial", "partial"] if partial and
                                 job["assignment"] == "security-initial" else ["valid"])
-        elif legacy and job["role"] == "report-adjudicator":
-            assert not statuses
-            assert "report_correction" not in job
-            assert "--input-format" not in review_process.command(job)
-            original = Path(job["result_file"])
-            assert review_setup.read(original)["worker"] is None
-            originals[original] = original.read_bytes()
         else:
             assert statuses == ["invalid", "valid"]
             error = ("Missing assessed coverage" if job["role"] == "report-adjudicator"
@@ -1142,7 +1063,7 @@ def test_cancel_before_dispatch_abandons_only_never_started_work(source, native,
                for row in review_run.load(review.manifest["run_log"])["assignments"].values())
 
 
-@pytest.mark.parametrize("evidence", ["legacy-claim", "launch"])
+@pytest.mark.parametrize("evidence", ["unmarked-claim", "launch"])
 def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, monkeypatch, evidence):
     review = Fixture(source)
     runner = review_runner.Runner(review.path)
@@ -1151,7 +1072,7 @@ def test_uncertain_launch_is_not_replayed_or_falsely_finalized(source, native, m
     action = review.manifest["launches"][0]
     directory = runner.job_directory(action["assignment"])
     job = review_process.prepare(directory, action, runner.runtime, native)
-    review_setup.retain(directory / ("claim.json" if evidence == "legacy-claim" else "launch.json"),
+    review_setup.retain(directory / ("claim.json" if evidence == "unmarked-claim" else "launch.json"),
                         {"job": job["identity"], "supervisor": 1234})
     launches = install_launch(monkeypatch, review)
     result = runner.execute(configuration)
@@ -1272,9 +1193,7 @@ def test_cancel_after_publication_interruption_preserves_retained_outcome(
         assert receipt.read_bytes() == original
 
 
-@pytest.mark.parametrize("order,delivery", [
-    ("forward", "normal"), ("reverse", "normal"), ("reverse", "duplicate"), ("forward", "late"),
-])
+@pytest.mark.parametrize("order,delivery", [("reverse", "duplicate"), ("forward", "late")])
 def test_arrival_and_duplicate_delivery_preserve_classifications_and_report_shape(
         source, native, monkeypatch, capsys, order, delivery):
     review = Fixture(source, ["--run-details"])

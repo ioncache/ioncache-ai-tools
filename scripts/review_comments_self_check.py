@@ -530,10 +530,11 @@ class ContextTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "unusual names")
         self.head = self.git("rev-parse", "HEAD").strip()
-        diff = self.git("diff", "--no-color", "--no-ext-diff", "-M", self.base, self.head)
-        self.assertIn('"b/caf\\303\\251.py"', diff)
-        self.assertIn('"b/say \\"hi\\".py"', diff)
-        self.assertEqual(set(rc.parse_diff(diff)), {"app.py", *names})
+        diff = "".join(
+            f'diff --git "a/{quoted}" "b/{quoted}"\nnew file mode 100644\n--- /dev/null\n+++ "b/{quoted}"\n'
+            "@@ -0,0 +1 @@\n+one\n"
+            for quoted in ("caf\\303\\251.py", 'say \\"hi\\".py'))
+        self.assertEqual(set(rc.parse_diff(diff)), set(names))
         self.assertEqual(rc.unquote_path("plain name.py"), "plain name.py")
         self.assertEqual(rc.unquote_path('"tab\\there"'), "tab\there")
         with self.assertRaisesRegex(ValueError, "Unreadable quoted diff path"):

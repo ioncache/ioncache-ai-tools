@@ -234,9 +234,9 @@ launching session's planning model and human approval only from evidence. The
 `prepare` worker is worktree/branch setup, never planning or design.
 Missing model records remain unknown. Review, implementation and delivery
 models are grouped by stage without inferring observed identities from requests.
-Legacy narratives with a verification string and summary/rationale-only findings
-remain readable, with explicit missing-runner and missing-detail notices. They
-never acquire private locations or decision prose automatically.
+Findings must carry structured public details (`key`, `locations`, `decisions`, `tracking_issues`); a
+summary and rationale alone are rejected. A free-text verification string stays readable with an explicit
+missing-runner notice and never acquires private locations or decision prose automatically.
 
 Describe effective review coverage, checks and selection choices from
 actual records; do not infer success or observable model identity from defaults.

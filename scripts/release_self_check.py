@@ -84,7 +84,7 @@ class ReleaseTests(unittest.TestCase):
         path.write_text(json.dumps(manifest))
         metadata = self.commit('docs: clarify plugin description')
         fix = self.change('fix(parser): handle empty input')
-        legacy = self.change('Improve legacy documentation')
+        unconventional = self.change('Improve documentation wording')
         head = self.git('rev-parse', 'HEAD')
 
         result = self.cli('1.1.0')
@@ -96,7 +96,7 @@ class ReleaseTests(unittest.TestCase):
         fixed = current.split('### Fixed\n')[1]
         self.assertIn(f'**cli:** add command ([{feature[:7]}]', new)
         self.assertIn(f'clarify plugin description ([{metadata[:7]}]', updated)
-        self.assertIn(f'Improve legacy documentation ([{legacy[:7]}]', updated)
+        self.assertIn(f'Improve documentation wording ([{unconventional[:7]}]', updated)
         self.assertIn(f'**parser:** handle empty input ([{fix[:7]}]', fixed)
         self.assertIn('### BREAKING CHANGES\n', current)
         self.assertIn(f'https://github.com/ioncache/ioncache-ai-tools/commit/{feature}', new)

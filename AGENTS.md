@@ -38,9 +38,6 @@ worker's own recorded launch, never the parent's current question state.
 - Distinguish policy violations from checker failures. A failed guidance check
   reports its unavailability without inventing a policy verdict or granting
   native host permissions. Recovery must not depend on the failed checker.
-- Reevaluate changed requests, candidates, and evidence instead of preserving
-  stale denials. Retain enough proposal, approval, and denial context for
-  recovery, without treating missing or truncated context as consent.
 - Bound automated retries and correction loops. Use an allowed alternative or
   continue other authorized work, not endless identical rejections.
   Never grant permission, weaken a restriction, or mark a failed check as
@@ -58,9 +55,8 @@ succeeds without human intervention, and authorized work can resume. Verify that
 which still violate the policy remain blocked.
 
 Cover relevant failure and lifecycle cases, such as checker unavailability,
-cached denials, approval or evidence eviction, compaction, resume, and subagent
-handoffs. Exercise interactions through affected host adapters, not just isolated
-denial functions. Follow the existing isolated-reviewer test conventions.
+compaction, resume, and subagent handoffs. Exercise interactions through
+affected host adapters, not just isolated denial functions.
 
 Use pytest with process-level parallelism. Build ordinary scenarios with shared
 immutable fixtures and in-process entry points, not repeated interpreter launches.

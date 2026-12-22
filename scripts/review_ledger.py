@@ -133,16 +133,6 @@ def external_run_directory(path, run_id, root):
         return external_directory(state_directory() / "development-recovery" / run_id, root)
 
 
-def review_paths(root, folders=()):
-    paths = {}
-    for base in dict.fromkeys((safe_path(root, ".review-loop"), *folders)):
-        if base.exists():
-            for entry in base.iterdir():
-                if re.fullmatch(r"[a-f0-9]{32}", entry.name):
-                    paths[entry.name] = entry / "REVIEW_LEDGER.json"
-    return sorted(paths.values())
-
-
 def safe_path(root, relative):
     """Reject absolute paths, parent traversal, Git metadata, and symlink components.
 
@@ -500,8 +490,6 @@ def init(args, root):
     """Create an isolated run; never reuse a session-wide or repository-wide ledger."""
     base = external_directory(Path(args.storage), root) if getattr(args, "storage", None) else storage(root)
     require(base.name == root_key(root), "Storage directory must retain the worktree identity")
-    legacy = [path for path in review_paths(root) if path.parent.parent == root / ".review-loop"]
-    require(not legacy, "Legacy review records remain; run migrate on each ledger before starting a new run")
     assert_available(base)
     require(args.max_loops > 0 and args.max_fix_cycles > 0, "Limits must be positive")
     for value in (args.objective, args.scope):
@@ -555,7 +543,7 @@ def stored_files(folder):
         elif path.is_file():
             entry = ("file", digest(path.read_bytes()), mode)
         else:
-            require(path.is_dir(), "Unsupported file in legacy review storage")
+            require(path.is_dir(), "Unsupported file in review storage")
             entry = ("directory", None, mode)
         entries[str(path.relative_to(folder))] = list(entry)
     return entries
@@ -566,7 +554,7 @@ def migration_snapshot(source):
     entry = files.get("REVIEW_LEDGER.json")
     content = (source / "REVIEW_LEDGER.json").read_bytes() if entry and entry[0] == "file" else None
     require(content is None or digest(content) == entry[1],
-            "Legacy history changed during capture; stop its writers and retry migration")
+            "Review history changed during capture; stop its writers and retry")
     return {"files": files, "ledger": content.hex() if content is not None else None}
 
 
@@ -590,14 +578,6 @@ def migration_preserved(baseline, target):
             "Migration destination has conflicting history; preserve both records, never overwrite it")
 
 
-def migration_checkpoint(path, source, target):
-    record = json.loads(path.read_bytes())
-    fields(record, "schema source target files ledger")
-    require(record["schema"] == 1 and record["source"] == str(source) and record["target"] == str(target) and
-            isinstance(record["files"], dict), "Migration cleanup checkpoint belongs to a different transfer")
-    return {"files": record["files"], "ledger": record["ledger"]}
-
-
 def copy_run_evidence(source, target, baseline):
     temporary = target.parent / f".initializing-{uuid4().hex}"
     try:
@@ -616,44 +596,6 @@ def copy_run_evidence(source, target, baseline):
     finally:
         if temporary.exists():
             shutil.rmtree(temporary)
-
-
-def migrate(args, root):
-    """Move complete legacy evidence, preserving newer destination history on retry."""
-    from review_history import remember_location
-
-    text(args.shutdown_evidence)
-    candidate = Path(os.path.abspath(root / args.ledger))
-    require(candidate.name == "REVIEW_LEDGER.json" and
-            candidate.parent.parent == root / ".review-loop" and
-            re.fullmatch(r"[a-f0-9]{32}", candidate.parent.name), "Migration requires a legacy run path")
-    source = safe_path(root, str(candidate.parent.relative_to(root)))
-    target = safe_path(storage(root), source.name)
-    checkpoint = safe_path(target.parent, f".migration-{source.name}.json")
-    migrated = source.exists()
-    if not source.exists():
-        require(target.is_dir(), "Legacy source and external destination are both missing")
-        if not checkpoint.exists():
-            return {"ledger": str(target / candidate.name), "migrated": False}
-    baseline = (migration_checkpoint(checkpoint, source, target) if checkpoint.exists()
-                else migration_snapshot(source))
-    if checkpoint.exists():
-        require(target.is_dir(), "Verified migration destination is missing; restore it before retrying cleanup")
-    remember_location(target / candidate.name, root)
-    if not target.exists():
-        copy_run_evidence(source, target, baseline)
-    migration_preserved(baseline, target)
-    require(all(baseline["files"].get(name) == entry for name, entry in stored_files(source).items()),
-            "Legacy source changed after verification; preserve the new evidence before retrying cleanup")
-    if not checkpoint.exists():
-        atomic_write(checkpoint, encode({"schema": 1, "source": str(source), "target": str(target), **baseline}))
-    if source.exists():
-        shutil.rmtree(source)
-        sync_directory(source.parent)
-    checkpoint.unlink()
-    sync_directory(checkpoint.parent)
-    return {"ledger": str(target / candidate.name), "migrated": migrated,
-            "shutdown_evidence": args.shutdown_evidence}
 
 
 def check_snapshot_transition(ledger, state, event):
@@ -800,7 +742,7 @@ def parser():
     release = commands.add_parser("release-ownership", help="Release an absent store after native worker shutdown")
     for flag in ("storage", "replacement-storage", "reason", "shutdown-evidence"):
         release.add_argument("--" + flag, required=True)
-    for name in ("apply", "status", "inspect", "diff", "abandon", "recover-closure", "recover-ownership", "migrate"):
+    for name in ("apply", "status", "inspect", "diff", "abandon", "recover-closure", "recover-ownership"):
         command = commands.add_parser(name)
         command.add_argument("ledger", help="Absolute path or path relative to the worktree root")
         if name == "apply":
@@ -814,8 +756,6 @@ def parser():
         if name == "recover-ownership":
             for flag in ("reason", "shutdown-evidence"):
                 command.add_argument("--" + flag, required=True)
-        if name == "migrate":
-            command.add_argument("--shutdown-evidence", required=True)
     return cli
 
 
@@ -833,30 +773,22 @@ def main():
                 relative_root = Path.cwd()
             args.ledger = str(relative_root / args.ledger)
         handlers = {"init": init, "apply": append, "status": status, "diff": diff,
-                    "inspect": status, "migrate": migrate, "fingerprint": fingerprint,
+                    "inspect": status, "fingerprint": fingerprint,
                     "abandon": abandon, "recover-closure": recover_closure, "recover-ownership": status}
         if args.command == "release-ownership":
             from review_ownership import release
 
             result = release(args, root)
-        elif args.command in ("init", "apply", "abandon", "recover-closure", "recover-ownership", "migrate"):
+        elif args.command in ("init", "apply", "abandon", "recover-closure", "recover-ownership"):
             from review_ownership import guard
 
             base = (external_directory(Path(args.storage), root) if args.command == "init" and args.storage else
-                    storage(root) if args.command in ("init", "migrate") else
+                    storage(root) if args.command == "init" else
                     ledger_path(root, args.ledger, allow_unavailable=True).parent.parent)
-            require(base != root / ".review-loop",
-                    "Legacy storage is read-only; run migrate with --shutdown-evidence, then retry")
             require(base.name == root_key(root), "Storage directory must retain the worktree identity")
-            bases = [safe_path(root, ".review-loop"), base] if args.command == "migrate" else [base]
-            with guard(root, bases, args) as validated:
+            with guard(root, [base], args) as validated:
                 result = (append(args, root, validated=validated) if args.command == "apply"
                           else handlers[args.command](args, root))
-                if (args.command == "migrate" and bases[0].exists() and
-                        set(bases[0].iterdir()) == {bases[0] / ".lock"}):
-                    (bases[0] / ".lock").unlink()
-                    bases[0].rmdir()
-                    sync_directory(root)
         else:
             result = handlers[args.command](args, root)
         print(json.dumps(result, indent=2, ensure_ascii=True))

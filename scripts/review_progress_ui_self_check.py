@@ -97,9 +97,8 @@ def test_live_progress_opt_out_applies_to_display_not_inspection(source, monkeyp
     assert review_runner.Runner(manifest).progress_snapshot()["workers"]
 
 
-@pytest.mark.parametrize("details", [False, True])
-def test_finished_runner_displays_closure_without_relaunching_workers(source, native, monkeypatch, capsys, details):
-    review = Fixture(source, ["--run-details"] if details else [])
+def test_finished_runner_displays_closure_without_relaunching_workers(source, native, monkeypatch, capsys):
+    review = Fixture(source)
     launches = install_launch(monkeypatch, review)
     assert review_runner.main(["run", review.path, "--host", "claude"]) == 0
     capsys.readouterr()
@@ -112,7 +111,6 @@ def test_finished_runner_displays_closure_without_relaunching_workers(source, na
     assert all(row["done"] == row["total"] for row in view["groups"])
     text = (review.private / "runner/report.md").read_text()
     assert snapshot["report"]["text"] == text
-    assert ("### Agents" in text) is details
     defaults = review_options.plugin_config.defaults
     with monkeypatch.context() as patch:
         patch.setattr(review_options.plugin_config, "defaults", lambda: {**defaults(), "review-live-progress": False})

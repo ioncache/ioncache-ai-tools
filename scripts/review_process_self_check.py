@@ -134,9 +134,12 @@ def test_cancellation_during_followup_prevents_the_next_native_launch(source, tm
     assert review_setup.read(directory / "receipt.json")["status"] == "cancelled"
 
 @pytest.mark.process
-@pytest.mark.parametrize("host", ["claude", "copilot", "codex"])
-@pytest.mark.parametrize("interrupted", [False, True])
-@pytest.mark.parametrize("disabled", [None, "review-native-continuation", "review-native-report-correction"])
+@pytest.mark.parametrize("host, interrupted, disabled", [
+    *((host, interrupted, None) for host in ("claude", "copilot", "codex") for interrupted in (False, True)),
+    ("claude", False, "review-native-continuation"),
+    ("claude", True, "review-native-continuation"),
+    ("claude", False, "review-native-report-correction"),
+])
 def test_partial_or_interrupted_review_continues_the_original_native_session(
         source, tmp_path, monkeypatch, host, interrupted, disabled):
     defaults = review_options.plugin_config.defaults

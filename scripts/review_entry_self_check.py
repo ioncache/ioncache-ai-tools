@@ -387,7 +387,6 @@ def test_native_readiness_rejects_mentions_and_flags_declared_for_another_comman
     monkeypatch.setattr(entry.subprocess, "run", help_result)
     with pytest.raises(ValueError, match="lacks required flags: --json"):
         entry.native_profile("codex")
-        assert all(row["worker"] is None for row in review_run.load(manifest["run_log"])["assignments"].values())
 
 
 @pytest.fixture

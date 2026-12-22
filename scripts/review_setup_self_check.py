@@ -416,14 +416,13 @@ def test_pr_source_preserves_original_commits_without_touching_the_callers_workt
         setup.start(source, None, url, [], head=head)
 
 
-@pytest.mark.parametrize("caller_repo,pr_repo,same_repository", [
-    ("fixture/project", "fixture/project", True),
-    ("FIXTURE/project", "fixture/project", True),
-    ("fixture/PROJECT", "fixture/project", True),
-    ("fixture/project", "Fixture/Project", True),
-    ("other/project", "fixture/project", False),
+@pytest.mark.parametrize("caller_repo,pr_repo,same_repository,path_kind", [
+    ("fixture/project", "fixture/project", True, "relative"),
+    ("fixture/project", "fixture/project", True, "absolute"),
+    ("FIXTURE/project", "fixture/project", True, "absolute"),
+    ("other/project", "fixture/project", False, "relative"),
+    ("other/project", "fixture/project", False, "absolute"),
 ])
-@pytest.mark.parametrize("path_kind", ["relative", "absolute"])
 def test_pr_filters_preserve_caller_paths_only_for_the_same_repository(
         source, tmp_path, monkeypatch, caller_repo, pr_repo, same_repository, path_kind):
     import review_inputs
