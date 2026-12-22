@@ -121,8 +121,10 @@ All hosts use
 defaulting to `~/.local/state/ioncache-ai-tools/reviews/records/`.
 Repository keys group common HTTP(S)/SSH/Git origin spellings by host and
 repository path, omitting credentials and applying Git's `insteadOf` rewrites.
-`list` also checks the configured-origin key, so a later `insteadOf` rule does
-not hide earlier runs.
+`list` also checks the configured-origin key, so runs saved before any
+`insteadOf` rewrite stay listed, marked `configured_origin_match: true` because
+the rewrite may point to a different repository. Runs saved under a rewrite that
+was later replaced are not listed; keep their run directory.
 Run `list` from the reviewed project, or pass its path with `--root`.
 Repositories without such an origin use
 their shared Git directory; non-Git scopes use their resolved root.

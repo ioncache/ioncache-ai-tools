@@ -390,8 +390,8 @@ frontmatter.
   project values, then the project file. Resolve project paths and embedded keys
   consistently; conflicting aliases retain opt-outs within the embedded layer.
   Union disables across hosts.
-  Only the `features` mapping is read; older rule lists and Codex TOML are not
-  converted. Never rewrite host TOML.
+  Feature settings are read only from `features`; older rule lists and Codex
+  TOML are not converted. Never rewrite host TOML.
   Read unchanged settings without a writer lock; re-read under the lock before
   atomic replacement, preserving symlinks. Runtime persistence failures warn
   but retain valid effective settings; explicit synchronization fails nonzero.

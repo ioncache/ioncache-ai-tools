@@ -76,9 +76,8 @@ later execution; restoring the original target recovers without changing approva
 Legacy manifests with otherwise valid option-like/control-character spellings
 still validate with warnings and unchanged identities, but cannot initialize
 execution. Artifact paths retain their contained relative-path rules.
-Already initialized runs without destination pins retain their original
-contained relative-path validation, including those legacy spellings, through
-reservation and reconciliation. Their approved manifests are not rewritten.
+Runs initialized without destination pins are not supported: preserve their
+store and worktrees and report the work as incomplete.
 The controller checks the prepared worktree's root, Git common directory and
 owned branch. It uses new branches and worktrees, never implicit adoption.
 `base` is a full commit ID. `target` is the intended PR base branch.
@@ -481,7 +480,7 @@ New review assignments pin `review_storage` under
 `<private-run-store>/reviews/<worktree-identity>/`. Pass it as `init --storage`.
 The ledger and all snapshot objects live there, so keeping the private store
 preserves the full review after worktree cleanup. Never place them inside a
-repository. Legacy migration and offline inspection are defined in
+repository. Offline inspection is defined in
 `skills/review-validate-fix-loop/LEDGER.md`.
 
 If an existing run's private store is not a valid external location,
@@ -745,9 +744,8 @@ for a counted review with the current contract; retain prior evidence, original
 bases and spent allowances.
 
 A cached review must also retain its absolute external ledger location. Legacy
-`.review-loop` references cannot identify the migrated store reliably after an
-`XDG_STATE_HOME` change. Migrate any remaining legacy records, then use `reconcile`
-for a counted review that records the actual storage location. Do not rewrite
+`.review-loop` references are not supported: preserve those records, then use
+`reconcile` for a counted review that records the actual storage location. Do not rewrite
 the cached reference or infer a new location from current environment settings.
 
 A released review store or explicitly failed review cannot authorize downstream

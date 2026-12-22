@@ -201,6 +201,7 @@ def find_runs(root, target):
     root = Path(root).resolve()
     # An insteadOf rule added after a run was saved changes the effective key.
     keys = dict.fromkeys((repository(root)["key"], repository(root, effective=False)["key"]))
+    current = next(iter(keys))
     result = []
     for key in keys:
         parent = storage.external_directory(
@@ -212,6 +213,8 @@ def find_runs(root, target):
             if not re.fullmatch(r"[a-f0-9]{32}", folder.name):
                 continue
             row = {"directory": str(folder), "run_id": folder.name}
+            if key != current:
+                row["configured_origin_match"] = True
             try:
                 _, value = load(folder)
                 row.update({field: value[field] for field in ("created_at", "target", "harness")})
