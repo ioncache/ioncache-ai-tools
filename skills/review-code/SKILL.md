@@ -53,7 +53,8 @@ The remaining sections are for an unassigned invocation.
 Use [SETUP.md](SETUP.md)'s `review_entry.py` for every new standalone Git review.
 Run its returned `next_command_line` character for character: no variables,
 `cd`, chaining or redirects, because the progress display reads the literal
-command text. Do not poll or write your own progress updates, and do not choose
+command text. On Claude Code, do not poll or write your own progress updates;
+other hosts follow [RUNNER.md](RUNNER.md)'s inspection fallback. Do not choose
 between the runner and native task dispatch yourself. Code checks installed CLI capabilities, selects the route,
 reuses the same frozen inputs for matching requests, and owns execution and reporting.
 An unverified prerequisite is not an observed failure. Do not invent a separate

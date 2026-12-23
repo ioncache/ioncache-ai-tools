@@ -115,7 +115,8 @@ def main(argv=None):
             command = sys.stdin.read(131073)
             if len(command) > 131072:
                 raise ValueError("Review command exceeds the display input limit")
-            value = {"manifests": discover(command, args.cwd)}
+            value = ({"reason": rejection(command, args.cwd)} if args.command == "check"
+                     else {"manifests": discover(command, args.cwd)})
         else:
             value = read(args.manifest)
         print(json.dumps(value))

@@ -177,11 +177,12 @@ then invokes [RUNNER.md](RUNNER.md). Code handles scheduling, assessment, collec
 and canonical output. Do not also launch workers, duplicate startup, rewrite the
 report, or treat a long-running shell as a reason to take over dispatch.
 Keep the same command running and display its generated report unchanged when
-it finishes. Waiting is not silent: the user must see progress while it runs.
+it finishes.
 Claude's native progress display supplies updates for the runner, including
-background shell commands. If it is unavailable, or another host hides shell
-output, follow RUNNER.md's read-only inspection fallback and relay updates about
-every 30 seconds. Never launch a replacement controller to obtain progress.
+background shell commands. On Claude Code, do not poll or write your own
+progress updates, even when that display is unavailable. If another host hides
+shell output, follow RUNNER.md's read-only inspection fallback and relay updates
+about every 30 seconds. Never launch a replacement controller to obtain progress.
 Claude Code 2.1.334+ displays the retained final report directly. Do not replace
 the full report or requested run details with a summary and a file pointer;
 use RUNNER.md's complete-text fallback if native delivery is unavailable.

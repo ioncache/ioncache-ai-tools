@@ -54,6 +54,13 @@ def test_rejects_only_review_runs_whose_path_the_shell_would_expand(review, tmp_
     assert display.rejection(command("review_runner.py", literal), tmp_path) is None
 
 
+def test_check_command_reports_the_reason_the_hook_reads(tmp_path, monkeypatch, capsys):
+    altered = 'python3 -B /plugin/scripts/review_entry.py run "$D/setup.json"'
+    monkeypatch.setattr("sys.stdin", io.StringIO(altered))
+    assert display.main(["check", "--cwd", str(tmp_path)]) == 0
+    assert "next_command_line" in json.loads(capsys.readouterr().out)["reason"]
+
+
 def test_preparation_transitions_to_observed_workers_without_writing_records(source):
     started = review_setup.start(source, "HEAD", "fixture", [])
     manifest = Path(started["setup_file"]).parent / "reports" / "launches.json"
