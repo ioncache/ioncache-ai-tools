@@ -30,11 +30,32 @@ def human_question(event, data):
             or event.get('promptId') != data['prompt_id']
             or event.get('turnPromptId', data['prompt_id']) != data['prompt_id']):
         return False
-    text = prompt_text(event['message'])
+    return asks_question(prompt_text(event['message']))
+
+
+def asks_question(text):
     if text is None or COMMAND_FRAMING.match(text):
         return False
     normalized = normalize_prompt({'prompt': text, '_ioncache_prompt_origin': 'user'})
     return normalized['_ioncache_prompt_origin'] == 'user' and has_question(normalized['prompt'])
+
+
+def mid_turn_instruction(event, data):
+    """Return whether the user sent a non-question instruction while the turn was running."""
+    attachment = event.get('attachment')
+    if (event.get('type') != 'attachment' or not isinstance(attachment, dict)
+            or attachment.get('type') != 'queued_command'
+            or attachment.get('commandMode') != 'prompt'
+            or attachment.get('origin') != {'kind': 'human'}
+            or event.get('sessionId') != data['session_id']):
+        return False
+    content = attachment.get('prompt')
+    if isinstance(content, list):
+        # Attached images do not change whether the words ask a question.
+        content = [block for block in content
+                   if isinstance(block, dict) and block.get('type') == 'text']
+    text = prompt_text({'content': content})
+    return text is not None and not asks_question(text)
 
 
 def same_prompt_host_content(event, data):
@@ -54,6 +75,9 @@ def question_from_events(lines, data):
             raise ValueError('invalid native question event')
         if event.get('isSidechain') or event.get('agentId'):
             continue
+        # A mid-turn question never adds the restriction to work already under way.
+        if mid_turn_instruction(event, data):
+            return False
         message = event.get('message')
         if not isinstance(message, dict):
             continue

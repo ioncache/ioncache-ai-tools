@@ -332,11 +332,8 @@ def root_question(data):
 
 
 def question_decision(data, *, research, delegation=True):
-    rewrite = question_research.rewrite_launch(data) if delegation else None
-    if rewrite is not None:
-        return {'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'updatedInput': rewrite,
-        }}
+    if delegation and question_research.record_launch(data):
+        return None
     reason = question_research.DENIAL_REASON if research else DENIAL_REASON
     if delegation and data['tool_name'] == 'Agent':
         reason += question_research.LAUNCH_RECOVERY

@@ -63,6 +63,45 @@ def test_claude_native_question_denial_and_recovery(claude_question):
     assert tool(data) == {}
 
 
+def queued(data, prompt, **attachment):
+    """Project the record Claude Code 2.1.357 writes for a message sent mid-turn."""
+    return {
+        'type': 'attachment', 'sessionId': data['session_id'], 'isSidechain': False,
+        'attachment': {
+            'type': 'queued_command', 'prompt': prompt, 'commandMode': 'prompt',
+            'origin': {'kind': 'human'}, **attachment,
+        },
+    }
+
+
+@pytest.mark.parametrize('prompt', [
+    'also research the newest releases',
+    [{'type': 'text', 'text': 'also research the newest releases'}],
+    [{'type': 'text', 'text': 'fix this'}, {'type': 'image', 'source': {}}],
+])
+def test_claude_mid_turn_instruction_lifts_the_restriction(claude_question, prompt):
+    data, events = claude_question
+    assert tool(data)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    events.append(queued(data, prompt))
+    save_events(data, events)
+    assert tool(data) == {}
+    events.append(queued(data, 'why is that taking so long?'))
+    save_events(data, events)
+    assert tool(data) == {}
+
+
+@pytest.mark.parametrize('prompt,attachment', [
+    ('why is that taking so long?', {}),
+    ('Implement it', {'origin': {'kind': 'peer'}}),
+    ('Implement it', {'commandMode': 'task-notification', 'origin': {'kind': 'task-notification'}}),
+])
+def test_claude_other_mid_turn_entries_keep_the_restriction(claude_question, prompt, attachment):
+    data, events = claude_question
+    events.append(queued(data, prompt, **attachment))
+    save_events(data, events)
+    assert tool(data)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 @pytest.mark.parametrize('change', [
     {'origin': {'kind': 'peer'}},
     {'origin': {'kind': 'task-notification'}},

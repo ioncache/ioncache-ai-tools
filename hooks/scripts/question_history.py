@@ -31,12 +31,3 @@ def history_tail(path, max_bytes=MAX_HISTORY_BYTES):
     if truncated:
         content = content.partition(b'\n')[2]
     return content.decode('utf-8').splitlines(), truncated
-
-
-def history_head(path, max_bytes=MAX_HISTORY_BYTES):
-    content, truncated = bounded_read(path, max_bytes, from_end=False)
-    if truncated:
-        content = content.rpartition(b'\n')[0]
-    elif content and not content.endswith(b'\n'):
-        raise ValueError('native question history has an incomplete event')
-    return content.decode('utf-8').splitlines(), truncated

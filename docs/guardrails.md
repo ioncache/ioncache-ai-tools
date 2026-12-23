@@ -117,36 +117,38 @@ deliberately miss long, multi-clause and period-ended unpunctuated questions
 rather than fence ordinary reports. This remains a text heuristic, not a
 semantic determination of intent.
 
+A message sent while Claude is working is recorded as a queued command, not
+as a new prompt. A human non-question sent that way lifts the restriction. A
+question sent that way does not add one to work already under way.
+
 ### Delegated question research
 
 With `answer-questions-research` enabled, a root answering a question can use
-Claude's `Agent` tool to launch fresh local research. The hook prepends a
-read-only assignment carrying the session and launch tool IDs. It does not
-emit an `allow` decision or change the requested agent, model or other
-arguments. Normal host permissions and other hooks still apply.
+Claude's `Agent` tool to launch fresh local research. The hook records the
+launch's tool ID in `ioncache-research/` inside the session's transcript
+directory and leaves the call unchanged: Claude's auto mode refuses a call
+whose input a hook rewrote. It does not emit an `allow` decision, so normal
+host permissions and other hooks still apply. If the record cannot be
+written, the guard reports itself unavailable without a verdict.
 
 Before a research child's recognized mutation or further delegation, the
-guard reads the child's original assignment from its own native transcript.
-It checks that the session and agent match and that the assignment's launch
-ID matches `toolUseId` in that child's native metadata. Later quoted text,
-tool results and copied bindings from a different launch do not establish
-research scope. No agent name is trusted: a writable custom agent named
-`web-fetch` receives the same operation checks.
+guard matches `toolUseId` in that child's native metadata against the
+recorded launches. No agent name is trusted: a writable custom agent named
+`web-fetch` receives the same operation checks. The child's prompt carries no
+notice; it learns of the restriction from the first denial.
 
 Reads, searches and fetches remain available. Recognized mutations and
 directing existing workers are denied with the alternative of continuing
 read-only research and returning findings. Nested research gets its own
-launch-bound assignment. Resumes retain the original restriction; a later
+launch record. Resumes retain the original restriction; a later
 implementation instruction can launch a fresh worker instead.
 
-The check reads the bounded beginning of the child's transcript, not the
-parent's current question or the child's latest conversation text. Parent
-questions cannot restrict existing implementation workers, and parent
-instructions cannot release research workers. Parent compaction, child
-compaction and ordinary resume do not replace the recorded assignment.
-There is no extra permission store, approval state or root-marker fallback.
-Missing, unsafe or unreadable evidence reports unavailability without a
-denial; it never falls back to the parent's state.
+The check does not read the parent's current question or the child's
+conversation. Parent questions cannot restrict existing implementation
+workers, and parent instructions cannot release research workers.
+Compaction and ordinary resume do not change the record. There is no approval
+state or root-marker fallback. Missing, unsafe or unreadable evidence reports
+unavailability without a denial; it never falls back to the parent's state.
 
 This exception covers fresh local `Agent` calls with native launch identity.
 It excludes forks, resumes, named/team launches and explicit worktree or
@@ -196,7 +198,8 @@ and [../hooks/fixtures/codex-question-events.json](../hooks/fixtures/codex-quest
 | --- | --- | --- |
 | Claude Code 2.1.326 | Captured a root question, instruction, background subagent report and shell-task notification. User prompts and notifications both had `prompt_id`. Recorded model-facing entry 419 combines a notification inside a leading system reminder with an agent hand-back. Entries 248 and 268 contain summary reminders. The batch reproduces the old prefix miss and declarative-starter false positive without any question marks. | No verified positive user-origin signal. The recorded batch is not hook stdin, so its exact prompt-hook representation remains unverified. Independent peer messages, scheduled tasks and Code Mode output were not captured. |
 | Claude Code 2.1.332 (2026-11-25) | Interactive typed and declared-human SDK prompts carried `origin.kind: "human"` with matching prompt/session IDs before tool use. The plugin allowed a read and denied a file redirect with its answer-only reason. In one SDK process, the next instruction wrote its fixture, a child with a question-shaped assignment wrote its fixture and returned a question, and the parent then wrote its own fixture. Child tool hooks carried the parent's session/prompt IDs plus their own `agent_id`. Unmarked SDK input had no origin and `turnOrigin: "sdk"`. | Older formats and delayed transcripts remain guidance-only. Live interleaving of a fresh root question while a child writes is covered offline, not by this native sequence. Peer and scheduled deliveries remain uncaptured. |
-| Claude Code 2.1.334 (2026-12-09, offline native host) | The installed CLI used a loopback Messages API fixture. A question launched a writable custom agent named `web-fetch`; its read ran, its write was denied, and a subsequent instruction resumed the session and wrote its own fixture. The child hook supplied `agent_id`, its first transcript record contained the rewritten assignment, and its metadata contained the matching `toolUseId`. The original routing capture is projected in `hooks/fixtures/claude-research-events.json`. | This exercises real host routing with scripted model responses, not live model behavior or the built-in fetch agent. A live capture was unavailable because of an account usage limit. Root/child interleaving, nested research and compaction retention also have isolated hook tests. |
+| Claude Code 2.1.357 (2026-12-23) | A message sent mid-turn was recorded as an `attachment` of type `queued_command` with `commandMode: "prompt"` and `origin.kind: "human"`, without a prompt ID. Auto mode refused `Agent` calls whose input the hook had rewritten. | Auto mode accepting an unrewritten research launch has not been observed live. |
+| Claude Code 2.1.334 (2026-12-09, offline native host) | The installed CLI used a loopback Messages API fixture. A question launched a writable custom agent named `web-fetch`; its read ran, its write was denied, and a subsequent instruction resumed the session and wrote its own fixture. The child hook supplied `agent_id`, its first transcript record contained the rewritten assignment (the earlier design), and its metadata contained the matching `toolUseId`. The original routing capture is projected in `hooks/fixtures/claude-research-events.json`. | This exercises real host routing with scripted model responses, not live model behavior or the built-in fetch agent. A live capture was unavailable because of an account usage limit. Root/child interleaving, nested research and compaction retention also have isolated hook tests. |
 | Copilot CLI 1.0.113-1 | Captured a root question at `userPromptTransformed`, with `prompt` and `transformedPrompt` but no origin field. Documentation excludes system notifications from this event; that does not establish the provenance of every submitted or parent-written message. | Worker capture was denied by tool permissions. Instruction, hand-back, task-notification and peer-message captures remain unavailable. Batching and reminder formats are unverified. |
 | Copilot CLI 1.0.115-8 (2026-11-24) | Human questions and autopilot reminders have the same prompt-hook fields, but subsequent `user.message` records distinguish autopilot provenance. Synchronous and background assignments carry child identities and an agent source. Question-shaped handbacks arrive as tool results; completion arrives as a system notification, not a root prompt hook. | Prompt-hook fields alone do not establish origin. Peer-message, scheduled-prompt and batched-prompt routing remain unverified. |
 | Copilot CLI 1.0.116-1 (2026-11-24) | A fresh CLI invocation with this plugin denied a question-turn file redirect through the native pre-tool hook. Its emitted root message matches the earlier user-delivery evidence. Native pre-tool history records summarize a `toolCalls` batch; command hooks still receive individual tool inputs. | Resuming that disposable session with `--plugin-dir` emitted no hook events, so that invocation does not establish resumed enforcement. Custom callers that omit provenance cannot be distinguished from ordinary user delivery. |

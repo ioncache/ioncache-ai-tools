@@ -1,5 +1,4 @@
 """Exercise launch-bound Claude research through the registered question hook."""
-import copy
 import json
 import os
 from pathlib import Path
@@ -48,28 +47,16 @@ def launch(data, tool_id='research-launch', **args):
         'prompt': 'Read https://example.com/retries and explain its retry behavior.',
         'run_in_background': False, **args,
     }
-    output = call(data, 'Agent', original, tool_use_id=tool_id)
-    decision = output.get('hookSpecificOutput', {})
-    assert 'permissionDecision' not in decision, output
-    rewritten = decision['updatedInput']
-    assert {key: value for key, value in rewritten.items() if key != 'prompt'} == {
-        key: value for key, value in original.items() if key != 'prompt'
-    }
-    assert rewritten['prompt'].endswith(original['prompt'])
-    return rewritten['prompt']
+    # The call must pass through unchanged: auto mode refuses a call a hook has rewritten.
+    assert call(data, 'Agent', original, tool_use_id=tool_id) == {}
 
 
-def child(data, prompt, agent='research-child', tool_id='research-launch'):
+def child(data, agent='research-child', tool_id='research-launch'):
     directory = Path(data['transcript_path']).with_suffix('') / 'subagents'
     directory.mkdir(parents=True, exist_ok=True)
-    record = copy.deepcopy(CAPTURE['assignment'])
-    record.update(agentId=agent, sessionId=data['session_id'])
-    record['message']['content'] = prompt
-    transcript = directory / f'agent-{agent}.jsonl'
-    transcript.write_text(json.dumps(record) + '\n')
     metadata = directory / f'agent-{agent}.meta.json'
     metadata.write_text(json.dumps({**CAPTURE['metadata'], 'toolUseId': tool_id}))
-    return {**data, 'agent_id': agent, 'agent_type': 'web-fetch'}, transcript, metadata
+    return {**data, 'agent_id': agent, 'agent_type': 'web-fetch'}, metadata
 
 
 def denied(output):
@@ -78,11 +65,11 @@ def denied(output):
 
 def test_question_research_recovery_and_existing_worker_isolation(research_root):
     data, event = research_root
-    existing, _, _ = child(data, 'Continue implementing the authorized change.', 'existing', 'old-launch')
+    existing, _ = child(data, 'existing', 'old-launch')
     denied(call(data))
     assert call(existing) == {}
-    prompt = launch(data)
-    worker, _, _ = child(data, prompt)
+    launch(data)
+    worker, _ = child(data)
     assert call(worker, 'WebFetch', {'url': 'https://example.com/retries'}) == {}
     assert call(worker, 'Read', {'file_path': '/capture/seed.txt'}) == {}
     denied(call(worker))
@@ -108,23 +95,22 @@ def test_question_research_recovery_and_existing_worker_isolation(research_root)
 ])
 def test_research_workers_keep_recognized_mutations_blocked(research_root, tool, args):
     data, _ = research_root
-    worker, _, _ = child(data, launch(data), agent='custom-writable-agent')
+    launch(data)
+    worker, _ = child(data, 'custom-writable-agent')
     denied(call(worker, tool, args))
     assert call(worker, 'Bash', {'command': 'cat seed.txt'}) == {}
 
 
 def test_nested_research_is_bound_to_its_own_launch_and_survives_parent_completion(research_root):
     data, _ = research_root
-    worker, _, _ = child(data, launch(data))
+    launch(data)
+    worker, _ = child(data)
     Path(data['transcript_path']).write_text(json.dumps({
         'type': 'assistant', 'sessionId': data['session_id'], 'isSidechain': False,
         'message': {'role': 'assistant', 'stop_reason': 'end_turn'},
     }) + '\n')
-    nested_prompt = launch(worker, 'nested-launch', subagent_type='general-purpose')
-    nested, transcript, _ = child(data, nested_prompt, 'nested', 'nested-launch')
-    with transcript.open('a') as stream:
-        stream.write(json.dumps({'type': 'system', 'subtype': 'compact_boundary'}) + '\n')
-        stream.write(json.dumps({'type': 'attachment', 'text': 'x' * (4 * 1024 * 1024)}) + '\n')
+    launch(worker, 'nested-launch', subagent_type='general-purpose')
+    nested, _ = child(data, 'nested', 'nested-launch')
     denied(call(nested))
     assert call(nested, 'WebFetch') == {}
     denied(call(worker))
@@ -142,37 +128,31 @@ def test_question_cannot_repurpose_workers_or_create_isolated_work(research_root
     launch(data)
 
 
-@pytest.mark.parametrize('change', ['launch', 'agent', 'session', 'quoted', 'later', 'tool-result'])
-def test_unrelated_or_quoted_scope_cannot_restrict_a_worker(research_root, change):
+def test_only_the_recorded_launch_restricts_a_worker(research_root):
     data, _ = research_root
-    worker, path, meta = child(data, launch(data))
-    record = json.loads(path.read_text())
-    if change == 'launch':
-        meta.write_text(json.dumps({**CAPTURE['metadata'], 'toolUseId': 'another-launch'}))
-    elif change == 'agent':
-        record['agentId'] = 'another-agent'
-    elif change == 'session':
-        record['sessionId'] = 'another-session'
-    elif change == 'quoted':
-        record['message']['content'] = 'Explain this example:\n' + record['message']['content']
-    elif change == 'tool-result':
-        record['message']['content'] = [{'type': 'tool_result', 'content': record['message']['content']}]
-    elif change == 'later':
-        first = copy.deepcopy(record)
-        first['message']['content'] = 'Implement the authorized change.'
-        path.write_text(json.dumps(first) + '\n' + json.dumps(record) + '\n')
-        assert call(worker) == {}
-        return
-    path.write_text(json.dumps(record) + '\n')
-    assert call(worker) == {}
+    launch(data)
+    other, _ = child(data, 'other', 'another-launch')
+    assert call(other) == {}
+    worker, _ = child(data)
+    denied(call(worker))
+    assert call({**worker, 'session_id': 'another-session',
+                 'transcript_path': str(Path(data['cwd']) / 'another-session.jsonl')}) == {}
 
 
-@pytest.mark.parametrize('target', ['transcript', 'metadata'])
+def test_unrecordable_launch_reports_unavailability_without_a_verdict(research_root):
+    data, _ = research_root
+    session = Path(data['transcript_path']).with_suffix('')
+    session.write_text('not a directory')
+    output = call(data, 'Agent', {'prompt': 'Read documentation.'}, tool_use_id='research-launch')
+    assert 'permissionDecision' not in str(output)
+    assert 'unavailable' in output['systemMessage']
+
+
 @pytest.mark.parametrize('failure', ['missing', 'malformed', 'symlink', 'fifo', 'oversized'])
-def test_unavailable_research_evidence_reports_without_fencing(research_root, target, failure):
+def test_unavailable_research_evidence_reports_without_fencing(research_root, failure):
     data, _ = research_root
-    worker, transcript, metadata = child(data, launch(data))
-    path = transcript if target == 'transcript' else metadata
+    launch(data)
+    worker, path = child(data)
     path.unlink()
     if failure == 'malformed':
         path.write_text('not json\n')
@@ -193,7 +173,8 @@ def test_unavailable_research_evidence_reports_without_fencing(research_root, ta
 @pytest.mark.parametrize('feature', ['answer-questions', 'answer-questions-research'])
 def test_research_opt_out_is_independent(research_root, feature):
     data, _ = research_root
-    worker, _, _ = child(data, launch(data))
+    launch(data)
+    worker, _ = child(data)
     settings = Path(data['cwd']) / '.claude/ioncache-ai-tools.local.json'
     settings.parent.mkdir(exist_ok=True)
     settings.write_text(json.dumps({'features': {feature: False}}))
