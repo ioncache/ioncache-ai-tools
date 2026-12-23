@@ -72,8 +72,9 @@ messaging, or stopping workers. Read-only research stays available. After a deni
 from what read-only research can establish and end the turn.
 
 With `answer-questions-research` enabled, fresh local Claude `Agent` calls can
-perform research for the question. The hook adds a read-only assignment bound
-to that launch. The child's reads, searches and fetches remain available;
+perform research for the question. The hook records that launch as read-only
+research without changing the call, so say in the delegated prompt that the
+work is read-only. The child's reads, searches and fetches remain available;
 recognized mutations remain blocked, regardless of its agent name or later
 parent prompts. Further research delegation gets the same restriction with
 its own launch identity. Existing workers are not repurposed or restricted.
@@ -87,6 +88,10 @@ their parent are not treated as user questions. An explicit read-only
 research assignment is a separate constraint on that work, not a new user
 question. Host-started turns, such as worker hand-backs and task
 notifications, end the question turn instead of starting one.
+
+In Claude, a non-question message sent while the agent is working lifts the
+restriction. A question sent that way does not add one to work already under
+way.
 
 A prompt that starts by explicitly invoking a skill, such as
 `/plugin:skill why?` or Codex `$plugin:skill why?`, asks the skill to run and

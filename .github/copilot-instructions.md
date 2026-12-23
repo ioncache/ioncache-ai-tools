@@ -129,12 +129,12 @@ Use Python 3.11+ for `tomllib`, Node.js 22.12+, and Git in a POSIX environment
   never a parent's state, so a root question cannot stop a running child.
   It denies `is_mutating` matches and `WORK_CONTROL_TOOLS` (launching,
   messaging, or stopping workers; task/todo creation). With
-  `answer-questions-research`, fresh local Claude `Agent` calls instead receive
-  a read-only assignment bound to the session and native launch tool ID.
-  `question_research.py` checks the child's own first transcript message and
-  matching `toolUseId` in its native metadata, without a permission registry,
-  agent-name exemption, or `SubagentStart` dependency. It uses a bounded head
-  read so parent turns and compaction cannot change that assignment.
+  `answer-questions-research`, fresh local Claude `Agent` calls instead run
+  unchanged and bound to read-only research. `question_research.py` records the
+  launch's tool ID in the session directory and matches it to `toolUseId` in the
+  child's native metadata, without an agent-name exemption or `SubagentStart`
+  dependency. Never return `updatedInput` for this: auto mode refuses a
+  rewritten call. A mid-turn human non-question lifts the root's restriction.
   Research descendants receive a new launch binding; existing workers stay
   independent. Forks, resumes, named/team launches and explicit isolation are
   not research-launch alternatives. Copilot and Codex retain their launch denial
