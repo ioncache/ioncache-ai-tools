@@ -179,7 +179,8 @@ session ends. Three consecutive report-append refusals also stop that observer;
 each successful append resets the refusal count. The command output remains
 available, and the report replay below can retry display without running workers.
 Display failures report unavailability without stopping review work.
-If the native display is unavailable, or another host buffers shell output,
+On Claude Code, do not inspect for progress or relay your own updates, even when
+the native display is unavailable. On another host that buffers shell output,
 use `inspect` while the same command remains active and relay concise state changes
 to the user, without repeating unchanged worker lists. An update hidden in a task-output file is
 not user-visible progress. Do not infer inactivity from an empty task-tool list

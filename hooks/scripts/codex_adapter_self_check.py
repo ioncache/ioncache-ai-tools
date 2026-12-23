@@ -493,12 +493,14 @@ class CodexAdapterTests(unittest.TestCase):
         worktree_skill = (ROOT / 'skills/create-worktree/SKILL.md').read_text()
         self.assertIn('"', worktree_skill)
         self.assertIn('../../scripts/create-worktree.py', worktree_skill)
-        autonomous = ROOT / 'skills/autonomous-development'
-        frontmatter = (autonomous / 'SKILL.md').read_text().split('---', 2)[1]
-        self.assertIn('\ndisable-model-invocation: true\n', frontmatter)
-        self.assertIn('\nuser-invocable: true\n', frontmatter)
-        metadata = yaml.safe_load((autonomous / 'agents/openai.yaml').read_text())
-        self.assertIs(metadata['policy']['allow_implicit_invocation'], False)
+        for name in ('autonomous-development', 'review-code'):
+            with self.subTest(explicit_only=name):
+                skill = ROOT / 'skills' / name
+                frontmatter = (skill / 'SKILL.md').read_text().split('---', 2)[1]
+                self.assertIn('\ndisable-model-invocation: true\n', frontmatter)
+                self.assertIn('\nuser-invocable: true\n', frontmatter)
+                metadata = yaml.safe_load((skill / 'agents/openai.yaml').read_text())
+                self.assertIs(metadata['policy']['allow_implicit_invocation'], False)
 
     def test_worktree_skill_example_quotes_installed_helper_path(self):
         install = self.root / 'plugin with spaces'

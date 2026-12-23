@@ -1,5 +1,8 @@
 const UNAVAILABLE = 'Review display is unavailable; native work and its command output are unchanged.';
 const MAX_REPORT_REFUSALS = 3;
+const RUN_COMMAND = /review_(?:entry|runner)\.py["']?\s+run\b/;
+const NO_DISPLAY = 'The review progress display is unavailable for this command, so the user sees no progress from it. '
+  + 'Native work is unchanged. Do not poll for progress or write your own progress updates.';
 
 function notice($, text) {
   try {
@@ -186,6 +189,7 @@ async function refresh($, watch) {
     if (typeof snapshot.enabled !== 'boolean'
         || (snapshot.pending !== true && typeof snapshot.done !== 'boolean')) throw new Error(UNAVAILABLE);
     await showProgress($, watch, snapshot);
+    watch.shown = true;
     if (!watch.active) return;
     if (snapshot.report_enabled) {
       if (snapshot.done && !snapshot.report) throw new Error(UNAVAILABLE);
@@ -217,6 +221,7 @@ async function discover($, event, session) {
       throw new Error(UNAVAILABLE);
     }
     if (!session.active) return watches;
+    watches.unavailable = !value.manifests.length && RUN_COMMAND.test(event.command);
     for (const manifest of value.manifests) {
       if (!session.active) break;
       if (session.watches.has(manifest)) continue;
@@ -227,9 +232,27 @@ async function discover($, event, session) {
       await poll($, watch);
     }
   } catch {
+    watches.unavailable = true;
     if (session.active) notice($, UNAVAILABLE);
   }
   return watches;
+}
+
+// A checker failure is not a verdict: the command then runs as written.
+async function rejection($, command) {
+  if (!/[$`]/.test(command)) return null;
+  try {
+    const cwd = await $.session.cwd();
+    const { reason } = await helper($, cwd, ['check', '--cwd', cwd], command);
+    return typeof reason === 'string' ? reason : null;
+  } catch {
+    return null;
+  }
+}
+
+function withDisplayStatus(value, watches) {
+  if (value.deny || !(watches.unavailable || watches.some(watch => watch.failed && !watch.shown))) return value;
+  return { ...value, context: [...(value.context ?? []), NO_DISPLAY] };
 }
 
 async function finish($, watches) {
@@ -345,6 +368,8 @@ export function register(on) {
   });
   on('tool.run', { tool: 'Bash', command: /review_(?:entry|runner|report)\.py/ }, async ($, event, next) => {
     if (event.agentId !== undefined) return next(event);
+    const reason = await rejection($, event.command);
+    if (reason) return { deny: reason };
     let session;
     try {
       const id = await $.session.id();
@@ -367,8 +392,9 @@ export function register(on) {
       } else {
         await finish($, watches);
       }
+      const shown = withDisplayStatus(result, watches);
       return !result.deny && session.active && watches.some(watch => watch.reportPart)
-        ? withDeliveryContext($, result, [{ toolUseId: event.tool_use_id }]) : result;
+        ? withDeliveryContext($, shown, [{ toolUseId: event.tool_use_id }]) : shown;
     } catch (error) {
       await finish($, await discovering);
       throw error;

@@ -38,8 +38,9 @@ Git worktree. Read its `--help` if invocation details are unclear.
 1. Normalize options, then resolve the target, objective, and comparison base using the workflow.
    Initialize one ledger, or inspect the explicitly selected resumed run.
 2. Prepare and freeze the complete category plan, storing it and normalized
-   options in `start_review.reason` before any full-review launch, then invoke
-   `review-code` with the pinned request and ledger snapshot. In nested mode
+   options in `start_review.reason` before any full-review launch, then read
+   [../review-code/SKILL.md](../review-code/SKILL.md) and follow it with the
+   pinned request and ledger snapshot; only the user can invoke it as a skill. In nested mode
    the review coordinator owns specialist launches. In flat mode the loop
    launches and collects workers, then delegates adjudication. Both modes use
    a fresh worker per review purpose, including separate integration and
